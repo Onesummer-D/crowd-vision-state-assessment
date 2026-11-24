@@ -1,67 +1,38 @@
-# 大创项目代码仓库 —— CV 基线（邓童心 9月任务卡）
+# CV 实验与评测代码（crowd-vision-state-assessment）
 
-项目：面向快速部署场景的人群视觉感知与状态评估系统
-分工与执行计划见仓库上级目录 `大创项目执行计划.docx`。
+本目录是项目的算法实验代码区。所有实验可复现：固定清单、固定配置、两次运行 SHA-256 自验，复核人按本文档命令重跑应得到一致结果（R1/R2/R3 已由黄玥复核签字，见 `records/验收表_R1R2R3_黄玥_20260919.xlsx`）。
 
-## 目录约定（与执行计划第九节一致）
+## 环境与准备
 
-```
-code/                 本仓库
-  configs/            固定配置(config.yaml)，改动须另存新文件
-  scripts/            可运行脚本
-  weights/            固定权重文件
-  records/            权重校验值等记录
-data/
-  raw/                原始视频(仅项目成员访问)
-  annotations/        标注
-  splits/             数据划分
-outputs/
-  <experiment_id>/    每次实验一个目录: detections.csv / 日志 / 产物
-logs/                 其他日志
-```
+- Python 环境：`.venv/`（Windows，已装 torch+cu128、ultralytics 8.4.150、opencv、scipy、yaml）
+- 权重：`weights/yolov8n.pt`（ultralytics 官方 COCO 预训练，sha256 留档 `records/yolov8n.pt.sha256`）
+- 数据：按 `../data/data_registry.csv` 的说明放置；未下载项脚本会给出明确报错
 
-## 9月12日任务卡交付物
+## 任务卡总览
 
-目标：固定一个轻量检测模型 + 一个 30–60 秒视频，任何人按本 README 可复现同一输出。
+| 日期 | 任务 | 状态 | 产物目录 |
+|---|---|---|---|
+| 9/12 | YOLOv8n 视频检测基线 | ✅ R1 通过 | `outputs/exp_20260913_det_baseline/` |
+| 9/18 | COCO val2017 person 基线 | ✅ R2 通过 | `outputs/exp_20260918_coco_baseline/` |
+| 9/18 | CrowdHuman val 遮挡基线 | ✅ R3 通过 | `outputs/exp_20260918_crowdhuman_baseline/` |
+| 9/25 | ByteTrack 跟踪基线 | ✅ 自验完成 | `outputs/exp_20260925_track_baseline/` |
+| 9/28 | 同源对照（Gamma/CLAHE）+ ONNX 导出 | ✅ 完成 | `outputs/exp_20260928_pairwise/` |
+| 11/24 | 遮挡口径整改与基线重测 | ✅ 完成 | `outputs/exp_20261124_crowdhuman_recheck/` |
+| 11/24 | 区域指标 v0.1 + 11 手算用例 | ✅ ALL PASS | `scripts/zone_metrics.py`、`tests/hand_cases/` |
 
-- 模型：YOLOv8n（COCO 预训练，ultralytics 官方权重；选型理由：有官方 RKNN 导出路径，适配 9/25 RK3588 路线核查）
-- 视频：`data/raw/baseline_video_sample04.mp4`（火把节火堆周边超高密度固定近景，43.8s，4K30，sha256 已记入 config）
-- 输出：`outputs/exp_20260913_det_baseline/detections.csv` + `annotated.mp4` + `run_log.txt`
-
-## 复现步骤（复核人按此执行）
-
-> 国内网络建议：COCO 官方源在本网络下极慢，可用 ModelScope 的 PAI/COCO2017 官方镜像
-> （复核人黄玥已用该镜像验证：SHA-256 与官方源逐位一致）。CrowdHuman 用 hf-mirror 镜像（见下文）。
+## 9月12日任务卡 —— 视频检测基线（R1 通过）
 
 ```bash
 cd code
-python -m venv .venv
-.venv/Scripts/python -m pip install torch --index-url https://download.pytorch.org/whl/cu128
-.venv/Scripts/python -m pip install ultralytics opencv-python pandas pyyaml
 .venv/Scripts/python scripts/detect_baseline.py configs/config.yaml
 ```
 
-验收标准：复核人运行同一命令后，detections.csv 内容一致（同帧同框同置信度）。
+- 输入：`data/raw/baseline_video_sample04.mp4`（火把节火堆旁超高密度固定近景，4K30，43.8s）
+- 输出：1313 帧 / 5715 个 person 框 / 端到端 6.3 fps（`detections.csv`）
+- 复跑校验：两次运行 + 黄玥复核运行，detections.csv SHA-256 逐位一致
+- 人眼抽查（黄玥）：前景/中景人员有框；**强光区与深度遮挡的中后排人群大量漏检**；未发现框套非人物体的误检
 
-**复核已完成（2026-09-19，复核人：黄玥）**：R1/R2/R3 三项全部通过，三项 SHA-256 与期望逐位一致；
-另以 CPU 方式B交叉验证一轮，指标误差 ≤±0.02，结论一致。复核期间 ultralytics 版本从 8.4.150
-升级到 8.4.155，复现仍逐位一致（跨补丁版本可复现性加分项）。归档：`records/验收表_R1R2R3_黄玥_20260919.xlsx`。
-
-**复核带出的失败边界素材（R1 人眼抽查，供 9/30 基线报告引用）**：
-火把节视频中前景/中景人员有框，但**强光区与深度遮挡的中后排人群大量漏检，密度最高处漏检最严重**；
-未发现框套在非人物体上的误检；画面开头结尾正常。
-
-**已完成自验（2026-09-13）**：同配置连续运行两次，detections.csv sha256 完全一致
-（`dc2bb47e…e80`）。1313 帧 / 5715 个 person 框 / 端到端 6.3 fps（4K 解码 + 推理 + 绘框）。
-本机 `.venv` 已装好（torch 2.11.0+cu128, ultralytics 8.4.150, Python 3.13, RTX 5060），复核人可直接复用。
-
-## 接下来（9月18日）
-
-- 固定 COCO val2017 与 CrowdHuman val 各 100–200 张调试清单
-- 分别计算 precision、recall、人数 MAE 和耗时，两套口径不混用
-- 交付 baseline_ids.csv、config.yaml、metrics.csv、日志，结果可重复
-
-## 9月18日任务卡 —— COCO person 基线（已完成自验 2026-09-13）
+## 9月18日任务卡 —— COCO val2017 person 基线（R2 通过）
 
 ```bash
 cd code
@@ -85,8 +56,10 @@ cd code
 
 - 固定清单：seed=0 抽 200 张（`baseline_ids.csv`）
 - 结果：precision=0.6311, recall=0.4633, count_MAE=8.54 人/图, 51.2ms/图（P95 71.9ms）
-- **遮挡分层**：被遮挡 GT（extra.occ=1）召回仅 0.4094（1313/3207），即约六成被遮挡人员漏检——
-  这就是 RQ1 要解决的核心退化，直接作为 9/28 对照实验和 9/30 基线报告的输入
+- **遮挡分层**：被遮挡 GT（extra.occ=1）召回 0.4094（1313/3207）为**旧口径**（一检测框可重复匹配
+  多个遮挡 GT）。2026-11-24 整改口径（全体一对一匹配分层）修正基线为 **0.3346（1073/3207）**，
+  见 `outputs/exp_20261124_crowdhuman_recheck/`；正式引用一律用修正值。
+  遮挡漏检仍是 RQ1 要解决的核心退化，直接作为 9/28 对照实验和 9/30 基线报告的输入
 - 复跑校验：detections_crowdhuman.csv 两次运行 sha256 一致（c412b1c92652ca7a…）
 - 产物：`outputs/exp_20260918_crowdhuman_baseline/`（metrics.csv / baseline_ids.csv /
   detections_crowdhuman.csv / occlusion_recall_detail.csv / run_log.txt）
@@ -107,32 +80,33 @@ cd code
 - **失败候选 24 个**（清单 `failure_candidates.csv` + 片段 `clips/`）：
   - MOT17：9 个短命轨迹、3 个疑似 ID 切换
   - 自选视频：8 个短命轨迹、4 个漏检段
-  - **候选是启发式产出的，需人工看片段确认后，挑至少 5 个写一句话说明，才是任务卡要求的"失败片段及说明"**（建议人：邓自己看一遍 + 黄复核时顺带确认）
-  - 人工确认说明归档于 `failure_review.md`（2026-11-24 补充）
-- 注意：MOT17 官方整包下载速率仅约 70KB/s（真实记录），改用镜像逐文件下载单序列 103MB；
-  后续若需更多序列，脚本化方法见 `data/mot17/` 的下载记录
+- 人工确认要求：至少确认 5 个失败案例并逐条写说明（→ `failure_review.md`）
+- 失败归因初步判断：检测层（遮挡/强光导致置信度走低）为主，跟踪匹配层为辅
 
-## 9月28日任务卡 —— 同源对照 + ONNX导出验证（已完成自验 2026-09-13）
+## 9月28日任务卡 —— 同源对照 + ONNX 导出
 
 ```bash
 cd code
 .venv/Scripts/python scripts/pairwise_compare.py configs/config_pairwise.yaml
 ```
 
-- 同源原则：同一批输入（CrowdHuman 固定 200 张清单 + 火把节视频 30 个夜间帧），每组只改一个预处理因素
-- **定量结果（CrowdHuman 200 张，有 GT）**：
-  | 变体 | precision | recall | count_MAE | 耗时 |
-  |---|---|---|---|---|
-  | 原图(对照) | 0.6311 | 0.4633 | 8.54 | 65.2ms |
-  | Gamma 0.5 提亮 | 0.6395 | 0.4505 | 8.64 | 27.2ms* |
-  | CLAHE | 0.6296 | 0.4585 | 8.55 | 26.5ms* |
-  (*首图含warmup差异，耗时以同批重复测为准；对照结论不依赖耗时)
-- **夜间帧对照（火把节 30 帧，无 GT 只比检出数）**：原图 138 个 / Gamma 33 个 / CLAHE 143 个。
-  **Gamma 提亮使夜间检出大幅下降**——预处理对"看起来更亮"不等于"检测更好"，CLAHE 在夜间略优且不伤白天指标。
-- 结论（供 9/30 报告与 10 月选题参考）：单纯 Gamma 提亮不是有效的暗光适配手段；
-  CLAHE 中性偏正；暗光适配应转向数据增强/微调路线（与申报书候选一致）。
-- ONNX 导出：成功（opset 12, imgsz 1280, 13.4s），产物 `weights/yolov8n.onnx`。
-  PC(PyTorch/GPU) 与 ONNX(CPU) 对 90 张图验证：43 张检出数有零星差异、平均最优 IoU 0.8607
-  （跨设备浮点差异属预期，RKNN 部署后需在板端按同口径再测，此表即任务卡要求的"输出差异记录"）
-- 产物：`outputs/exp_20260928_pairwise/`（paired_results_*.csv / onnx_diff.csv / export_log.txt / per_image_pairs.csv）
-- 待人工项：与陈核对预处理参数（输入尺寸1280、BGR、/255归一化）——微信确认即可，确认记录记入验收表备注
+- 同一批输入（CrowdHuman 固定 200 张 + 火把节夜间 30 帧），每组只改一个预处理因素：
+  - 原图（对照）
+  - Gamma 0.5 提亮
+  - CLAHE (clip 2.0, 8x8)
+- 定量结论（详见 `outputs/exp_20260928_pairwise/` 的 metrics）：
+  - 三组 P/R/MAE 基本打平
+  - **夜间 30 帧：原图 138 检出 / Gamma 33 / CLAHE 143 —— Gamma 提亮使夜间检出大幅下降**
+  - 结论："看起来更亮"≠"检测更好"；暗光适配应走数据增强/微调路线
+- ONNX 导出：opset 12、imgsz 1280，导出成功（13.4s）；`weights/yolov8n.onnx`
+- PC(GPU) vs ONNX(CPU) 一致性：90 张图对比，43 张检出数有零星差异，平均最优 IoU 0.8607（跨设备浮点差异属预期）
+
+## 11月24日整改 —— 校验命令
+
+```bash
+cd code
+.venv/Scripts/python tests/test_occluded_matching.py   # 遮挡匹配单测 4 例
+.venv/Scripts/python tests/run_hand_cases.py           # 手算用例 11 例
+.venv/Scripts/python scripts/crowdhuman_recheck.py     # 遮挡基线重测（新口径 0.3346）
+.venv/Scripts/python scripts/zone_metrics.py <tracks.csv> <zones.json> <out_dir> [fps] [frame_status.csv]
+```
