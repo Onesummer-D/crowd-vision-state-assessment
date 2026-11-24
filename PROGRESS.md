@@ -1,54 +1,56 @@
 # 项目进度（阶段制，替代月度）
 
 最后更新：2026-11-24（邓童心）
-当前状态：**审查整改完成，待复审**。审查基线 HEAD：031694c2（整改提交见文末）。
+当前状态：**第二轮复审 ACCEPT WITH SCOPE——微调数据准备已批准并完成大部分；正式训练待启动申请批准**。
+复审基线 HEAD：377cb3c5（本轮数据准备提交见文末）。
 
-总规划见 [docs/阶段规划.md](docs/阶段规划.md)（五阶段，当前处于阶段一）。
+总规划见 [docs/阶段规划.md](docs/阶段规划.md)（五阶段 v3，当前处于阶段一）。
 
-## 一、9 月 CV 基线（已完成并通过复核，复核人：黄玥）
+## 一、9 月 CV 基线与审查整改
 
-正式汇总见 [docs/基线报告_202609.md](docs/基线报告_202609.md)。
-关键数：COCO precision=0.6222 / recall=0.7427 / count_MAE=1.66；
-CrowdHuman precision=0.6311 / recall=0.4633 / count_MAE=8.54；
-ByteTrack 失败案例人工确认 5/6（failure_review.md）；
-同源对照 Gamma 提亮夜间检出 -76%（无效）；ONNX 导出成功。
+见前版 PROGRESS（遮挡口径修复、基线 0.3346、zone_metrics v0.1、11 手算用例、
+双基准政策、五阶段规划 v2 均已完成并通过二轮复审 ACCEPT）。
 
-## 二、2026-11-24 审查整改（本轮完成，对应审查意见 P0 全部处理）
+## 二、微调数据准备（第二轮复审指令一，本轮完成）
 
-### RQ1 评测整改
-1. **遮挡召回口径修复**：旧口径一检测框可重复匹配多个遮挡 GT；改为全体一对一匈牙利匹配分层（`code/scripts/match_utils.py`），源码 `crowdhuman_eval.py` 已切换，单测 4 例 ALL PASS（`code/tests/test_occluded_matching.py`）。
-2. **基线重测**：用 9/18 存档检出重算（不重跑推理、不动历史目录），修正后遮挡召回 **0.3346**（旧 0.4094 仅留档），见 `code/outputs/exp_20261124_crowdhuman_recheck/`。
-3. **AP/mAP 区分与补齐计划**：`docs/APmAP口径与补齐计划.md`，后续每组实验双口径上报。
-4. **微调实验设计**：`docs/微调实验设计.md`，B0/E0/E1/E2/E3 对照 + 数据隔离硬约束（固定清单禁止训练）+ 低照度评价集要求；0.55/0.03 为候选目标。**正式训练待审批**。
+1. **数据清单与隔离**（✅）：训练集 CrowdHuman train 抽样 4000 张（seed=42，
+   `outputs/exp_rq1_data_prep/train_ids_crowdhuman.csv`）；独立测试集 COCO/CrowdHuman 各 200 张
+   （seed=1，与 dev 零交集）；`isolation_report.txt` 结论 **PASS**（四清单互不相交）。
+2. **标注转换脚本**（✅ 就绪）：`scripts/prepare_finetune_data.py`（odgt→YOLO 标签，
+   ignore/非 person 剔除、越界框处理、sha256 清单）；待训练图像解压后一键生成。
+3. **B0 官方 AP 评测链路**（✅ 完成，`outputs/exp_20261125_b0_official_ap/`）：
+   - COCO dev 200：mAP50-95=**0.4782**，AP50=0.7339，AP75=0.5142
+   - CrowdHuman dev 200：mAP50-95=**0.2084**，AP50=0.4645，AP75=0.1653
+   - 完整精度检出（无 0.1px 舍入）；子集实验范围声明在案。
+4. **低照度评价集设计**（✅ 冻结）：`docs/低照度评价集设计.md`——逐人框标注才可报
+   目标级 P/R/AP；来源 A（CrowdHuman 暗光子集，框级 GT 现成）主评价 E1。
+5. **各组训练配置**（✅ 冻结）：`docs/微调实验配置.md`——B0→E0→E2→E1 顺序，
+   通用超参一致，算力估算单组 20–30h（RTX 5060）。
+6. **CI 校验入口**（⏳ 待创建）：设计为 `.github/workflows/ci.yml`——手算用例（stdlib）+
+   匹配单测（numpy/scipy），无需 GPU 与原始数据。内容已定稿，但自动推送通道无法写入
+   `.github/` 路径，**需网页端手动创建**（Actions → New workflow，粘贴 ci.yml 内容，
+   模板见本仓库 issue 或向邓索取）。
 
-### RQ2 指标模块整改
-5. **zone_metrics v0.1**：驻留段级事件（支持多次进出）、轨迹中断拆分（≥3 缺席帧）、
-   **有效零值 vs 缺失/无效区分**（frame_status；missing 帧不当 0，均值只在 valid 帧计算）、
-   时间戳驱动停留（支持不规则间隔）。手算用例 6→**11 个，ALL PASS**。
-6. **CSI 框架草案**：`docs/CSI规则草案框架.md`，回归原技术方案八要素，三级状态
-   统一为正常/关注/重点关注，参数待标定；待黄/邓对照申报书核对签署。
+## 三、阻塞项与状态
 
-### 实验记录整改
-7. 火把节人数记录改标 **"AI 辅助人数估计（待人工复核）"**，MAE=195.3 不作正式基准；
-   双基准政策成立（压力基准 + 受控场景基准互不替代）。
-8. 人工复核任务清单：`docs/人工复核任务清单.md`（黄 10 时点独立计数、邓 6 案例观看签认、夏/黄授权核查、黄指标语义复核）。
+- **训练图像下载中**：`CrowdHuman_train01.zip`（2.97GB）经 hf-mirror 后台下载，
+  速度约 45KB/s，预计 ~18 小时；完成后跑 `prepare_finetune_data.py labels` 生成标签。
+- **正式训练**：未启动。待图像就绪 + 审查批准训练启动申请后执行 E0/E2。
+- zone_metrics v0.2 三个边界问题（A→B→A 合并、无效轨迹污染、全窗口无效输出 0）
+  已记入黄的任务（二轮复审裁定 ADJUST，不阻塞 RQ1/硬件）。
 
-### 阶段规划整改
-9. 阶段一**软硬件出口分离**（互不等待，硬件到货即启板端）；RKNN 转换前输入输出契约验证（防重复归一化、验证实际输入尺寸等）；新增**阶段五结项路线**（RQ1 外观域偏移、RQ2 正式标定+效度、M-out-of-N、RQ3 ≥2h 连续运行、C1/C2/C3）；
-   30 分钟台架归阶段二，2 小时最终测试归阶段五。
-10. 产物可追溯清单：`docs/实验产物清单.md`。
+## 四、待办（按优先级）
 
-## 三、待办（按审查优先级）
+1. 【陈+夏】硬件采购下单（时间检查点 2026-12-05，见阶段规划 v3）
+2. 【黄】10 时点独立人工计数（完成后重算 MAE，不简单签署 195.3）
+3. 【邓】观看 6 个 ByteTrack 失败案例并签认
+4. 【邓】RKNN PC 侧工具链 + 输入输出契约验证（与陈）
+5. 【黄】zone_metrics v0.2 + CSI 公式对照申报书完善
+6. 【黄+夏】Web 后端（黄）/ 前端（夏）离线原型
+7. 【夏+黄】火把节视频授权核查（完成前限制相关素材提交外部 AI 服务）
 
-1. 【邓】微调实验设计**提交审查审批**；审批通过后执行（未批准前不训练）
-2. 【陈+夏】**硬件采购立即推进**（当前最优先人工任务）
-3. 人工复核四件（见清单）：黄 10 时点计数、邓 6 案例观看、夏/黄授权核查、黄指标语义复核
-4. 【邓】RKNN PC 侧链路与输入输出契约验证
-5. 【黄】CSI 框架核对签署 + Web 最小原型（标注临时版本）
-6. 【陈】补签预处理核对（升级为完整契约核对）
+## 五、复现入口
 
-## 四、复现入口
-
-见 [code/README.md](code/README.md) 与 [docs/复核说明_R1R2R3.md](docs/复核说明_R1R2R3.md)。
-新增校验命令：`.venv/Scripts/python tests/test_occluded_matching.py`、
-`tests/run_hand_cases.py`（11 例）、`scripts/crowdhuman_recheck.py`。
+见 [code/README.md](code/README.md) 与 [docs/实验产物清单.md](docs/实验产物清单.md)。
+新增：`scripts/prepare_finetune_data.py`、`scripts/make_test_split.py`、
+`scripts/official_ap_eval.py`。
