@@ -24,6 +24,9 @@ import torch
 REPO = Path(__file__).resolve().parent.parent
 
 # ---- 冻结配置（E0 正式实验唯一口径；改动需重新走审批） ----
+# 说明：label_smoothing 在 ultralytics 8.4.150 已弃用（默认 0.0），按审查要求从冻结配置移除；
+# cos_lr 显式冻结为 False；nbs=64 默认，梯度累积 accumulate=nbs/batch=8 由框架统一处理，
+# E0/E2/E1 各组一致，不单独覆盖。基础增强（mosaic/fliplr/hsv 等）沿用框架默认，与冒烟/batch8 验证相同。
 FROZEN = dict(
     experiment_id="exp_e0_formal_yolov8n_sgd_b8",
     data=str(REPO.parent / "datasets" / "crowdhuman_finetune" / "dataset.yaml"),
@@ -40,7 +43,7 @@ FROZEN = dict(
     box=7.5,
     cls=0.5,
     dfl=1.5,
-    label_smoothing=0.0,
+    cos_lr=False,
     amp=True,
     workers=2,
     seed=42,
