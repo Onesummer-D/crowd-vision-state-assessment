@@ -11,6 +11,8 @@
 - GT用 full body 框(fbox), 同时记录 visible 框(vbox)用于遮挡分层分析
 - extra.ignore=1 或 tag!=person 的 GT 不计入(对应任务卡的 ignore 标记)
 - precision/recall/count_MAE/耗时 与 COCO 部分分开报告, 两套口径不混用
+- 遮挡分层召回(2026-11-24 整改): 基于全体 GT 的匈牙利一对一匹配结果提取，
+  一个检测框不可能重复匹配多个遮挡 GT（旧口径存在此缺陷，见 match_utils.py 头注）
 """
 import csv
 import json
@@ -22,24 +24,11 @@ from pathlib import Path
 import cv2
 import numpy as np
 import yaml
-from scipy.optimize import linear_sum_assignment
 from ultralytics import YOLO
 
 REPO = Path(__file__).resolve().parent.parent
-
-
-def iou_matrix(a, b):
-    if len(a) == 0 or len(b) == 0:
-        return np.zeros((len(a), len(b)))
-    x1 = np.maximum(a[:, None, 0], b[None, :, 0])
-    y1 = np.maximum(a[:, None, 1], b[None, :, 1])
-    x2 = np.minimum(a[:, None, 2], b[None, :, 2])
-    y2 = np.minimum(a[:, None, 3], b[None, :, 3])
-    inter = np.clip(x2 - x1, 0, None) * np.clip(y2 - y1, 0, None)
-    area_a = (a[:, 2] - a[:, 0]) * (a[:, 3] - a[:, 1])
-    area_b = (b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])
-    union = area_a[:, None] + area_b[None, :] - inter
-    return np.where(union > 0, inter / union, 0.0)
+sys.path.insert(0, str(REPO / "scripts"))
+from match_utils import hungarian_match, occluded_matched_count  # noqa: E402
 
 
 def main() -> None:
@@ -133,22 +122,18 @@ def main() -> None:
         dets = per_image[r["ID"]]["boxes"]
         confs = per_image[r["ID"]]["confs"]
         det_count = int((confs >= cfg["model"]["conf"]).sum())
-        n_tp = 0
-        if len(gt) and len(dets):
-            m = iou_matrix(dets, gt)
-            rows, cols = linear_sum_assignment(-m)
-            n_tp = int(sum(1 for i, j in zip(rows, cols) if m[i, j] >= iou_thr))
+        matched_gt, _ = hungarian_match(dets, gt, iou_thr)
+        n_tp = len(matched_gt)
         tp += n_tp
         fp += len(dets) - n_tp
         fn += len(gt) - n_tp
         abs_errors.append(abs(det_count - len(gt)))
         ms_all.append(per_image[r["ID"]]["ms"])
-        # 遮挡分层: 被遮挡GT的召回
+        # 遮挡分层（2026-11-24 整改口径）：从全体一对一匹配结果中提取遮挡 GT 匹配数，
+        # 一个检测框不可能重复匹配多个 GT；与总体 recall 同一套匹配。
         if occluded:
-            occ_gt = gt[occluded]
-            m2 = iou_matrix(dets, occ_gt)
-            occ_tp = int(sum(1 for j in range(len(occ_gt)) if m2[:, j].max() >= iou_thr))
-            occ_rows.append([r["ID"], len(occ_gt), occ_tp, len(dets), det_count])
+            occ_tp = occluded_matched_count(matched_gt, occluded)
+            occ_rows.append([r["ID"], len(occluded), occ_tp, len(dets), det_count])
 
     precision = tp / (tp + fp) if (tp + fp) else 0.0
     recall = tp / (tp + fn) if (tp + fn) else 0.0
