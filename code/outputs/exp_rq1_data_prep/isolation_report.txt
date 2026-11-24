@@ -1,0 +1,8 @@
+COCO 独立测试清单: 200 张 (seed=1, 与 dev 交集 0)
+CrowdHuman 独立测试清单: 200 张 (seed=1, 与 dev 交集 0)
+训练集(CrowdHuman train 抽样) 与 dev 交集: 0
+训练集(CrowdHuman train 抽样) 与独立测试集交集: 0
+dev 与独立测试集交集: 0
+CrowdHuman 官方 train 与 val(dev200) ID 交集: 0（官方划分应为 0）
+COCO 侧未使用 train2017 图像（训练仅 CrowdHuman train），无跨集泄漏面
+隔离检查结论: PASS: 训练/开发/测试三清单互不相交
