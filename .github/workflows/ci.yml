@@ -28,6 +28,8 @@ jobs:
         run: pip install numpy scipy
       - name: 遮挡匹配单测
         run: python code/tests/test_occluded_matching.py
+      - name: E2 遮挡增强几何测试（numpy）
+        run: python code/tests/test_occlusion_aug.py
 
   data-prep-tests:
     runs-on: ubuntu-latest
