@@ -1,0 +1,47 @@
+# 9月28日任务卡: 同源对照实验 + ONNX导出验证 固定配置
+# 原则: 每组对照只改变一个因素(预处理), 模型/阈值/输入尺寸全部不动
+run:
+  experiment_id: exp_20260928_pairwise
+  seed: 0
+
+model:
+  name: yolov8n
+  weights: weights/yolov8n.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+variants:            # 同源: 同一批输入图, 每组只改一个预处理因素
+  original:          # 原图(对照组)
+    gamma: null
+    clahe: false
+  gamma_0.5:         # Gamma 0.5 提亮(暗光场景预处理的候选)
+    gamma: 0.5
+    clahe: false
+  clahe_2x8:         # CLAHE clipLimit=2.0 tile=8x8(标准参数)
+    gamma: null
+    clahe: true
+
+data:
+  # 定量对照(有GT): 复用9/18 CrowdHuman固定200张清单, 保证同源
+  crowdhuman:
+    images_dir: ../data/crowdhuman/Images
+    annotation_file: ../data/crowdhuman/annotation_val.odgt
+    baseline_ids: outputs/exp_20260918_crowdhuman_baseline/baseline_ids.csv
+    n_images: 200
+  # 夜间定性对照(无GT, 只比检出数): 从基线视频每43帧抽1帧, 共30帧
+  video_frames:
+    video: ../data/raw/baseline_video_sample04.mp4
+    stride: 43
+    max_frames: 30
+
+onnx:
+  export: true
+  opset: 12
+  # 导出后用onnxruntime对同一批图验证: 定量集抽前60张 + 夜间30帧
+  verify_n_crowdhuman: 60
+  verify_n_video: 30
+
+outputs:
+  root: outputs/exp_20260928_pairwise

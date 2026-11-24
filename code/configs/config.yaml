@@ -1,0 +1,25 @@
+# 9月检测基线固定配置 —— 改动任何一项都必须另存新文件并记录到实验台账
+run:
+  experiment_id: exp_20260913_det_baseline
+  seed: 0
+
+model:
+  name: yolov8n          # 选型理由: 有官方RKNN导出路径(rknn-model-zoo), 9/25前不改
+  weights_source: ultralytics官方yolov8n.pt (COCO预训练)
+  weights_sha256: records/yolov8n.pt.sha256
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280            # 4K视频统一缩放到此推理尺寸, 与后续导出ONNX/RKNN保持一致
+  classes: [0]           # 只保留person, COCO类别0
+
+video:
+  path: ../data/raw/baseline_video_sample04.mp4
+  sha256: 08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03
+  source: 项目/素材/火把节素材/Sample_04_火把节_火堆周边_超高密度人群_固定近景_4K30.mp4
+  duration_s: 43.8
+  fps: 30.01
+  resolution: 3840x2160
+
+output:
+  detections_csv: ../outputs/exp_20260913_det_baseline/detections.csv
+  annotated_video: ../outputs/exp_20260913_det_baseline/annotated.mp4

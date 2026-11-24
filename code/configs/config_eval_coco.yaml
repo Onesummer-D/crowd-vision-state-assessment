@@ -1,0 +1,32 @@
+# 9月18日任务卡: COCO val2017 person 基线评测固定配置
+run:
+  experiment_id: exp_20260918_coco_baseline
+  seed: 0                    # 固定抽样种子, 清单不得随口更换
+
+data:
+  images_dir: ../data/coco/val2017
+  annotation_file: ../data/coco/annotations/instances_val2017.json
+  n_samples: 200             # 任务卡要求100-200张, 固定200
+  min_person_count: 1        # 只抽含person的图, 保证召回率口径有意义
+
+model:
+  name: yolov8n
+  weights: weights/yolov8n.pt   # 与9/12基线同一权重, sha256见records/
+  conf: 0.25
+  iou: 0.7                   # NMS IoU(推理口径, 与检测基线一致)
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  # —— 评测口径(与推理口径分开, 不得混用) ——
+  iou_match: 0.5             # GT匹配阈值: 匈牙利匹配, IoU>=0.5记TP
+  person_only: true          # GT只取category_id=1(person), crowd(RLE/iscrowd=1)不计入GT
+  # precision = TP / (TP + FP)
+  # recall    = TP / (TP + FN), FN = 未匹配GT
+  # 人数MAE   = mean(|det_count - gt_count|), det_count为conf>=conf阈值的框数
+  # 耗时      = 每图端到端(读图+前处理+推理+后处理)毫秒, 报均值与P95
+outputs:
+  baseline_ids: ../outputs/exp_20260918_coco_baseline/baseline_ids.csv
+  metrics_csv: ../outputs/exp_20260918_coco_baseline/metrics.csv
+  detections_csv: ../outputs/exp_20260918_coco_baseline/detections_coco.csv
+  log: ../outputs/exp_20260918_coco_baseline/run_log.txt

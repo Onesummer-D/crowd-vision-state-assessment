@@ -1,0 +1,26 @@
+# 9月18日任务卡: CrowdHuman val 遮挡边界评测固定配置
+# 前置: 人工下载 CrowdHuman_val.zip + annotation_val.odgt 放入 data/crowdhuman/ 并解压
+run:
+  experiment_id: exp_20260918_crowdhuman_baseline
+  seed: 0
+
+data:
+  images_dir: ../data/crowdhuman/Images      # 解压 CrowdHuman_val.zip 得到
+  annotation_file: ../data/crowdhuman/annotation_val.odgt
+  n_samples: 200
+  min_person_count: 1
+
+model:
+  name: yolov8n
+  weights: weights/yolov8n.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  iou_match: 0.5
+  gt_box: fbox            # full body 框; vbox(可见框)已同步记录用于遮挡分层
+  # CrowdHuman val 共4370张, 官方协议另见 https://www.crowdhuman.org
+outputs:
+  metrics_csv: ../outputs/exp_20260918_crowdhuman_baseline/metrics.csv

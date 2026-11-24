@@ -1,0 +1,8 @@
+sample_id,数据来源,文件,划分,标签状态,使用许可,用途,采集日期,场景,访问范围,是否可公开,备注
+baseline_video_sample04,团队自采(火把节素材),data/raw/baseline_video_sample04.mp4,开发调试,未标注,项目内部使用,检测基线固定视频,未知,火把节火堆周边超高密度固定近景 4K30,项目成员,否,sha256=08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03
+coco_val2017,COCO官方(http://cocodataset.org),待下载,调试清单100-200张,官方标注,CC BY 4.0 / 官方条款,通用person基线,,,项目成员,是,9/18前固定sample清单
+crowdhuman_val,CrowdHuman官方(https://www.crowdhuman.org),待下载,调试清单100-200张,官方标注(full/visible/head+ignore),官方许可,遮挡边界测试,,,项目成员,是,9/18前固定sample清单
+mot17_train,MOTChallenge官方(https://motchallenge.net),待下载,仅训练序列,官方GT,官方许可(学术),跟踪小样,,,项目成员,是,9/25任务使用
+coco_val2017_images,COCO官方(http://images.cocodataset.org),data/coco/val2017/ (5000张),调试清单200张(seed=0),官方标注,官方条款(非商业研究),9/18通用person基线,2026-09-13下载,通用自然图像,项目成员,是,val2017.zip 815585330字节 完整性已校验; [2026-09-19复核补充] 复核人黄玥因官方源极慢改用ModelScope PAI/COCO2017官方镜像获取, 复现SHA-256逐位一致, 镜像等效性经复核证实
+coco_val2017_ann,COCO官方,data/coco/annotations/instances_val2017.json,同上,官方标注,官方条款,评测参考GT,,,项目成员,是,person category_id=1 crowd已剔除
+mot17_train_02,CrowdHuman官方(hf-mirror镜像sshao0516/CrowdHuman),data/crowdhuman/Images/ (4370张),调试清单200张(seed=0),官方标注,CC BY-NC 4.0(非商业研究),遮挡边界,2026-09-13下载,密集人群遮挡场景,项目成员,否(许可禁止再分发),zip完整性已校验

@@ -1,0 +1,31 @@
+# 9月25日任务卡: ByteTrack 跟踪基线固定配置
+run:
+  seed: 0
+
+model:
+  name: yolov8n
+  weights: weights/yolov8n.pt     # 与检测基线同一权重
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+tracker:
+  name: bytetrack                  # ultralytics内置ByteTrack实现
+  track_high_thresh: 0.5
+  track_low_thresh: 0.1
+  new_track_thresh: 0.6
+  track_buffer: 30
+  match_thresh: 0.8
+
+sources:
+  # 任务卡要求: MOT17训练短序列(有官方GT) + 自选视频各一段
+  mot17:
+    path: ../data/mot17/MOT17/train/MOT17-02-FRCNN/img1
+    max_frames: 600                # 全序列600帧(50s), 即"短序列"
+    fps: 30
+  self_video:
+    path: ../data/raw/baseline_video_sample04.mp4
+    max_frames: 0                  # 0=整段(43.8s)
+
+output_root: outputs/exp_20260925_track_baseline   # 相对code/目录, 与其他实验一致
