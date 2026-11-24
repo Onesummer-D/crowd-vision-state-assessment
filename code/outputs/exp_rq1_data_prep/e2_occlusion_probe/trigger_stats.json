@@ -1,0 +1,8 @@
+{
+  "images_seen": 32,
+  "images_triggered": 16,
+  "person_centered": 26,
+  "boxes_dropped": 3,
+  "occluders_placed": 36,
+  "trigger_rate": 0.5
+}
