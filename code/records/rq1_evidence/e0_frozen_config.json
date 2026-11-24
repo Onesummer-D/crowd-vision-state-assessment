@@ -1,0 +1,23 @@
+{
+  "epochs": 30,
+  "imgsz": 1280,
+  "batch": 8,
+  "optimizer": "SGD",
+  "lr0": 0.01,
+  "lrf": 0.01,
+  "momentum": 0.937,
+  "weight_decay": 0.0005,
+  "warmup_epochs": 3.0,
+  "box": 7.5,
+  "cls": 0.5,
+  "dfl": 1.5,
+  "cos_lr": false,
+  "amp": true,
+  "workers": 2,
+  "seed": 42,
+  "deterministic": true,
+  "experiment_id": "exp_e0_formal_yolov8n_sgd_b8",
+  "data": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\datasets\\crowdhuman_finetune\\dataset.yaml",
+  "model": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\weights\\smoke_init.pt",
+  "resume_from": null
+}
