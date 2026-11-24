@@ -25,8 +25,8 @@ def run(cmd, **kw):
     return r
 
 
-def extract_flat(zip_path: Path):
-    """解压 zip，把顶层 Images/ 文件夹平铺到 IMAGES。"""
+def extract_flat(zip_path: Path, dest: Path):
+    """解压 zip 到临时目录，把顶层 Images/ 文件夹平铺到 dest。"""
     assert zip_path.exists(), f"缺少 {zip_path}"
     with zipfile.ZipFile(zip_path) as zf:
         names = [n for n in zf.namelist() if n.lower().endswith((".jpg", ".jpeg", ".png"))]
@@ -36,22 +36,26 @@ def extract_flat(zip_path: Path):
     inner = DATA / "Images"
     if inner.is_dir():
         for f in inner.iterdir():
-            dst = IMAGES / f.name
+            dst = dest / f.name
             if dst.exists():
                 f.unlink()
             else:
                 f.rename(dst)
         inner.rmdir()
-    print(f"{zip_path.name} 解压完成 -> {IMAGES}", flush=True)
+    print(f"{zip_path.name} 解压完成 -> {dest}", flush=True)
 
 
 def main():
     IMAGES.mkdir(parents=True, exist_ok=True)
-    for z in ("CrowdHuman_train02.zip", "CrowdHuman_train03.zip"):
-        extract_flat(DATA / z)
+    VAL_IMAGES = DATA / "Images"
+    VAL_IMAGES.mkdir(parents=True, exist_ok=True)
+    for z, dest in (("CrowdHuman_train02.zip", IMAGES),
+                    ("CrowdHuman_train03.zip", IMAGES),
+                    ("CrowdHuman_val.zip", VAL_IMAGES)):
+        extract_flat(DATA / z, dest)
 
     n = len(list(IMAGES.glob("*.jpg"))) + len(list(IMAGES.glob("*.png")))
-    print(f"\nImages_train 共 {n} 张（预期 4000）", flush=True)
+    print(f"\nImages_train 共 {n} 张（>=4000 即可，清单只取 4000）", flush=True)
 
     run([PY, "scripts/prepare_finetune_data.py", "labels"])
     run([PY, "scripts/prepare_finetune_data.py", "verify", "--mode", "formal"])
