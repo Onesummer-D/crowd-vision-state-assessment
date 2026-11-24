@@ -1,0 +1,30 @@
+# 轻量 CI：匹配单测 + 区域指标手算用例（复审指令 四）
+# 无需 GPU、无需原始数据，push/PR 时自动校验核心口径逻辑。
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  hand-cases:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 区域指标手算用例（stdlib only）
+        run: python code/tests/run_hand_cases.py
+
+  matching-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装 numpy/scipy
+        run: pip install numpy scipy
+      - name: 遮挡匹配单测
+        run: python code/tests/test_occluded_matching.py
