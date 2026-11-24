@@ -132,11 +132,23 @@ def _link_or_copy(src: Path, dst: Path):
 
 
 def build_split(ids, images_dir, ann, split, dataset_root, image_size_fn, stats):
-    """为一个 split 生成 images/ + labels/；返回缺失 ID 列表。"""
+    """为一个 split 生成 images/ + labels/；返回缺失 ID 列表。
+
+    第四轮复审 3.1：写入前清理目标目录中不在本清单内的残留文件
+    （旧样本残留会被加载器额外读入），清理计数入 stats。
+    """
     img_out = dataset_root / "images" / split
     lbl_out = dataset_root / "labels" / split
     img_out.mkdir(parents=True, exist_ok=True)
     lbl_out.mkdir(parents=True, exist_ok=True)
+    idset = set(ids)
+    stale = 0
+    for d, suffix in ((img_out, ".jpg"), (lbl_out, ".txt")):
+        for p in d.glob(f"*{suffix}"):
+            if p.stem not in idset:
+                p.unlink()
+                stale += 1
+    stats[f"{split}_stale_removed"] = stale
     missing, n_no_ann, n_bg = [], 0, 0
     for iid in ids:
         img_path = images_dir / (iid + ".jpg")
@@ -171,6 +183,10 @@ def default_image_size_fn(path):
 def cmd_labels(args) -> int:
     train_ids = load_ids(OUT / "train_ids_crowdhuman.csv")
     check_id_list(train_ids, "train_ids_crowdhuman.csv")
+    # 第四轮复审 3.1：正式数据集必须严格等于冻结规模，禁止清单被截断/扩充后静默继续
+    if len(train_ids) != N_TRAIN:
+        print(f"ERROR: 冻结训练清单为 {len(train_ids)} 条，不等于 N_TRAIN={N_TRAIN}，禁止生成")
+        return 2
     dev_ids = load_ids(REPO / "outputs" / "exp_20260918_crowdhuman_baseline" / "baseline_ids.csv")
     check_id_list(dev_ids, "dev crowdhuman 200")
 
@@ -286,25 +302,78 @@ def _write_vis(ann, ids, n=8):
     print(f"抽查可视化: {shown} 张 -> {vis_dir}/")
 
 
-# ---------- verify 子命令：Ultralytics 加载器实读 ----------
+# ---------- verify 子命令：Ultralytics 加载器实读 + 完整性校验 ----------
 
-def cmd_verify() -> int:
-    yaml_path = DATASET / "dataset.yaml"
-    if not yaml_path.exists():
-        print("数据集尚未生成，请先运行 labels 子命令")
+def _expected_sets(mode, ids_csv):
+    """返回 {split: 期望 ID 集合}。拒绝空清单与重复 ID（第四轮复审 二.5）。"""
+    if mode == "formal":
+        train_ids = load_ids(OUT / "train_ids_crowdhuman.csv")
+        if len(train_ids) != N_TRAIN:
+            raise DataPrepError(f"formal 模式要求训练清单恰为 {N_TRAIN} 条，实际 {len(train_ids)}")
+    else:
+        train_ids = load_ids(Path(ids_csv))
+    val_ids = load_ids(REPO / "outputs" / "exp_20260918_crowdhuman_baseline" / "baseline_ids.csv")
+    check_id_list(train_ids, "train ids")
+    check_id_list(val_ids, "dev ids")
+    return {"train": set(train_ids), "val": set(val_ids)}
+
+
+def cmd_verify(args) -> int:
+    """smoke / formal 两种模式（第四轮复审 3.1）。
+
+    通过条件（全部满足才返回 0）：
+    - 目录中图像/标签 ID 集合与冻结清单完全一致（无缺、无残留、无重复）；
+    - Ultralytics 加载器实际扫描的标签数与清单一致（校验前强制清缓存防污染）。
+    """
+    data_yaml = DATASET / "dataset.yaml" if args.mode == "formal" else Path(args.data)
+    if not data_yaml.exists():
+        print(f"数据集不存在: {data_yaml}（请先运行 labels 子命令）")
         return 1
+    try:
+        expected = _expected_sets(args.mode, args.ids)
+    except DataPrepError as e:
+        print(f"ERROR: {e}")
+        return 2
+
+    ok = True
+    ds_root = data_yaml.parent
+    for split in ("train", "val"):
+        exp = expected[split]
+        img_dir = ds_root / "images" / split
+        lbl_dir = ds_root / "labels" / split
+        imgs = {p.stem for p in img_dir.glob("*.jpg")}
+        lbls = {p.stem for p in lbl_dir.glob("*.txt")}
+        if imgs != exp:
+            ok = False
+            print(f"[{split}] FAIL 图像集与清单不一致: 缺 {len(exp - imgs)}，残留 {len(imgs - exp)}")
+        missing_lbl = exp - lbls
+        extra_lbl = lbls - exp
+        if missing_lbl or extra_lbl:
+            ok = False
+            print(f"[{split}] FAIL 标签集不一致: 缺 {len(missing_lbl)}，残留 {len(extra_lbl)}")
+        for cache in lbl_dir.glob("*.cache"):
+            cache.unlink()  # 强制重新扫描，防缓存污染
+    if not ok:
+        return 1
+
     from ultralytics.cfg import get_cfg
     from ultralytics.data import build_yolo_dataset
     from ultralytics.data.utils import check_det_dataset
     from ultralytics.utils import DEFAULT_CFG
 
     cfg = get_cfg(DEFAULT_CFG)
-    data = check_det_dataset(str(yaml_path))
-    for mode in ("train", "val"):
-        ds = build_yolo_dataset(cfg, data[mode], batch=16, data=data, mode=mode)
-        n_labels = sum(1 for p in Path(data[mode]).parent.parent.glob(f"labels/{mode}/*.txt"))
-        print(f"[{mode}] 有效图像数(加载器): {len(ds)}, 标签文件数: {n_labels}, 路径: {data[mode]}")
-    return 0
+    data = check_det_dataset(str(data_yaml))
+    for split in ("train", "val"):
+        ds = build_yolo_dataset(cfg, data[split], batch=16, data=data, mode=split)
+        got = {Path(p).stem for p in ds.im_files}
+        n_ok = len(ds)
+        if got != expected[split] or n_ok != len(expected[split]):
+            ok = False
+            print(f"[{split}] FAIL 加载器结果不一致: 扫描 {n_ok}，期望 {len(expected[split])}")
+        else:
+            print(f"[{split}] PASS 加载器 {n_ok} 张与清单完全一致")
+    print(f"verify({args.mode}): {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
 
 
 def main():
@@ -313,12 +382,15 @@ def main():
     sp_labels = sub.add_parser("labels", help="生成 Ultralytics 数据集（硬失败策略）")
     sp_labels.add_argument("--allow-partial", action="store_true",
                            help="仅供管道验证：允许缺失并记录，仍返回非零退出码")
-    sub.add_parser("verify", help="用 Ultralytics 加载器实际读取训练/验证集")
+    sp_verify = sub.add_parser("verify", help="完整性校验 + Ultralytics 加载器实读（smoke/formal）")
+    sp_verify.add_argument("--mode", choices=["smoke", "formal"], default="formal")
+    sp_verify.add_argument("--data", default=str(DATASET / "dataset.yaml"), help="数据集 yaml 路径")
+    sp_verify.add_argument("--ids", default=str(OUT / "smoke_ids.csv"), help="smoke 模式训练清单 CSV")
     args = ap.parse_args()
     if args.cmd == "labels":
         return cmd_labels(args)
     if args.cmd == "verify":
-        return cmd_verify()
+        return cmd_verify(args)
     return cmd_ids()
 
 
