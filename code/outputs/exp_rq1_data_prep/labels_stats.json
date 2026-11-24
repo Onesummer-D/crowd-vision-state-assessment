@@ -1,0 +1,14 @@
+{
+  "skip_tag": 6144,
+  "skip_ignore": 1085,
+  "skip_oob": 0,
+  "train_background_imgs": 0,
+  "train_missing_ann": 0,
+  "val_background_imgs": 0,
+  "val_missing_ann": 0,
+  "train_total": 4000,
+  "train_ok": 1278,
+  "val_total": 200,
+  "val_ok": 200,
+  "allow_partial": true
+}
