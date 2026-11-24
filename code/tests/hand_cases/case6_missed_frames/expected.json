@@ -46,7 +46,7 @@
    "track_id": 1,
    "zone": "A",
    "frames_in_zone": 8,
-   "dwell_s": 0.8,
+   "dwell_s": 1.0,
    "entered": 1,
    "exited": 1
   }
