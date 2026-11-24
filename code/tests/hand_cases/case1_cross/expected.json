@@ -1,0 +1,62 @@
+{
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1,
+   1,
+   1,
+   1,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "B": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter": 1,
+   "exit": 1,
+   "max": 1,
+   "mean": 0.5,
+   "peak_density": 1.0
+  },
+  "B": {
+   "enter": 1,
+   "exit": 1,
+   "max": 1,
+   "mean": 0.5,
+   "peak_density": 1.0
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 5,
+   "dwell_s": 0.5,
+   "entered": 1,
+   "exited": 1
+  },
+  {
+   "track_id": 1,
+   "zone": "B",
+   "frames_in_zone": 5,
+   "dwell_s": 0.5,
+   "entered": 1,
+   "exited": 1
+  }
+ ]
+}
