@@ -48,7 +48,9 @@
    "frames_in_zone": 10,
    "dwell_s": 1.0,
    "entered": 1,
-   "exited": 1
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 9
   }
  ]
 }

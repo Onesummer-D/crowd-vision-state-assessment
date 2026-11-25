@@ -1,20 +1,33 @@
 # -*- coding: utf-8 -*-
-"""区域指标模块 v0.1（2026-11-24 语义整改版，审查意见 2.2 整改）。
+"""区域指标模块 v0.2（2026-11-25，RQ2 第一批：三个边界缺陷修复）。
 
-v0.1 相对 v0 的变化（v0 的 6 个手算用例在新口径下结果不变，全部继续通过）：
-1. 事件按"连续驻留段"计数：同一轨迹同一区域反复进出时，每次进出各计一次
-   （v0 每轨迹每区域最多各计一次，丢失多次进出信息）。
-2. 轨迹中断拆分：同一轨迹同一区域，缺席帧数 >= interruption_frames（默认 3）
-   后再出现，记为新驻留段（新进入/离开）。缺席 1–2 帧视为漏检抖动不拆分
-   （case6 语义保留：漏检帧不制造新事件）。
-3. 有效零值 vs 缺失/无效：可选 frame_status（每帧 valid/missing/invalid）。
-   missing/invalid 帧的占用输出为空（不是 0），区域均值只在 valid 帧上计算，
-   **禁止把已知无效帧当作真实人数 0 参与状态评估**（审查核心意见）。
-4. 停留时长优先用时间戳：dwell = (段末时刻 − 段首时刻) + 名义帧间隔
-   （名义帧间隔 = 该轨迹时间戳差分中位数），不规则抽帧下仍成立；
-   时间戳无效时回退 帧数/fps。
+v0.2 相对 v0.1 的变化（11 个 v0/v0.1 手算用例预期全部不变，继续通过；
+新增 case12/13/14 三个回归用例）：
+1. 明确跨区必拆驻留段：v0.1 按"区域"独立拆段，只看缺席帧数，可能把
+   A→B→A 的短时跨区运动（如 A 帧0–1 → B 帧2–3 → A 帧4–5）错误合并成
+   一次驻留。v0.2 改为按轨迹的观测序列拆段：相邻观测区域不同 = 明确观测
+   到的区域切换，无条件拆分；同区域缺席 >= interruption_frames（默认 3）
+   = 暂时漏检，按中断策略拆分；同区域缺席 1–2 帧 = 漏检抖动，不拆分
+   （case6 语义保留）。
+2. 统一帧质量处理：missing/invalid 帧上的轨迹观测（上游断流/推理中断时
+   残留的过期轨迹行）不再只是占用输出 None，而是整体剔除——不参与逐帧
+   占用、驻留段拆分、进出事件与停留时长，杜绝无效轨迹污染后续指标
+   （case13）。
+3. 有效零值 vs 不可评估：窗口内 valid 帧数为 0 时（整段 missing/invalid，
+   case14），平均占用、最大占用、峰值密度输出空值（None，CSV 中为空单元格），
+   与"真实零人数"区分；frames_valid/frames_missing/frames_invalid 计数保留，
+   供 CSI 侧据此判"状态不可评估"。进出事件计数仍为 0（无任何有效观测就
+   没有任何可记录的驻留段，0 是真实值而非误报的零）。
 
-仍属 v0/v0.1 的已知边界（接入 CSI 前必须在 v1 解决，见 docs/CSI规则草案框架.md）：
+保留 v0.1 口径（详见 git 历史与 docs/CSI规则草案框架.md）：
+- 事件按"连续驻留段"计数：同一轨迹同一区域反复进出时，每次进出各计一次。
+- 停留时长优先用时间戳：dwell = (段末时刻 − 段首时刻) + 名义帧间隔
+  （名义帧间隔 = 该轨迹有效观测时间戳差分中位数），不规则抽帧下仍成立；
+  时间戳无效时回退 帧数/fps。
+- missing/invalid 帧占用输出为空；区域均值只在 valid 帧上计算，
+  **禁止把已知无效帧当作真实人数 0 参与状态评估**。
+
+仍属 v0.2 的已知边界（接入 CSI 前必须在 v1 解决，见 docs/CSI规则草案框架.md）：
 - ROI 仅支持矩形；多边形 ROI、地面落脚点归属、物理尺度标定（人/m²、Fruin 阈值）未实现
 - 密度仍是 人/万px²，不能直接用于物理密度判断
 - 轨迹终止即记离开（遮挡导致的终止会被误判为离开）
@@ -32,15 +45,19 @@ v0.1 相对 v0 的变化（v0 的 6 个手算用例在新口径下结果不变�
 - 框归属区域: 框中心点 (cx, cy) = ((x1+x2)/2, (y1+y2)/2)；
   区域含边界左/上、不含右/下（半开区间 [x1,x2) x [y1,y2)），保证边界情形唯一。
   不属于任何区域记为 "__outside__"。
-- 逐帧区域占用数: 该帧所有框中归属该区域的数量；missing/invalid 帧输出为空。
-- 进入/离开事件: 按连续驻留段计数（见上 1、2）。
-- 停留时长: 见上 4。
+- 帧质量: missing/invalid 帧上的轨迹观测一律剔除（占用、事件、停留都不计）。
+- 逐帧区域占用数: 该帧所有有效观测框中归属该区域的数量；missing/invalid 帧输出为空。
+- 驻留段拆分: 按轨迹观测序列，明确跨区必拆；同区缺席 >= interruption_frames 拆；
+  同区缺席 1–2 帧视为漏检抖动不拆。
+- 进入/离开事件: 每个驻留段各计一次进入与离开。
+- 停留时长: 见上（时间戳驱动，覆盖时长口径）。
 - 密度: 占用数 / 区域面积(px^2) * 10000，单位 人/万px²（v1 标定落地后换 人/m^2）。
+- 全窗口无有效帧: 均值/最大占用/峰值密度输出空值（不可评估），事件计数为 0。
 
 用法:
     .venv/Scripts/python scripts/zone_metrics.py <tracks.csv> <zones.json> <out_dir> [fps] [frame_status.csv]
 输出 out_dir/:
-    zone_frame_occupancy.csv   每帧每区域占用数（missing/invalid 帧为空）
+    zone_frame_occupancy.csv   每帧每区域占用数（missing/invalid 帧及不可评估结果为空）
     zone_track_summary.csv     每轨迹每驻留段: 帧数/停留秒/段起止帧
     zone_summary.csv           每区域: 进出事件/最大占用/valid帧均值/峰值密度/帧状态计数
     frame_status 计数使"缺失占比"可追溯，供 CSI 侧做质量降级判断。
@@ -111,18 +128,27 @@ def nominal_dt(timestamps):
     return statistics.median(dts)
 
 
-def split_segments(frames, interruption_frames):
-    """把该轨迹在某区域的帧序列按缺席长度拆成连续驻留段。
-    缺席帧数 = 相邻帧号差 − 1；>= interruption_frames 时拆分。"""
+def split_stay_segments(obs, interruption_frames):
+    """把单条轨迹的观测序列拆成连续驻留段。
+
+    obs: 按帧号排序的 [(frame, zone), ...]（仅含 valid 帧观测）。
+    拆分规则：
+    - 相邻观测区域不同 = 明确观测到的区域切换，**无条件拆分**
+      （修复 A→B→A 短时跨区被合并的问题）；
+    - 同区域但缺席帧数 = 帧号差 − 1 >= interruption_frames，按中断策略拆分；
+    - 同区域缺席 1–2 帧 = 暂时漏检抖动，不拆分（case6 语义保留）。
+    返回 [(zone, [frames...]), ...]，段内帧号严格递增。
+    """
     segments = []
-    cur = [frames[0]]
-    for prev, nxt in zip(frames, frames[1:]):
-        if nxt - prev - 1 >= interruption_frames:
-            segments.append(cur)
-            cur = [nxt]
+    cur_zone, cur_frames = obs[0][1], [obs[0][0]]
+    for (prev_f, prev_z), (next_f, next_z) in zip(obs, obs[1:]):
+        gap = next_f - prev_f - 1
+        if next_z != prev_z or gap >= interruption_frames:
+            segments.append((cur_zone, cur_frames))
+            cur_zone, cur_frames = next_z, [next_f]
         else:
-            cur.append(nxt)
-    segments.append(cur)
+            cur_frames.append(next_f)
+    segments.append((cur_zone, cur_frames))
     return segments
 
 
@@ -134,25 +160,27 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None, interruption_f
         hi = max(hi, max(frame_status.keys(), default=-1))
         n_frames = hi + 1
     occ = defaultdict(lambda: defaultdict(int))          # frame -> zone -> count
-    frames_of = defaultdict(lambda: defaultdict(list))   # track -> zone -> [frame]
-    ts_of = defaultdict(list)                            # track -> [timestamp]
+    obs_of = defaultdict(list)                           # track -> [(frame, zone, ts)]（仅 valid 帧观测）
+    n_dropped = 0                                        # 被剔除的 missing/invalid 帧观测数（可追溯）
     for r in tracks:
+        if frame_status.get(r["frame_id"], VALID) != VALID:
+            n_dropped += 1
+            continue
         cx = (r["x1"] + r["x2"]) / 2.0
         cy = (r["y1"] + r["y2"]) / 2.0
         z = assign_zone(cx, cy, zones)
         occ[r["frame_id"]][z] += 1
-        frames_of[r["track_id"]][z].append(r["frame_id"])
-        ts_of[r["track_id"]].append((r["frame_id"], r["timestamp_s"]))
+        obs_of[r["track_id"]].append((r["frame_id"], z, r["timestamp_s"]))
 
-    # 每轨迹名义帧间隔（不规则时间间隔支持）
+    # 每轨迹名义帧间隔（基于有效观测的时间戳；不规则时间间隔支持）
     dt_of = {}
-    for tid, pairs in ts_of.items():
-        dt_of[tid] = nominal_dt([t for _, t in pairs])
+    for tid, obs in obs_of.items():
+        dt_of[tid] = nominal_dt([t for _, _, t in obs])
 
     def dwell_s(tid, seg_frames):
         dt = dt_of.get(tid)
         if dt:
-            ts = dict(ts_of[tid])
+            ts = {f: t for f, _, t in obs_of[tid]}
             t0, t1 = ts[seg_frames[0]], ts[seg_frames[-1]]
             return (t1 - t0) + dt
         return len(seg_frames) / fps
@@ -161,15 +189,15 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None, interruption_f
     track_rows = []   # (track_id, zone, frames_in_zone, dwell_s, entered, exited, seg_start, seg_end)
     enter_cnt = defaultdict(int)
     exit_cnt = defaultdict(int)
-    for tid in sorted(frames_of):
-        for z, frames in sorted(frames_of[tid].items()):
-            frames = sorted(frames)
-            for seg in split_segments(frames, interruption_frames):
-                d = dwell_s(tid, seg)
-                track_rows.append([tid, z, len(seg), round(d, 6), 1, 1, seg[0], seg[-1]])
-                if z in zone_names:
-                    enter_cnt[z] += 1
-                    exit_cnt[z] += 1
+    for tid in sorted(obs_of):
+        obs = sorted(obs_of[tid])
+        seq = [(f, z) for f, z, _ in obs]
+        for z, seg_frames in split_stay_segments(seq, interruption_frames):
+            d = dwell_s(tid, seg_frames)
+            track_rows.append([tid, z, len(seg_frames), round(d, 6), 1, 1, seg_frames[0], seg_frames[-1]])
+            if z in zone_names:
+                enter_cnt[z] += 1
+                exit_cnt[z] += 1
 
     # 逐帧占用（missing/invalid 帧输出 None）
     all_frames = list(range(n_frames))
@@ -197,13 +225,17 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None, interruption_f
             n_invalid += 1
 
     summary_rows = []
-    denom = max(n_valid, 1)
     for name, x1, y1, x2, y2 in zones:
         area = (x2 - x1) * (y2 - y1)
-        mean_occ = sum_occ[name] / denom
-        peak_density = max_occ[name] / area * 10000
+        if n_valid == 0:
+            # 全窗口无有效帧：不可评估，禁止输出 0 冒充"真实零值"
+            mx = mean_occ = peak_density = None
+        else:
+            mx = max_occ[name]
+            mean_occ = round(sum_occ[name] / n_valid, 6)
+            peak_density = round(mx / area * 10000, 6)
         summary_rows.append([name, enter_cnt[name], exit_cnt[name],
-                             max_occ[name], round(mean_occ, 6), round(peak_density, 6),
+                             mx, mean_occ, peak_density,
                              int(area), n_valid, n_missing, n_invalid])
     return frame_rows, track_rows, summary_rows, zone_names
 
