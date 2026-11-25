@@ -1,0 +1,9 @@
+experiment_id,指标,数值,单位,样本数,口径说明
+exp_e1_eval_coco,precision,0.4301,ratio,200,"IoU>=0.5匈牙利匹配, conf>=0.25, 非crowd person GT"
+exp_e1_eval_coco,recall,0.5758,ratio,200,"同上, FN=未匹配GT数"
+exp_e1_eval_coco,count_MAE,2.57,人/图,200,"|det_count - gt_count|均值, det_count=conf>=0.25框数"
+exp_e1_eval_coco,time_mean,122.5,ms/图,200,"端到端(读图+推理+后处理), imgsz=1280, RTX 5060"
+exp_e1_eval_coco,time_p95,150.2,ms/图,200,P95
+exp_e1_eval_coco,TP,452,个,200,
+exp_e1_eval_coco,FP,599,个,200,
+exp_e1_eval_coco,FN,333,个,200,
