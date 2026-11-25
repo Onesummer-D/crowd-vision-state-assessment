@@ -1,0 +1,28 @@
+{
+ "dev_ids_coco200.csv": {
+  "sha256": "ca1314d01e18808ce63f0a8008016b2c094fafeda98bb55f3424e0d8d5b7ece1",
+  "n": 200,
+  "unique": 200,
+  "dup": 0
+ },
+ "dev_ids_crowdhuman200.csv": {
+  "sha256": "8320bf40691b5357adbeeab1b002a17bf4f94753d4d0a6afe35188f8d4fc1be5",
+  "n": 200,
+  "unique": 200,
+  "dup": 0
+ },
+ "test_ids_coco200.csv": {
+  "sha256": "c82fed0f0ad5f73d158983cf423e3bd165cf3b1b9957ccba5717a3117a4804d4",
+  "n": 200,
+  "unique": 200,
+  "dup": 0
+ },
+ "test_ids_crowdhuman200.csv": {
+  "sha256": "c786f7bde8ce2611bc63a4b4177bff1960fcc5c7d809fbc03b5b376668ab4743",
+  "n": 200,
+  "unique": 200,
+  "dup": 0
+ },
+ "dev_coco_vs_dev_ch_overlap": 0,
+ "dev_vs_test_overlap": 0
+}
