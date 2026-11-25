@@ -12,7 +12,7 @@
 | RKNN-Toolkit2 兼容版本（PyPI 实查） | 2.5.0（最新），manylinux x86_64 wheel 覆盖 cp36–cp312 → **需 Python ≤3.12** |
 | 方案 | micromamba（2.10.0，单二进制解包，apt 无 bzip2 时用 Python tarfile 解包）建隔离 env `rknn`，Python 3.12 + rknn-toolkit2==2.5.0 |
 
-## 二、环境配置（可复现）
+## 二、环境配置（可复现，2026-11-26 实测通过）
 
 ```bash
 # WSL Ubuntu 内
@@ -21,8 +21,20 @@ python3 -c "import tarfile; tarfile.open('/tmp/mm.tar.bz2','r:bz2').extract('bin
 cp /tmp/mmext/bin/micromamba ~/bin/micromamba && chmod +x ~/bin/micromamba
 export MAMBA_ROOT_PREFIX=~/micromamba
 ~/bin/micromamba create -y -n rknn -c conda-forge python=3.12
-~/bin/micromamba run -n rknn python -m pip install rknn-toolkit2==2.5.0
+# 关键 1：torch 依赖（>=1.13.1,<=2.2.0）先装 CPU 版，避免 pip 拉取 2.5 GB+ CUDA 包
+~/bin/micromamba run -n rknn python -m pip install \
+    --index-url https://download.pytorch.org/whl/cpu 'torch==2.2.0'
+# 关键 2：/tmp 为 3.9G tmpfs 内存盘，大 wheel 解包必须换到磁盘
+export TMPDIR=~/tmp && mkdir -p ~/tmp
+# 关键 3：默认镜像源查不到 rknn-toolkit2（返回 versions: none），须指定官方源
+~/bin/micromamba run -n rknn python -m pip install \
+    --index-url https://pypi.org/simple --no-cache-dir rknn-toolkit2==2.5.0
+# 验证
+~/bin/micromamba run -n rknn python -c 'from rknn.api import RKNN; print("ok")'
 ```
+
+实测安装结果：rknn-toolkit2 2.5.0 + torch 2.2.0+cpu + numpy 1.26.4 + onnx 1.18.0 +
+onnxruntime 1.26.0 + opencv-python 4.11.0.86，导入验证通过。
 
 设计约束落实：
 
