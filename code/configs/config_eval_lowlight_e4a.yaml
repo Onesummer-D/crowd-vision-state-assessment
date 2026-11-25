@@ -1,0 +1,22 @@
+# E2 微调权重在冻结低亮度子集 149 张上的基线评价（E2结果复审 二.5）
+# 与 config_eval_lowlight_b0.yaml 唯一差异：权重、experiment_id
+run:
+  experiment_id: exp_e4a_eval_lowlight149
+  seed: 42
+
+data:
+  images_dir: ../data/crowdhuman/Images
+  annotation_file: ../data/crowdhuman/annotation_val.odgt
+  manifest: outputs/exp_rq1_lowlight/lowlight_ids_a.csv
+
+model:
+  name: yolov8n-e2
+  weights: outputs/exp_e4a_formal_yolov8n_sgd_b8_mix/weights/best.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  iou_match: 0.5
+  gt_box: fbox
