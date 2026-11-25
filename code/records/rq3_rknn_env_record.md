@@ -14,29 +14,32 @@
 
 ## 二、环境配置（可复现，2026-11-26 实测通过）
 
+最终采用 **rknn-toolkit2==2.3.2**（环境名 `rknn232`；2.5.0 被上游 bug 否决，见第三节）：
+
 ```bash
 # WSL Ubuntu 内
 curl -sL https://micro.mamba.pm/api/micromamba/linux-64/latest -o /tmp/mm.tar.bz2
 python3 -c "import tarfile; tarfile.open('/tmp/mm.tar.bz2','r:bz2').extract('bin/micromamba','/tmp/mmext',filter='data')"
 cp /tmp/mmext/bin/micromamba ~/bin/micromamba && chmod +x ~/bin/micromamba
 export MAMBA_ROOT_PREFIX=~/micromamba
-~/bin/micromamba create -y -n rknn -c conda-forge python=3.12
+~/bin/micromamba create -y -n rknn232 -c conda-forge python=3.12
 # 关键 1：torch 依赖（>=1.13.1,<=2.2.0）先装 CPU 版，避免 pip 拉取 2.5 GB+ CUDA 包
-~/bin/micromamba run -n rknn python -m pip install \
+~/bin/micromamba run -n rknn232 python -m pip install \
     --index-url https://download.pytorch.org/whl/cpu 'torch==2.2.0'
 # 关键 2：/tmp 为 3.9G tmpfs 内存盘，大 wheel 解包必须换到磁盘
 export TMPDIR=~/tmp && mkdir -p ~/tmp
 # 关键 3：默认镜像源查不到 rknn-toolkit2（返回 versions: none），须指定官方源
-~/bin/micromamba run -n rknn python -m pip install \
-    --index-url https://pypi.org/simple --no-cache-dir rknn-toolkit2==2.5.0
-# 关键 4：setuptools>=81 已移除 pkg_resources（rknn-toolkit2 依赖），须降级
-~/bin/micromamba run -n rknn python -m pip install 'setuptools<81'
+# 关键 4：setuptools>=81 已移除 pkg_resources、onnx>=1.17 已移除 onnx.mapping
+#        （rknn-toolkit2 2.3.2 两者都依赖），版本必须钉住
+~/bin/micromamba run -n rknn232 python -m pip install \
+    --index-url https://pypi.org/simple --no-cache-dir \
+    rknn-toolkit2==2.3.2 'setuptools<81' 'onnx==1.16.1'
 # 验证
-~/bin/micromamba run -n rknn python -c 'from rknn.api import RKNN; print("ok")'
+~/bin/micromamba run -n rknn232 python -c 'from rknn.api import RKNN; print("ok")'
 ```
 
-实测安装结果：rknn-toolkit2 2.5.0 + torch 2.2.0+cpu + numpy 1.26.4 + onnx 1.18.0 +
-onnxruntime 1.26.0 + opencv-python 4.11.0.86 + setuptools 80.10.2，导入验证通过。
+实测安装结果：rknn-toolkit2 2.3.2 + torch 2.2.0+cpu + numpy 1.26.4 + onnx 1.16.1 +
+onnxruntime + opencv-python + setuptools 80.10.2，导入验证通过。
 
 设计约束落实：
 
