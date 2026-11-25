@@ -1,10 +1,11 @@
 # -*- coding: utf-8 -*-
-"""crowd/ignore 辅助评价（独立报告，不替换历史主表）。
+"""包含群体框的 GT 口径敏感性分析（独立报告，不替换历史主表）。
 
 背景：E4-a COCO 训练标签剔除了 iscrowd=1 标注（prepare_e4a_data.py 明示的
-简化策略），主口径（coco_eval.py）GT 也剔除 iscrowd。本脚本做辅助口径：
+简化策略），主口径（coco_eval.py）GT 也剔除 iscrowd。本脚本做口径敏感性分析：
 GT 含 iscrowd person，用与主口径相同的检出（conf=0.25）与匹配（IoU≥0.5
 匈牙利一对一）重算 P/R/MAE，并单列 crowd 子集召回。
+用于检验"主口径剔除群体框"这一选择对结论（E4-a 相对基线的差距排序）的影响。
 
 注意：detections_coco.csv 的框坐标为 4 位小数（主口径同源文件），
 IoU≥0.5 匹配下该舍入影响可忽略，口径差异已在报告注明。
@@ -55,7 +56,8 @@ def main():
         if a.get("iscrowd", 0) == 1:
             gt_crowd.setdefault(a["image_id"], []).append([x, y, x + w, y + h])
 
-    report = {"口径": "GT 含 iscrowd person（主口径剔除）；"
+    report = {"分析名称": "包含群体框的 GT 口径敏感性分析",
+              "口径": "GT 含 iscrowd person（主口径剔除）；"
                      "检出 conf=0.25 与主口径同源；IoU>=0.5 匈牙利一对一",
               "note": "detections 框为 4 位小数（主口径同源），影响可忽略",
               "models": {}}
