@@ -302,7 +302,7 @@ def cmd_build(coco_source_zip=None):
 
 # ---------- verify ----------
 
-def _failures(report, key, name, failures, detail):
+def _failures(report, key, name, failures):
     """统一登记一项硬失败检查。"""
     report["checks"][key] = {"name": name, "failures": failures[:20],
                              "n_failures": len(failures), "pass": not failures}
