@@ -1,0 +1,26 @@
+{
+  "口径": "COCOeval 原生 crowd 处理（GT 保留 iscrowd；与 crowd GT 匹配的检出计忽略不计 FP；crowd GT 不进 recall 分母）；dets=official_ap_eval 全精度候选 conf=0.001",
+  "n_crowd_gt": 17,
+  "models": {
+    "B0": {
+      "AP_mAP50_95_with_crowd_handling": 0.5116,
+      "crowd_zone_unmatched_dets(conf>=0.25)": 2
+    },
+    "E0": {
+      "AP_mAP50_95_with_crowd_handling": 0.3152,
+      "crowd_zone_unmatched_dets(conf>=0.25)": 2
+    },
+    "E2": {
+      "AP_mAP50_95_with_crowd_handling": 0.3143,
+      "crowd_zone_unmatched_dets(conf>=0.25)": 2
+    },
+    "E1": {
+      "AP_mAP50_95_with_crowd_handling": 0.3159,
+      "crowd_zone_unmatched_dets(conf>=0.25)": 0
+    },
+    "E4a": {
+      "AP_mAP50_95_with_crowd_handling": 0.3699,
+      "crowd_zone_unmatched_dets(conf>=0.25)": 0
+    }
+  }
+}
