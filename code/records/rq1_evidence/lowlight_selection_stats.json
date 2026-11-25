@@ -1,0 +1,18 @@
+{
+  "source": "CrowdHuman val 暗光子集（来源 A）",
+  "n_val_total": 4370,
+  "n_excluded_dev_test": 400,
+  "n_candidates_scored": 3970,
+  "n_picked": 149,
+  "brightness": {
+    "min": 11.43,
+    "max": 227.14,
+    "median": 113.455,
+    "picked_mean": 51.69617449664429,
+    "picked_max": 62.99
+  },
+  "overlap_with_dev": 0,
+  "overlap_with_test": 0,
+  "seed": 42,
+  "verdict": "PASS: 与 dev/test 零重叠"
+}
