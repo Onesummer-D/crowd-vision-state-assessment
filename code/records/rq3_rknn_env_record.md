@@ -78,3 +78,29 @@ cd /mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code
 顺序：E0 打通 → E4-a 导出 1280 ONNX（Windows venv 导出，指纹登记）
 → E4-a RKNN FP16 → 三端对照固化 → INT8（校准仅用训练来源图像）→
 640/960/1280 输入配置矩阵。
+
+## 五、API 行为实测补充（2026-11-26，INT8 两轮踩坑后补记）
+
+以下均为 rknn-toolkit2 **2.3.2** 实测行为（WSL `rknn232` 环境）：
+
+1. **`RKNN.inference` 无 `data_type` 参数**（签名仅
+   `(inputs, data_format, inputs_pass_through, get_frame_id)`）。
+   量化模型在模拟器上返回**原生 int8 原始值**（dtype float32 但值为 int8 档位），
+   直接与 FP32 比对会产生检出全 0、max_abs 数百的假差异。
+   首轮 INT8 FAIL（`E4a_rknn_int8_report.json` 初版）即此因，非真实量化劣化。
+2. **`load_rknn` 加载的模型不支持模拟器推理**（报错要求 set target），
+   模拟器对照必须在同进程内 `load_xxx` + `build` 后直接跑。
+3. **INT8 反量化的正确路径是官方 `accuracy_analysis`**：
+   - 输入为图像/npy 路径列表；**npy 必须是 NCHW float32**（报错信息明示
+     expect 'nchw' like (1,3,H,W)），值域 0-255（config mean/std 归一化
+     由工具链按契约施加，与 inference 喂 uint8 NHWC 等价）；
+   - `simulator/npy/output0.npy` = 量化模型逐层运行结果，**已反量化回 float32**
+     （`output0_int8.npy` 为原始 int8 档位值，`output0-rs.npy` 为中间 reshape
+     形态，勿用）；`golden/npy/output0.npy` = 浮点模型同输入结果；
+   - 多样本命名不确定，**每张图单独调用一次**（独立 output_dir）最稳；
+   - 快照 I/O 落 /mnt/d（9P）很慢，output_dir 放 WSL 原生盘（~/tmp）可加速
+     数倍；~/tmp 随 WSL 空闲回收，关键指标须即时落盘项目目录。
+4. **per-tensor 激活量化的结构性风险**：检测头把框回归（0–imgsz）与分数
+   （0–1）拼进同一张量时，统一 scale≈imgsz/127，分数通道量化步长远超值域
+   → int8 全 0、检出全灭（E4-a INT8 实测证实，见三端对照记录第五节）。
+   该问题与校准集无关；余弦误差（0.99985）对正比例不敏感，不能作通过依据。
