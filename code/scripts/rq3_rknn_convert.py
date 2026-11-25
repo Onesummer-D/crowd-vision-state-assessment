@@ -34,7 +34,7 @@ OUT = REPO / "outputs" / "exp_rq3_rknn"
 # 开发集固定真实图像（冻结清单内，与主口径同源；禁止用测试集）
 DEV_IMG = REPO / "outputs" / "exp_rq1_data_prep" / "dev_ids_coco200.csv"
 IMG_ROOT_COCO = REPO.parent / "data" / "coco" / "val2017"
-IMG_ROOT_CH = REPO.parent / "data" / "crowdhuman" / "images"
+IMG_ROOT_CH = REPO.parent / "data" / "crowdhuman" / "Images"
 N_CHECK = 8  # 一致性对照图像数（受模拟器速度限制）
 
 CONTRACT = {
