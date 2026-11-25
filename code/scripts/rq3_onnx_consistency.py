@@ -95,9 +95,18 @@ def onnx_forward(onnx_path, x):
     return sess.run(None, {inp: x})[0]
 
 
+def guard_outputs(yt, yo):
+    """比较前硬校验：shape 一致、全部数值有限（防广播误判/NaN 扩散）。"""
+    if list(yt.shape) != list(yo.shape):
+        raise SystemExit(f"输出 shape 不一致: {yt.shape} vs {yo.shape}")
+    if not (np.isfinite(yt).all() and np.isfinite(yo).all()):
+        raise SystemExit("输出含非有限数值（NaN/Inf），拒绝比较")
+
+
 def compare(pt_path, onnx_path, x):
     yt = torch_forward(pt_path, x)
     yo = onnx_forward(onnx_path, x)
+    guard_outputs(yt, yo)
     yt64, yo64 = yt.astype(np.float64), yo.astype(np.float64)
     diff = np.abs(yt64 - yo64)
     # 原始检测头输出含无界回归通道，float32 跨框架累积顺序差异使
@@ -129,24 +138,36 @@ def main():
     else:
         log(f"未找到遗留 ONNX: {LEGACY_ONNX}")
 
-    # ② E0/E1 导出 + 一致性
+    # ② E0/E1 导出 + 一致性（必需模型缺失一律硬失败，禁止 all(empty) 误报 PASS）
+    missing = [f"{tag}:{pt}" for tag, pt in [("e0", E0_PT), ("e1", E1_PT)]
+               if not pt.exists()]
+    if missing:
+        raise SystemExit(f"必需权重缺失，拒绝运行: {missing}")
     for tag, pt in [("e0", E0_PT), ("e1", E1_PT)]:
-        if not pt.exists():
-            log(f"跳过 {tag}：缺权重 {pt}")
-            continue
         dst = OUT / f"{tag}_best_1280.onnx"
         log(f"导出 {tag}: {pt.name} -> {dst.name}")
         export_onnx(pt, dst)
+        # ONNX checker：图结构/契约合法性（含 shape 推导）
+        import onnx
+        onnx.checker.check_model(str(dst))
         cmp = compare(pt, dst, x)
         report["exports"][tag] = {
             "pt": str(pt.relative_to(REPO)), "pt_sha256": sha256(pt),
             "onnx": str(dst.relative_to(REPO)), "onnx_sha256": sha256(dst),
-            "onnx_contract": describe_onnx(dst), "consistency": cmp,
+            "onnx_contract": describe_onnx(dst),
+            "onnx_checker": "PASS",
+            "consistency": cmp,
         }
         log(f"{tag} 一致性: max|diff|={cmp['max_abs_diff']:.3e} pass={cmp['pass']}")
 
+    if not report["exports"]:
+        raise SystemExit("无任何导出产物，拒绝判定（防 all(empty)=True 误判 PASS）")
     ok = all(e["consistency"]["pass"] for e in report["exports"].values())
     report["overall"] = "PASS" if ok else "FAIL"
+    # 范围声明：当前结果仅验证固定种子**合成输入**的前向一致性，
+    # 不证明检测链一致；真实图像检测对照属第二阶段（RKNN 链路）。
+    report["scope"] = ("仅合成输入前向数值一致性；"
+                       "B0 未重新导出验证；九月遗留 ONNX 仅作历史参照")
     rpt = OUT / "rq3_onnx_baseline_report.json"
     rpt.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     log(f"报告: {rpt} overall={report['overall']}")
