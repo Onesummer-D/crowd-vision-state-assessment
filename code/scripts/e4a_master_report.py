@@ -35,6 +35,24 @@ AP = {"B0": "exp_20261125_b0_official_ap", "E0": "exp_e0_formal_official_ap",
       "E4a": "exp_e4a_official_ap"}
 ORDER = ["B0", "E0", "E2", "E1", "E4a"]
 
+# ---- 唯一正式 B0 遮挡召回基线（审查 3.1：禁止旧口径 1313/3207=0.4094）----
+# 数据源：exp_20261124_crowdhuman_recheck（2026-11-24 口径整改重测，
+# 一对一匈牙利匹配，README 留档）。脚本运行时用源文件重算并断言，
+# 防止后续汇总再次读取旧口径。
+B0_OCCR_SOURCE = REPO / "outputs" / "exp_20261124_crowdhuman_recheck" / \
+    "occlusion_recall_compare.csv"
+OFFICIAL_B0_OCCR = (1073, 3207)  # (matched, total) = 0.3346
+
+
+def official_b0_occr():
+    rows = list(csv.DictReader(open(B0_OCCR_SOURCE, encoding="utf-8")))
+    matched = sum(int(r["occluded_matched_new_one_to_one"]) for r in rows)
+    total = sum(int(r["occluded_gt_count"]) for r in rows)
+    assert (matched, total) == OFFICIAL_B0_OCCR, \
+        f"B0 遮挡基线与唯一正式引用不一致: 实测 {matched}/{total}，" \
+        f"正式 {OFFICIAL_B0_OCCR}（禁止旧口径 1313/3207=0.4094）"
+    return matched / total
+
 
 def read_metrics(d):
     return {r["指标"]: r["数值"] for r in
@@ -42,11 +60,12 @@ def read_metrics(d):
 
 
 def occ_detail(d):
+    """返回 {image_id: (occluded_gt, matched)}（一对一匹配口径）。"""
     p = REPO / "outputs" / d / "occlusion_recall_detail.csv"
     if not p.exists():
-        return []
-    return [(r["image_id"], int(r["occluded_gt_count"]), int(r["occluded_matched"]))
-            for r in csv.DictReader(open(p, encoding="utf-8"))]
+        return {}
+    return {r["image_id"]: (int(r["occluded_gt_count"]), int(r["occluded_matched"]))
+            for r in csv.DictReader(open(p, encoding="utf-8"))}
 
 
 def lowlight_ap(d):
@@ -62,23 +81,32 @@ def official_ap(d, ds):
 
 
 def bootstrap_diff(a, b, n=10000, seed=42):
-    """a/b: [(id, gt, matched)]；差 = b 的召回率 - a 的召回率（image cluster 重采样）。"""
+    """a/b: {image_id: (gt, matched)}；差 = b 的召回率 - a 的召回率。
+
+    按 image_id 显式配对（审查 3.2）：校验 ID 唯一、两侧 GT 数一致、
+    两侧图像集合完全相同；分位点用排序后索引（2.5% ≈ 第 250 位）。
+    """
     rng = random.Random(seed)
-    idx = list(range(len(a)))
+    ids = sorted(a)
+    assert len(ids) == len(set(ids)), "a 存在重复 image_id"
+    assert set(a) == set(b), f"两侧图像集合不一致: only_a={set(a) ^ set(b)}"
+    for i in ids:
+        assert a[i][0] == b[i][0], f"{i} 两侧遮挡 GT 数不一致: {a[i][0]} vs {b[i][0]}"
     diffs = []
     for _ in range(n):
-        sel = [idx[rng.randrange(len(idx))] for _ in idx]
-        ga = sum(a[i][1] for i in sel)
-        ma = sum(a[i][2] for i in sel)
-        gb = sum(b[i][1] for i in sel)
-        mb = sum(b[i][2] for i in sel)
+        sel = [ids[rng.randrange(len(ids))] for _ in ids]
+        ga = sum(a[i][0] for i in sel)
+        ma = sum(a[i][1] for i in sel)
+        gb = sum(b[i][0] for i in sel)
+        mb = sum(b[i][1] for i in sel)
         diffs.append(mb / gb - ma / ga)
     diffs.sort()
-    return diffs[25], diffs[5000], diffs[9750]  # 2.5% / median / 97.5%
+    return diffs[250], diffs[5000], diffs[9750]  # 2.5% / median / 97.5%
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    b0_occr = official_b0_occr()  # 唯一正式基线 0.3346（断言防回归）
     rows = []
     occ_ch = {}
     for tag in ORDER:
@@ -88,7 +116,11 @@ def main():
         ap_ll, ap50_ll = lowlight_ap(LL[tag])
         det = occ_detail(CH[tag])
         occ_ch[tag] = det
-        occr_ch = (sum(m for _, _, m in det) / sum(g for _, g, _ in det)) if det else None
+        if tag == "B0":
+            occr_ch = b0_occr  # 正式基线（修正版），不用 9 月目录旧口径
+        else:
+            occr_ch = (sum(m for _, m in det.values())
+                       / sum(g for g, _ in det.values())) if det else None
         rows.append([
             tag,
             ch.get("precision"), ch.get("recall"), ap_ch, ch.get("count_MAE"),
@@ -108,18 +140,20 @@ def main():
         w.writerows(rows)
     print("主表:", OUT / "master_metrics.csv")
 
-    # Bootstrap：E4a vs E0 遮挡召回差（CH dev200 / lowlight 用聚合近似不可重采样，仅 CH）
+    # Bootstrap：E4a vs E0 遮挡召回差（image_id 显式配对，含校验）
     lo, med, hi = bootstrap_diff(occ_ch["E0"], occ_ch["E4a"])
     print(f"CH occR E4a-E0 bootstrap CI: [{lo*100:+.2f}, {hi*100:+.2f}] pp, median {med*100:+.2f}")
 
     # 失败案例：E4a CH dev200 遮挡漏检最多的图
-    fails = sorted(occ_ch["E4a"], key=lambda x: x[1] - x[2], reverse=True)[:5]
+    fails = sorted(occ_ch["E4a"].items(),
+                   key=lambda kv: kv[1][0] - kv[1][1], reverse=True)[:5]
     print("top failure cases:")
-    for iid, g, m_ in fails:
+    for iid, (g, m_) in fails:
         print(f"  {iid}: occluded {g}, missed {g - m_}")
-    json.dump({"bootstrap_ch_occR_e4a_minus_e0_pp": [lo * 100, med * 100, hi * 100],
+    json.dump({"b0_occr_official": f"{OFFICIAL_B0_OCCR[0]}/{OFFICIAL_B0_OCCR[1]}",
+               "bootstrap_ch_occR_e4a_minus_e0_pp": [lo * 100, med * 100, hi * 100],
                "failure_cases": [{"image_id": i, "occluded_gt": g, "missed": g - m_}
-                                 for i, g, m_ in fails]},
+                                 for i, (g, m_) in fails]},
               open(OUT / "analysis.json", "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
     return 0
