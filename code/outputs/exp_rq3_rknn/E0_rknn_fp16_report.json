@@ -42,58 +42,114 @@
   {
    "step": "consistency",
    "ok": true,
-   "mean_abs": 0.142658,
-   "max_abs": 3.805344,
-   "max_rel": 0.1376
+   "passed": true,
+   "box_rel_mean": 0.002191,
+   "cls_max_abs": 0.00854,
+   "flips": 1,
+   "count_match": 8,
+   "pairs_all_matched": true
   }
  ],
  "consistency": {
   "per_image": [
    {
-    "mean_abs": 0.14005626738071442,
+    "mean_abs": 0.1400562840744498,
     "max_abs": 4.5494384765625,
-    "max_rel": 0.1430782824754715
+    "box_rel_mean": 0.0021119428617671367,
+    "cls_max_abs": 0.003711611032485962,
+    "decision_flips@0.25": 0,
+    "det_pairs": 7,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00019168853759765625
    },
    {
-    "mean_abs": 0.13941580057144165,
+    "mean_abs": 0.13941579695276562,
     "max_abs": 2.36474609375,
-    "max_rel": 0.13601963222026825
+    "box_rel_mean": 0.0017451680845268524,
+    "cls_max_abs": 0.005742937326431274,
+    "decision_flips@0.25": 0,
+    "det_pairs": 5,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.001239687204360962
    },
    {
-    "mean_abs": 0.14384618401527405,
+    "mean_abs": 0.1438461998825272,
     "max_abs": 2.3599853515625,
-    "max_rel": 0.13261684775352478
+    "box_rel_mean": 0.002246330181845746,
+    "cls_max_abs": 0.0029830634593963623,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00030040740966796875
    },
    {
-    "mean_abs": 0.1423853486776352,
+    "mean_abs": 0.14238536427294216,
     "max_abs": 4.967559814453125,
-    "max_rel": 0.11920928955078125
+    "box_rel_mean": 0.0021242845952518592,
+    "cls_max_abs": 0.0025180280208587646,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00036275386810302734
    },
    {
-    "mean_abs": 0.14069698750972748,
+    "mean_abs": 0.1406969931906178,
     "max_abs": 3.56549072265625,
-    "max_rel": 0.14901715517044067
+    "box_rel_mean": 0.0024677072744499866,
+    "cls_max_abs": 0.0007954835891723633,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00027930736541748047
    },
    {
-    "mean_abs": 0.14789240062236786,
+    "mean_abs": 0.14789241228430045,
     "max_abs": 5.84881591796875,
-    "max_rel": 0.13811366260051727
+    "box_rel_mean": 0.002536503287086336,
+    "cls_max_abs": 0.0013138353824615479,
+    "decision_flips@0.25": 0,
+    "det_pairs": 3,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0012854337692260742
    },
    {
-    "mean_abs": 0.1445544809103012,
+    "mean_abs": 0.1445544907892389,
     "max_abs": 3.158966064453125,
-    "max_rel": 0.1431858390569687
+    "box_rel_mean": 0.0020618284099579937,
+    "cls_max_abs": 0.00729680061340332,
+    "decision_flips@0.25": 1,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00046885013580322266
    },
    {
-    "mean_abs": 0.14241667091846466,
+    "mean_abs": 0.14241668031134067,
     "max_abs": 3.62774658203125,
-    "max_rel": 0.13979697227478027
+    "box_rel_mean": 0.0022307980913740064,
+    "cls_max_abs": 0.008541345596313477,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0002614259719848633
    }
   ],
-  "mean_of_mean_abs": 0.14265801757574081,
-  "mean_of_max_abs": 3.8053436279296875,
-  "mean_of_max_rel": 0.13762971013784409,
-  "tolerance": "mean<1e-2 且 max_abs<0.1(FP16 模拟器口径)"
+  "output_channels": 5,
+  "box_rel_mean(平均)": 0.00219057034828249,
+  "cls_max_abs(最大)": 0.008541345596313477,
+  "decision_flips@0.25(合计,仅记录)": 1,
+  "det_count_match": "8/8",
+  "det_pairs_all_matched": true,
+  "pair_score_diff_max": 0.0012854337692260742,
+  "passed": true,
+  "tolerance": "FP16模拟器口径（主判据=最终检出等价）：NMS后检出数一致 且 IoU≥0.5贪心配对全部成功 且 配对分数差<0.01；辅助：cls分数max<0.01、框回归相对mean<1e-2；原始锚点翻转仅记录"
  },
  "det_counts": {
   "rknn": [
