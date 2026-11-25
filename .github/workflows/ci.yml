@@ -54,3 +54,5 @@ jobs:
         run: python code/tests/test_e1_lowlight.py
       - name: E2 执行周期修复回归测试（9 例：close_mosaic 免疫/worker RNG 差异化）
         run: python code/tests/test_e2_execution_cycle.py
+      - name: E4-a 数据准备合成回归测试（19 例：转换边界/裁剪/隔离集合逻辑/确定性抽样）
+        run: python code/tests/test_e4a_prep.py
