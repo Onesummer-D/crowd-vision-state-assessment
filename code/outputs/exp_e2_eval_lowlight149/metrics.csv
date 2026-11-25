@@ -1,0 +1,12 @@
+experiment_id,指标,数值,单位,样本数,口径说明
+exp_e2_eval_lowlight149,precision,0.7194,ratio,149,"IoU>=0.5匈牙利匹配, conf>=0.25, GT=fbox非ignore person"
+exp_e2_eval_lowlight149,recall,0.77,ratio,149,同上
+exp_e2_eval_lowlight149,occluded_recall,0.7394,ratio,149,遮挡GT匹配数/遮挡GT总数=1257/1700
+exp_e2_eval_lowlight149,count_MAE,3.087,人/图,149,|det-gt|均值
+exp_e2_eval_lowlight149,AP_mAP50_95,0.3896,ratio,149,"COCOeval协议(固定149张子集, GT=odgt fbox)"
+exp_e2_eval_lowlight149,AP50,0.7445,ratio,149,
+exp_e2_eval_lowlight149,AP75,0.3458,ratio,149,
+exp_e2_eval_lowlight149,time_mean,100.4,ms/图,149,"imgsz=1280, RTX 5060"
+exp_e2_eval_lowlight149,TP,1815,个,149,
+exp_e2_eval_lowlight149,FP,708,个,149,
+exp_e2_eval_lowlight149,FN,542,个,149,
