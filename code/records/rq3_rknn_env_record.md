@@ -29,12 +29,14 @@ export TMPDIR=~/tmp && mkdir -p ~/tmp
 # 关键 3：默认镜像源查不到 rknn-toolkit2（返回 versions: none），须指定官方源
 ~/bin/micromamba run -n rknn python -m pip install \
     --index-url https://pypi.org/simple --no-cache-dir rknn-toolkit2==2.5.0
+# 关键 4：setuptools>=81 已移除 pkg_resources（rknn-toolkit2 依赖），须降级
+~/bin/micromamba run -n rknn python -m pip install 'setuptools<81'
 # 验证
 ~/bin/micromamba run -n rknn python -c 'from rknn.api import RKNN; print("ok")'
 ```
 
 实测安装结果：rknn-toolkit2 2.5.0 + torch 2.2.0+cpu + numpy 1.26.4 + onnx 1.18.0 +
-onnxruntime 1.26.0 + opencv-python 4.11.0.86，导入验证通过。
+onnxruntime 1.26.0 + opencv-python 4.11.0.86 + setuptools 80.10.2，导入验证通过。
 
 设计约束落实：
 
@@ -45,6 +47,14 @@ onnxruntime 1.26.0 + opencv-python 4.11.0.86，导入验证通过。
 
 ## 三、已知边界
 
+- **toolkit 版本选择（实测 + 上游依据）**：2.5.0 在 YOLOv8 导出图上触发
+  `IndexError: _p_seperate_conv_rs_split`（build 阶段，与 simplify/config 无关），
+  为上游已知 bug（airockchip/rknn-toolkit2#581，覆盖 rk3562–rk3588 全平台）；
+  Ultralytics 官方 RKNN 导出同样钉住 `rknn-toolkit2>=2.3.2,<2.5`。
+  **本项目采用 2.3.2**（WSL 环境 `rknn232`）；2.5.0 的失败日志已落盘
+  `outputs/exp_rq3_rknn/E0_rknn_FAIL.json`。
+- 2.3.2 上游另报告 Resize FP16 输出缺陷（2.5.0 修复）——本项目以三端一致性
+  实测对照把关，若命中将在报告中明示。
 - 模拟器（x86）与真实 RK3588 NPU **严格区分**：模拟器一致性与精度结果
   不能宣称等于板端结果；真实 NPU 验证待板卡采购到位（检查点 2026-12-05）；
 - WSL 访问 Windows 盘经 /mnt/d（9P 协议），大图像批量推理较慢——一致性
@@ -58,7 +68,7 @@ onnxruntime 1.26.0 + opencv-python 4.11.0.86，导入验证通过。
 
 ```bash
 cd /mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code
-~/bin/micromamba run -n rknn python scripts/rq3_rknn_convert.py \
+~/bin/micromamba run -n rknn232 python scripts/rq3_rknn_convert.py \
     --onnx outputs/exp_rq3_rknn_pc/e0_best_1280.onnx --model-name E0
 ```
 
