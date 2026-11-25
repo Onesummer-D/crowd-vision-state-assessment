@@ -1,0 +1,31 @@
+{
+ "experiment_id": "exp_e4a_formal_yolov8n_sgd_b8_mix",
+ "recorded_at_start": true,
+ "train_manifests": {
+  "e4a_ch3200_ids.csv": "100e1e4a4b48061eca431c7290b75fd90b10713c053775bf2eea7dc3dbd51bbc",
+  "e4a_coco800_ids.csv": "292412112de1da68802d89ce371b71d39c5d496f4e560c5c16e5fe11d3d5e870",
+  "e4a_selection_stats.json": "1a19452b3e320c1d2e9faaaba4d3aea5efbbadefde9927d9aa9efea87618729d",
+  "e4a_manifest_sha256.txt": "7659b3819f8c5219912a6e3d32c25f1368bc77adbf95125312a0971bbf6f951e",
+  "e4a_frozen_train_config.json": "780e3b58202748b2d0a1bbb146ae6cb4fa626a6ce88ede37537ffb5f6832c75a",
+  "e4a_verify_report.json": "0a37b0f7f4cea43b3e1d2527748050f3dc686b63b852daabe11010dc8c48124b",
+  "e4a_preflight_report.json": "514fc358cb0c8c90a79ebc2703bf2bf41da58b0ea0569bd6cc708b872b171389",
+  "e4a_dist_report.json": "aabbc0719e8272cf892a5c2cf2cb2b20be55cba5047919b5708469341e734214"
+ },
+ "labels_train_aggregate_sha256": "e256d9f468c6f5fb40de3cc38f87d7ea532314c34f91e8f259ff56876bac0077",
+ "init_weights": {
+  "path": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\weights\\smoke_init.pt",
+  "sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36"
+ },
+ "dataset_yaml": {
+  "path": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\datasets\\e4a_mix\\dataset.yaml",
+  "sha256": "5e3f3757069e91ea5047753444301f35aaace114bd3f1604a217c45ad6e9bebc"
+ },
+ "frozen_config_sha256": "ce1055b28ac6c380c286dece7c74119bd7c86ad1cb14e9e9e88c9ea31d5f94a1",
+ "final_weights": {
+  "recorded_at_end": true,
+  "recorded_at": "2026-11-26T02:04:46",
+  "note": "训练结束后对最终产物重新计算 SHA-256；best.pt 与复审登记的候选权重指纹一致",
+  "best_pt": "5340c3a92709417aee548d0d683fe054c9cd091efebe765e9e64f6813f2075af",
+  "last_pt": "94b8953951876948fc1a88196e54d0838b16604102417d977dc4492e3ba13c8a"
+ }
+}

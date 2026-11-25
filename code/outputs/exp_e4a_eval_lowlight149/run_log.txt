@@ -1,0 +1,5 @@
+[2026-11-26 01:35:24] 清单校验 PASS: 149 张, GT=2357, 遮挡GT=1700 (冻结于 D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_rq1_lowlight\lowlight_ids_a.csv)
+[2026-11-26 01:35:36] 推理进度 50/149
+[2026-11-26 01:35:40] 推理进度 100/149
+[2026-11-26 01:35:54] 结果: P=0.7090 R=0.7577 occR=1237/1700=0.7276 MAE=3.208 AP=0.3801 AP50=0.7317
+[2026-11-26 01:35:54] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_lowlight149/metrics.csv, occlusion_recall_detail.csv, ap(gt/dets json)

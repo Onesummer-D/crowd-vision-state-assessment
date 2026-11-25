@@ -1,0 +1,13 @@
+[2026-11-26 01:34:43] 读取COCO标注...
+[2026-11-26 01:34:44] person category_id = 1
+[2026-11-26 01:34:44] 含person图像总数: 2693
+[2026-11-26 01:34:44] 固定清单(0种子, 200张): D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_coco\baseline_ids.csv
+[2026-11-26 01:34:56] 推理进度 50/200
+[2026-11-26 01:35:00] 推理进度 100/200
+[2026-11-26 01:35:04] 推理进度 150/200
+[2026-11-26 01:35:08] 推理进度 200/200
+[2026-11-26 01:35:11] 结果: precision=0.4728 recall=0.6191 count_MAE=2.435 time_mean=88.4ms time_p95=114.5ms
+[2026-11-26 01:35:11] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_coco\metrics.csv
+[2026-11-26 01:35:11] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_coco\baseline_ids.csv
+[2026-11-26 01:35:11] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_coco\detections_coco.csv
+[2026-11-26 01:35:11] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_coco\per_image_detail.csv
