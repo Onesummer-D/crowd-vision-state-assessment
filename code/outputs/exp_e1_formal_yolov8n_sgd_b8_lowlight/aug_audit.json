@@ -1,0 +1,52 @@
+{
+  "experiment_id": "exp_e1_formal_yolov8n_sgd_b8_lowlight",
+  "note": "聚合级审计：调用总量 124,190（含第 30 轮续跑重跑与 dataloader 预取的重复计数），触发 62,057 次、触发率 0.4997 ≈ p=0.5 设定；支持“增强贯穿全部 30 轮”的判定；未对每轮逐一单独计数。counter 列为主进程+各 worker 的累积计数。",
+  "epochs": 30,
+  "train_images": 4000,
+  "theoretical_calls": 120000,
+  "total_calls": 124190,
+  "triggered_total": 62057,
+  "trigger_rate": 0.4997,
+  "per_process": {
+    "19744": {
+      "seen_final": 2032,
+      "triggered_final": 984,
+      "logged_calls": 2032
+    },
+    "23148": {
+      "seen_final": 40024,
+      "triggered_final": 19988,
+      "logged_calls": 40015
+    },
+    "23692": {
+      "seen_final": 2032,
+      "triggered_final": 1060,
+      "logged_calls": 2032
+    },
+    "24004": {
+      "seen_final": 20029,
+      "triggered_final": 9961,
+      "logged_calls": 20026
+    },
+    "2836": {
+      "seen_final": 32,
+      "triggered_final": 15,
+      "logged_calls": 32
+    },
+    "33156": {
+      "seen_final": 20009,
+      "triggered_final": 9956,
+      "logged_calls": 20000
+    },
+    "34384": {
+      "seen_final": 40032,
+      "triggered_final": 20072,
+      "logged_calls": 40021
+    },
+    "6612": {
+      "seen_final": 32,
+      "triggered_final": 21,
+      "logged_calls": 32
+    }
+  }
+}
