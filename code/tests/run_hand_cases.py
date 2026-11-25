@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """手算用例校验器：运行 zone_metrics.py 对合成用例，与 expected.json 逐位比对。
 
-支持 v0.1 语义（2026-11-24 整改）：
-- 用例目录可含 frame_status.csv（每帧 valid/missing/invalid），缺失帧占用为 None
-- 区域汇总除 enter/exit/max/mean/peak_density 外，可校验 frames_valid/frames_missing/frames_invalid
-- 轨迹汇总为驻留段级（含段起止帧）
+支持 v0.2 语义（2026-11-25 三个边界缺陷修复）：
+- 用例目录可含 frame_status.csv（每帧 valid/missing/invalid），缺失帧占用为 None；
+  missing/invalid 帧上的轨迹观测被整体剔除，不参与事件/停留
+- 区域汇总除 enter/exit 外，max/mean/peak_density 在校验时区分
+  "数值 0（真实零值）"与 "None（不可评估）"，二者绝不相等
+- 轨迹汇总为驻留段级，精确校验段起止帧 seg_start_frame/seg_end_frame
+- 全窗口无有效帧（frames_valid=0）时，max/mean/peak_density 必须为空值
 
 用法(在 code/ 目录下):
     .venv/Scripts/python tests/run_hand_cases.py
@@ -22,6 +25,17 @@ BASE = Path(__file__).resolve().parent / "hand_cases"
 FPS = 10.0
 
 
+def _cmp_num(got, exp, label, errs):
+    """数值/空值比对：None 只等于 None，数值 0 不等于 None（真实零值 vs 不可评估）。"""
+    if exp is None:
+        if got is not None:
+            errs.append(f"{label}: 期望空值(不可评估) 实际{got}")
+    elif got is None:
+        errs.append(f"{label}: 期望{exp} 实际空值(不可评估)")
+    elif abs(got - exp) > 1e-9:
+        errs.append(f"{label}: 期望{exp} 实际{got}")
+
+
 def run_case(case_dir):
     tracks = zone_metrics.load_tracks(case_dir / "tracks.csv")
     zones = zone_metrics.load_zones(case_dir / "zones.json")
@@ -32,7 +46,7 @@ def run_case(case_dir):
     exp = json.loads((case_dir / "expected.json").read_text(encoding="utf-8"))
 
     errs = []
-    # 1) 逐帧占用（missing/invalid 帧为 None）
+    # 1) 逐帧占用（missing/invalid 帧及不可评估结果为 None）
     exp_occ = exp["zone_frame_occupancy"]
     got_occ = {z: [] for z in zone_names}
     for row in frame_rows:
@@ -45,21 +59,22 @@ def run_case(case_dir):
     if [r[0] for r in frame_rows] != exp_frames:
         errs.append(f"帧号不连续: {[r[0] for r in frame_rows]}")
 
-    # 2) 区域汇总（只校验 expected 中给出的键）
+    # 2) 区域汇总（只校验 expected 中给出的键；区分 0 与 None）
     exp_sum = exp["zone_summary"]
     for name, ent, exi, mx, mean, dens, area, nv, nm, niv in summary_rows:
         e = exp_sum[name]
         got = {"enter": ent, "exit": exi, "max": mx, "mean": mean, "peak_density": dens,
                "frames_valid": nv, "frames_missing": nm, "frames_invalid": niv}
         for k_, v in got.items():
-            if k_ in e and abs(v - e[k_]) > 1e-9:
-                errs.append(f"区域汇总 {name}.{k_}: 期望{e[k_]} 实际{v}")
+            if k_ in e:
+                _cmp_num(v, e[k_], f"区域汇总 {name}.{k_}", errs)
 
-    # 3) 轨迹驻留段汇总（顺序无关）
+    # 3) 轨迹驻留段汇总（顺序无关，含段起止帧精确校验）
     exp_tracks = sorted((d["track_id"], d["zone"], d["frames_in_zone"], d["dwell_s"],
-                         d["entered"], d["exited"]) for d in exp["zone_track_summary"])
-    got_tracks = sorted((int(r[0]), r[1], int(r[2]), float(r[3]), int(r[4]), int(r[5]))
-                        for r in track_rows)
+                         d["entered"], d["exited"], d["seg_start_frame"], d["seg_end_frame"])
+                        for d in exp["zone_track_summary"])
+    got_tracks = sorted((int(r[0]), r[1], int(r[2]), float(r[3]), int(r[4]), int(r[5]),
+                         int(r[6]), int(r[7])) for r in track_rows)
     if got_tracks != exp_tracks:
         errs.append(f"轨迹汇总不一致:\n  期望{exp_tracks}\n  实际{got_tracks}")
     return errs

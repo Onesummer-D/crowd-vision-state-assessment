@@ -48,7 +48,9 @@
    "frames_in_zone": 5,
    "dwell_s": 0.5,
    "entered": 1,
-   "exited": 1
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 4
   },
   {
    "track_id": 1,
@@ -56,7 +58,9 @@
    "frames_in_zone": 5,
    "dwell_s": 0.5,
    "entered": 1,
-   "exited": 1
+   "exited": 1,
+   "seg_start_frame": 5,
+   "seg_end_frame": 9
   }
  ]
 }

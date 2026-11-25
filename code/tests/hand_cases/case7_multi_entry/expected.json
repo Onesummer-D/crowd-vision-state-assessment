@@ -1,17 +1,82 @@
 {
  "zone_frame_occupancy": {
-  "A": [1, 1, 1, 1, 0, 0, 0, 0, 1, 1],
-  "B": [0, 0, 0, 0, 1, 1, 1, 1, 0, 0]
+  "A": [
+   1,
+   1,
+   1,
+   1,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1
+  ],
+  "B": [
+   0,
+   0,
+   0,
+   0,
+   1,
+   1,
+   1,
+   1,
+   0,
+   0
+  ]
  },
  "zone_summary": {
-  "A": {"enter": 2, "exit": 2, "max": 1, "mean": 0.6, "peak_density": 1.0,
-        "frames_valid": 10, "frames_missing": 0, "frames_invalid": 0},
-  "B": {"enter": 1, "exit": 1, "max": 1, "mean": 0.4, "peak_density": 1.0,
-        "frames_valid": 10, "frames_missing": 0, "frames_invalid": 0}
+  "A": {
+   "enter": 2,
+   "exit": 2,
+   "max": 1,
+   "mean": 0.6,
+   "peak_density": 1.0,
+   "frames_valid": 10,
+   "frames_missing": 0,
+   "frames_invalid": 0
+  },
+  "B": {
+   "enter": 1,
+   "exit": 1,
+   "max": 1,
+   "mean": 0.4,
+   "peak_density": 1.0,
+   "frames_valid": 10,
+   "frames_missing": 0,
+   "frames_invalid": 0
+  }
  },
  "zone_track_summary": [
-  {"track_id": 1, "zone": "A", "frames_in_zone": 4, "dwell_s": 0.4, "entered": 1, "exited": 1},
-  {"track_id": 1, "zone": "B", "frames_in_zone": 4, "dwell_s": 0.4, "entered": 1, "exited": 1},
-  {"track_id": 1, "zone": "A", "frames_in_zone": 2, "dwell_s": 0.2, "entered": 1, "exited": 1}
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 4,
+   "dwell_s": 0.4,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 3
+  },
+  {
+   "track_id": 1,
+   "zone": "B",
+   "frames_in_zone": 4,
+   "dwell_s": 0.4,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 4,
+   "seg_end_frame": 7
+  },
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 2,
+   "dwell_s": 0.2,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 8,
+   "seg_end_frame": 9
+  }
  ]
 }

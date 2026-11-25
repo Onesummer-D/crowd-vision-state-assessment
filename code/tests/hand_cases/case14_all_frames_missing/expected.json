@@ -1,0 +1,13 @@
+{
+ "zone_frame_occupancy": {
+  "A": [null, null, null, null, null, null, null, null, null, null],
+  "B": [null, null, null, null, null, null, null, null, null, null]
+ },
+ "zone_summary": {
+  "A": {"enter": 0, "exit": 0, "max": null, "mean": null, "peak_density": null,
+        "frames_valid": 0, "frames_missing": 5, "frames_invalid": 5},
+  "B": {"enter": 0, "exit": 0, "max": null, "mean": null, "peak_density": null,
+        "frames_valid": 0, "frames_missing": 5, "frames_invalid": 5}
+ },
+ "zone_track_summary": []
+}
