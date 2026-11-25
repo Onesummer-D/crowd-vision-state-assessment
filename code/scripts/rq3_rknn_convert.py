@@ -141,7 +141,11 @@ def main():
     if rknn.load_onnx(model=args.onnx) != 0:
         fail("load_onnx", f"无法加载 {args.onnx}", report)
     log("load_onnx")
-    if rknn.build(do_quantization=False) != 0:
+    try:
+        build_rc = rknn.build(do_quantization=False)
+    except Exception as e:  # toolkit 内部 bug 会以异常形式抛出而非返回非 0
+        fail("build_fp16", f"FP16 构建异常: {type(e).__name__}: {e}", report)
+    if build_rc != 0:
         fail("build_fp16", "FP16 构建失败（完整日志见 stderr）", report)
     log("build_fp16", quantization=False)
     if rknn.export_rknn(str(rknn_path)) != 0:
