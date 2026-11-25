@@ -1,0 +1,31 @@
+{
+  "method": "paired image-level bootstrap (resample images with replacement)",
+  "n_images": 198,
+  "n_boot": 10000,
+  "seed": 20261125,
+  "ci_level": 0.95,
+  "delta_units": "occluded matched count per image (E2 - E0)",
+  "matched_total_e0": 2444,
+  "matched_total_e2": 2453,
+  "occluded_gt_total": 3207,
+  "recall_e0": 0.7621,
+  "recall_e2": 0.7649,
+  "recall_diff_pp": 0.28,
+  "mean_delta_per_image": 0.0455,
+  "ci95": [
+    -0.096,
+    0.1818
+  ],
+  "ci95_total_matched": [
+    -19.0,
+    36.0
+  ],
+  "ci95_recall_diff_pp": [
+    -0.59,
+    1.12
+  ],
+  "empirical_two_sided_p": 0.6182,
+  "images_increased": 44,
+  "images_unchanged": 116,
+  "images_decreased": 38
+}
