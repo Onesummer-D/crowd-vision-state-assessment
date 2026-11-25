@@ -1,0 +1,22 @@
+{
+  "checks": {
+    "train_id_sets": {
+      "pass": true,
+      "failures": []
+    },
+    "val200_identity": {
+      "pass": true,
+      "failures": [],
+      "e0_data": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\datasets\\crowdhuman_finetune\\dataset.yaml",
+      "val_dir": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\datasets\\crowdhuman_finetune\\images\\val"
+    },
+    "image_health": {
+      "pass": true,
+      "failures": [],
+      "n_checked": 4749,
+      "missing": 0,
+      "corrupt": 0
+    }
+  },
+  "overall": "PASS"
+}
