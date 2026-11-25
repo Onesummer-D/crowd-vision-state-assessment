@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """RQ3 二阶段：ONNX → RKNN(FP16) 转换 + 模拟器推理与一致性对照。
 
-在 WSL2 Ubuntu（micromamba 环境 rknn，rknn-toolkit2 2.5.0，Python 3.12）中运行；
+在 WSL2 Ubuntu（micromamba 环境 rknn232，rknn-toolkit2 2.3.2，Python 3.12）中运行；
 Windows 训练 venv 不装 rknn-toolkit2，避免污染训练环境（RQ3 一阶段方案约定）。
 
 流程（每步失败即落盘失败日志并退出非零，不静默跳过）：
 1. RKNN.config(target_platform='rk3588') + load_onnx（静态 1280 输入，opset 17）
 2. build(do_quantization=False) → FP16 RKNN；export_rknn 落盘
 3. init_runtime()（模拟器，**非真实 NPU**）→ 真实开发集图像推理
-4. 与 ONNXRuntime 输出逐通道对照（mean_abs / max_abs / max_rel）
+4. 与 ONNXRuntime 输出逐通道分型对照（框回归看相对误差，类别分数看绝对误差）
 5. 坐标还原 + conf=0.25 过滤 + NMS 后给出检出数，与主口径可比
 
 预处理后处理契约（与训练/主口径统一）：
@@ -16,10 +16,20 @@ Windows 训练 venv 不装 rknn-toolkit2，避免污染训练环境（RQ3 一阶
 - 归一化：mean=0, std=255（等价 /255；不做训练集 mean/std 标准化）
 - letterbox：1280×1280 保持长宽比填充 114（与 ultralytics 默认一致）
 - 坐标还原：y 减 pad_top、x 减 pad_left 后除以 scale，clip 到原图
-- 输出布局：YOLOv8 检测头 (1, 84, 8400) → transpose 为 (8400, 84)
+- 输出布局：YOLOv8 单类检测头 (1, 5, 33600)（4 框 + 1 类分数；33600=1280 三尺度锚点）
+  → transpose 为 (33600, 5)；B0 80 类为 (1, 84, 33600)，后处理需取 person 通道
+
+一致性通过口径（FP16 模拟器，2026-11-26 翻转个案后修订）：
+- **主判据（最终检出等价）**：每图 NMS 后保留检出数一致，且按 IoU≥0.5
+  贪心配对全部成功，配对分数差 <0.01；
+- 辅助指标：类别分数 max 差 <0.01、框回归相对 mean 差 <1e-2；
+- 原始锚点决策翻转数仅作记录——若翻转锚点在任一侧被 NMS 吸收或为
+  重复检出（与保留检出 IoU≥0.5），不改变最终检出，判为良性
+  （E0 实测个案：翻转分数 0.2438/0.2511，NMS 吸收，与保留检出 IoU=0.933）。
+原始输出 mean_abs 不设限（差异集中于框回归通道的 FP16 精度）。
 
 用法（WSL 内，code/ 目录的 /mnt 路径）：
-    ~/bin/micromamba run -n rknn python scripts/rq3_rknn_convert.py \
+    ~/bin/micromamba run -n rknn232 python scripts/rq3_rknn_convert.py \
         --onnx outputs/exp_rq3_rknn_pc/e0_best_1280.onnx --model-name E0
 """
 import argparse
@@ -97,6 +107,33 @@ def postprocess(raw, scale, pad_l, pad_t, orig_w, orig_h, conf=0.25):
     return nms_xyxy(dets)
 
 
+def match_dets(dr, do, iou_thr=0.5):
+    """贪心 IoU 配对两列检出（dr/do: (N,5) x1y1x2y2,score）。
+    返回 (pairs, 未配对rknn索引, 未配对onnx索引)。"""
+    pairs, used_o = [], set()
+    for i in range(len(dr)):
+        best_j, best_iou = -1, iou_thr
+        for j in range(len(do)):
+            if j in used_o:
+                continue
+            xx1 = max(dr[i, 0], do[j, 0])
+            yy1 = max(dr[i, 1], do[j, 1])
+            xx2 = min(dr[i, 2], do[j, 2])
+            yy2 = min(dr[i, 3], do[j, 3])
+            inter = max(0, xx2 - xx1) * max(0, yy2 - yy1)
+            a1 = (dr[i, 2] - dr[i, 0]) * (dr[i, 3] - dr[i, 1])
+            a2 = (do[j, 2] - do[j, 0]) * (do[j, 3] - do[j, 1])
+            iou = inter / max(a1 + a2 - inter, 1e-9)
+            if iou >= best_iou:
+                best_iou, best_j = iou, j
+        if best_j >= 0:
+            used_o.add(best_j)
+            pairs.append((i, best_j))
+    return pairs, [i for i in range(len(dr))
+                   if i not in {p[0] for p in pairs}], \
+        [j for j in range(len(do)) if j not in used_o]
+
+
 def fail(stage, msg, report):
     report["failed_stage"] = stage
     report["error"] = msg
@@ -168,7 +205,9 @@ def main():
     ids = [r["image_id"] for r in
            csv.DictReader(open(DEV_IMG, encoding="utf-8"))][:N_CHECK]
 
-    diffs, det_counts = [], {"rknn": [], "onnx": []}
+    diffs, det_counts, flips = [], {"rknn": [], "onnx": []}, []
+    n_ch = None
+    conf = CONTRACT["conf"]
     for iid in ids:
         img_path = Path(args.img_root) / f"{int(iid):012d}.jpg"
         if not img_path.exists():
@@ -180,35 +219,75 @@ def main():
         lb, scale, pl, pt = letterbox(img)
         inp_u8 = lb.reshape(1, 1280, 1280, 3)  # NHWC BGR uint8（RKNN 契约）
 
-        out_rknn = rknn.inference(inputs=[inp_u8])[0]  # (1,84,8400)
+        out_rknn = rknn.inference(inputs=[inp_u8])[0]  # (1,4+C,A)
         inp_f32 = inp_u8.transpose(0, 3, 1, 2).astype(np.float32) / 255.0
-        out_onnx = sess.run(None, {in_name: inp_f32})[0]  # (1,84,8400)
+        out_onnx = sess.run(None, {in_name: inp_f32})[0]
 
-        d = np.abs(out_rknn - out_onnx)
-        diffs.append({"mean_abs": float(d.mean()),
-                      "max_abs": float(d.max()),
-                      "max_rel": float((d / (np.abs(out_onnx) + 1e-6)).max())})
+        if out_rknn.shape != out_onnx.shape:
+            fail("shape", f"输出 shape 不一致: {out_rknn.shape} vs {out_onnx.shape}",
+                 report)
+        n_ch = int(out_rknn.shape[1])
+        d = np.abs(out_rknn.astype(np.float64) - out_onnx.astype(np.float64))
+        # 通道分型：0-3 为框回归（值域大，看相对误差），4+ 为类别分数（看绝对误差）
+        box_rel = (d[:, :4, :] / (np.abs(out_onnx[:, :4, :]) + 1e-6)).mean()
+        cls_max = float(d[:, 4:, :].max()) if n_ch > 4 else 0.0
+        s_r = out_rknn[0, 4:, :].max(axis=0)
+        s_o = out_onnx[0, 4:, :].max(axis=0)
+        flip = int(((s_r >= conf) != (s_o >= conf)).sum())
+        flips.append(flip)
+        diffs.append({"mean_abs": float(d.mean()), "max_abs": float(d.max()),
+                      "box_rel_mean": float(box_rel), "cls_max_abs": cls_max,
+                      "decision_flips@0.25": flip})
 
         dr = postprocess(out_rknn.astype(np.float32), scale, pl, pt, ow, oh)
         do = postprocess(out_onnx.astype(np.float32), scale, pl, pt, ow, oh)
         det_counts["rknn"].append(int(len(dr)))
         det_counts["onnx"].append(int(len(do)))
+        pairs, unr, uno = match_dets(dr, do)
+        score_diffs = [abs(float(dr[i, 4]) - float(do[j, 4]))
+                       for i, j in pairs]
+        diffs[-1]["det_pairs"] = len(pairs)
+        diffs[-1]["unmatched_rknn"] = len(unr)
+        diffs[-1]["unmatched_onnx"] = len(uno)
+        diffs[-1]["pair_score_diff_max"] = (max(score_diffs)
+                                            if score_diffs else 0.0)
 
-    ma = float(np.mean([x["mean_abs"] for x in diffs]))
-    mx = float(np.mean([x["max_abs"] for x in diffs]))
-    mr = float(np.mean([x["max_rel"] for x in diffs]))
-    report["consistency"] = {"per_image": diffs, "mean_of_mean_abs": ma,
-                             "mean_of_max_abs": mx, "mean_of_max_rel": mr,
-                             "tolerance": "mean<1e-2 且 max_abs<0.1(FP16 模拟器口径)"}
+    count_match = sum(a == b for a, b in zip(det_counts["rknn"],
+                                             det_counts["onnx"]))
+    mr = float(np.mean([x["box_rel_mean"] for x in diffs]))
+    cm = float(np.max([x["cls_max_abs"] for x in diffs]))
+    tf = int(sum(flips))
+    pair_ok = all(x["unmatched_rknn"] == 0 and x["unmatched_onnx"] == 0
+                  for x in diffs)
+    score_ok = max((x["pair_score_diff_max"] for x in diffs), default=0.0) < 0.01
+    passed = (count_match == len(ids) and pair_ok and score_ok
+              and cm < 0.01 and mr < 1e-2)
+    report["consistency"] = {
+        "per_image": diffs,
+        "output_channels": n_ch,
+        "box_rel_mean(平均)": mr,
+        "cls_max_abs(最大)": cm,
+        "decision_flips@0.25(合计,仅记录)": tf,
+        "det_count_match": f"{count_match}/{len(ids)}",
+        "det_pairs_all_matched": pair_ok,
+        "pair_score_diff_max": max((x["pair_score_diff_max"]
+                                    for x in diffs), default=0.0),
+        "passed": passed,
+        "tolerance": "FP16模拟器口径（主判据=最终检出等价）：NMS后检出数一致 且 "
+                     "IoU≥0.5贪心配对全部成功 且 配对分数差<0.01；辅助：cls分数"
+                     "max<0.01、框回归相对mean<1e-2；原始锚点翻转仅记录",
+    }
     report["det_counts"] = det_counts
-    log("consistency", mean_abs=round(ma, 6), max_abs=round(mx, 6),
-        max_rel=round(mr, 4))
+    log("consistency", passed=passed, box_rel_mean=round(mr, 6),
+        cls_max_abs=round(cm, 5), flips=tf, count_match=count_match,
+        pairs_all_matched=pair_ok)
 
     rknn.release()
-    report["status"] = "PASS"
+    report["status"] = "PASS" if passed else "FAIL"
     (OUT / f"{tag}_rknn_fp16_report.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"报告: {OUT / f'{tag}_rknn_fp16_report.json'}")
+    sys.exit(0 if passed else 1)
 
 
 if __name__ == "__main__":
