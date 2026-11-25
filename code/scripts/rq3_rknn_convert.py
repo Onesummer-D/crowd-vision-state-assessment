@@ -138,7 +138,11 @@ def main():
                    target_platform="rk3588") != 0:
         fail("config", "rknn.config 返回非 0", report)
     log("config", mean=0, std=255, platform="rk3588")
-    if rknn.load_onnx(model=args.onnx) != 0:
+    try:
+        load_rc = rknn.load_onnx(model=args.onnx)
+    except Exception as e:
+        fail("load_onnx", f"load_onnx 异常: {type(e).__name__}: {e}", report)
+    if load_rc != 0:
         fail("load_onnx", f"无法加载 {args.onnx}", report)
     log("load_onnx")
     try:
