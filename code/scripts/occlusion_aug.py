@@ -13,13 +13,17 @@ outputs/exp_rq1_data_prep/copypaste_probe.json）。E2 改用本模块的在线�
   （默认可见 <30%）时删除该框并计数。
 - 全程计数：触发/贴人/删框/遮挡块数，供审计。
 
-第四轮复审整改：
-- 3.2 显式处理 bbox 格式：读取 inst.bbox_format（xywh/xyxy）与 normalized 标志，
-  统一转绝对 xyxy 做几何计算，禁止假设格式；写回时保持原格式。
-- 3.3 遮挡面积用像素掩码取**并集**，遮挡块重叠不再重复计面积。
-- 不修改传入对象：图像复制后修改；探针/调用方负责 instances 深拷贝（见 run_probe）。
-- 多进程 DataLoader 说明：Windows spawn 下各 worker 持有计数器副本，计数仅在
-  主进程/单进程验证时有效；正式验证用 workers=0 短跑（E2 冒烟）确认计数。
+E0结果复审整改（2026-11-25，条件式放行前置①②）：
+- bbox 格式改用**框架可验证接口**读取：8.4.150 中 `inst.bbox_format` 不存在（构造时
+  被消费进内部 `_bboxes`），labels 字典的 `bbox_format`/`normalized` 键在
+  `update_labels_info` 阶段被 pop——旧 `getattr(inst,'bbox_format')` 恒为 None、
+  回退默认 'xyxy'，与真实输入（xywh+归一化）不符，几何计算全部错位。
+  现用 `convert_bbox("xyxy") + denormalize(w,h)` 在**深拷贝探针对象**上转绝对 xyxy
+  （不改动原 inst 表示，下游 Mosaic/Format 不受影响）；写回仅做行筛选（表示无关）。
+- 删框同步过滤 `inst.segments`（若有），保持 bboxes/cls/segments 行对齐。
+- 支持 `counter_log_path`：每次调用向 CSV 追加 (pid, seen, triggered)，
+  供 workers=2 多进程短程验证做计数审计（Windows spawn 各 worker 计数器独立）。
+- 图像复制后修改；探针/调用方负责 instances 深拷贝（见 run_probe）。
 
 与训练框架集成：
     from occlusion_aug import build_e2_trainer
@@ -28,6 +32,7 @@ outputs/exp_rq1_data_prep/copypaste_probe.json）。E2 改用本模块的在线�
 """
 import argparse
 import copy
+import csv
 import json
 import random
 from pathlib import Path
@@ -82,7 +87,8 @@ class OcclusionAugment:
     """可计数的受控局部遮挡增强（bbox 格式自适应，标注保留规则见模块 docstring）。"""
 
     def __init__(self, p=0.5, n_min=1, n_max=4, person_centered_prob=0.7,
-                 size_frac=(0.08, 0.25), drop_visible_thresh=0.3, seed=42):
+                 size_frac=(0.08, 0.25), drop_visible_thresh=0.3, seed=42,
+                 counter_log_path=None):
         self.p = p
         self.n_min, self.n_max = n_min, n_max
         self.person_centered_prob = person_centered_prob
@@ -91,19 +97,48 @@ class OcclusionAugment:
         self.rng = random.Random(seed)
         self.counters = {"images_seen": 0, "images_triggered": 0,
                          "person_centered": 0, "boxes_dropped": 0, "occluders_placed": 0}
+        # 多进程计数审计：每次调用追加一行 (pid, seen, triggered)
+        self.counter_log_path = Path(counter_log_path) if counter_log_path else None
+
+    def _log_call(self, triggered):
+        if not self.counter_log_path:
+            return
+        try:
+            new = not self.counter_log_path.exists()
+            import os
+            with open(self.counter_log_path, "a", newline="", encoding="utf-8") as f:
+                w = csv.writer(f)
+                if new:
+                    w.writerow(["pid", "images_seen", "images_triggered"])
+                w.writerow([os.getpid(), self.counters["images_seen"],
+                            self.counters["images_triggered"]])
+        except OSError:
+            pass
+
+    @staticmethod
+    def abs_boxes(inst, img_wh):
+        """框架可验证的绝对 xyxy 读取（8.4.150 真实 Instances 对象）。
+
+        在**深拷贝**上用 convert_bbox('xyxy') + denormalize 转换——不用任何
+        getattr 猜测格式；原 inst 保持原生表示（xywh+归一化）不被触碰。
+        """
+        probe = copy.deepcopy(inst)
+        w, h = img_wh
+        probe.convert_bbox("xyxy")
+        probe.denormalize(w, h)
+        return np.asarray(probe.bboxes, dtype=float).reshape(-1, 4)
 
     def _get_abs_boxes(self, labels, img_wh):
         inst = labels.get("instances")
         if inst is None or not len(inst.bboxes):
             return None, None
-        fmt = getattr(inst, "bbox_format", None) or labels.get("bbox_format", "xyxy")
-        norm = bool(getattr(inst, "normalized", False) or labels.get("normalized", False))
-        return inst, to_abs_xyxy(inst.bboxes, fmt=fmt, normalized=norm, img_wh=img_wh)
+        return inst, self.abs_boxes(inst, img_wh)
 
     def __call__(self, labels):
         """labels: ultralytics 格式 dict。不修改传入图像（内部复制）。"""
         self.counters["images_seen"] += 1
         if self.rng.random() >= self.p:
+            self._log_call(False)
             return labels
         import cv2
         img = labels["img"].copy()   # 浅拷贝防护：不修改原图（第四轮复审 3.3 末条）
@@ -143,6 +178,7 @@ class OcclusionAugment:
                 self._drop(inst, keep)
                 if labels.get("cls") is not None and len(labels["cls"]):
                     labels["cls"] = labels["cls"][np.where(keep)[0]]
+        self._log_call(True)
         return labels
 
     @staticmethod
@@ -151,6 +187,8 @@ class OcclusionAugment:
         inst._bboxes.bboxes = inst.bboxes[idx]
         if getattr(inst, "cls", None) is not None:
             inst.cls = inst.cls[idx]
+        if getattr(inst, "segments", None) is not None and len(inst.segments) == len(keep):
+            inst.segments = inst.segments[idx]
         if getattr(inst, "id", None) is not None:
             inst.id = None
 
@@ -218,8 +256,7 @@ def run_probe(n=32, seed=0):
                 vis = im.copy()
                 h, w = vis.shape[:2]
                 if inst is not None and len(inst.bboxes):
-                    boxes = to_abs_xyxy(inst.bboxes, getattr(inst, "bbox_format", "xyxy"),
-                                        bool(getattr(inst, "normalized", False)), (w, h))
+                    boxes = OcclusionAugment.abs_boxes(inst, (w, h))  # 框架接口读绝对 xyxy
                     for b in boxes:
                         cv2.rectangle(vis, (int(b[0]), int(b[1])), (int(b[2]), int(b[3])),
                                       (0, 255, 0), 2)
