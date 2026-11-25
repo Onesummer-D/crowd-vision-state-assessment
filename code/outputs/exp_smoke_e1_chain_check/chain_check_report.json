@@ -1,0 +1,29 @@
+{
+  "epochs": 25,
+  "close_mosaic": 10,
+  "train_images": 128,
+  "expected_calls": 3200,
+  "actual_calls": 3327,
+  "triggered_total": 1648,
+  "trigger_rate": 0.4953,
+  "params_sample": [],
+  "per_worker_final": {
+    "21696": {
+      "seen": 992,
+      "triggered": 467
+    },
+    "34476": {
+      "seen": 672,
+      "triggered": 331
+    },
+    "36464": {
+      "seen": 672,
+      "triggered": 352
+    },
+    "7428": {
+      "seen": 992,
+      "triggered": 498
+    }
+  },
+  "note": "重建点在 epoch 15；actual_calls≈25×128 且重建点后持续触发（close_mosaic 免疫挂载生效）；触发率应≈0.5"
+}
