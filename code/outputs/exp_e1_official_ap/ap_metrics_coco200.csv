@@ -1,0 +1,10 @@
+指标,数值,说明
+AP_mAP50_95,0.2768,COCOeval协议 IoU 0.50:0.05:0.95（固定开发集，非CrowdHuman官方等价）
+AP50,0.5113,
+AP75,0.264,
+AP_small,0.1662,area<32^2
+AP_medium,0.3278,32^2<=area<96^2
+AP_large,0.4129,area>=96^2
+AR100,0.4451,
+time_mean_ms,85.7,"端到端单图, imgsz=1280, conf=0.001 全量候选"
+n_detections,18052,conf>=0.001 全量候选
