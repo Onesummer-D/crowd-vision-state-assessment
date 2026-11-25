@@ -219,6 +219,26 @@ def cmd_build(coco_source_zip=None):
     (E4A_DIR / "dataset.yaml").write_text(yaml_text, encoding="utf-8")
     log(f"dataset.yaml 写入完成: {E4A_DIR / 'dataset.yaml'}")
 
+    # --- 混合训练配置（明示未获批，禁止直接启动训练）---
+    frozen = {
+        "experiment_id": "exp_e4a_formal_yolov8n_sgd_b8_mix",
+        "status": "DATA_PREP_ONLY_TRAINING_HOLD",
+        "note": "E2结果复审：E4-a 仅数据准备获批；正式训练须另行申请后才可启动",
+        "data": str(E4A_DIR / "dataset.yaml"),
+        "model": str(REPO / "weights" / "smoke_init.pt"),
+        "mix": {"crowdhuman": N_CH, "coco_train2017": N_COCO,
+                "total": N_CH + N_COCO,
+                "no_e1_e2_augmentation": True},
+        "train_params_same_as_e0": {
+            "epochs": 30, "imgsz": 1280, "batch": 8, "optimizer": "SGD",
+            "lr0": 0.01, "lrf": 0.01, "momentum": 0.937, "weight_decay": 0.0005,
+            "warmup_epochs": 3.0, "workers": 2, "seed": 42, "deterministic": True,
+            "nbs": 64, "close_mosaic": 10, "mosaic": 1.0},
+    }
+    (OUT / "e4a_frozen_train_config.json").write_text(
+        json.dumps(frozen, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"混合配置写入: {OUT / 'e4a_frozen_train_config.json'}（DATA_PREP_ONLY）")
+
 
 # ---------- verify ----------
 
