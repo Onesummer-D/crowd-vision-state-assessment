@@ -3,6 +3,12 @@ CrowdHuman 独立测试清单: 200 张 (seed=1, 与 dev 交集 0)
 训练集(CrowdHuman train 抽样) 与 dev 交集: 0
 训练集(CrowdHuman train 抽样) 与独立测试集交集: 0
 dev 与独立测试集交集: 0
+sha256(dev_ids_coco200.csv) = ca1314d01e18808ce63f0a8008016b2c094fafeda98bb55f3424e0d8d5b7ece1
+sha256(dev_ids_crowdhuman200.csv) = 8320bf40691b5357adbeeab1b002a17bf4f94753d4d0a6afe35188f8d4fc1be5
+sha256(test_ids_coco200.csv) = c82fed0f0ad5f73d158983cf423e3bd165cf3b1b9957ccba5717a3117a4804d4
+sha256(test_ids_crowdhuman200.csv) = c786f7bde8ce2611bc63a4b4177bff1960fcc5c7d809fbc03b5b376668ab4743
+sha256(train_ids_crowdhuman.csv) = 6b81625b5c282bc78d2f58cd57f0c3942cf0897fdeaf3ede6516b4cf74166fba
 CrowdHuman 官方 train 与 val(dev200) ID 交集: 0（官方划分应为 0）
 COCO 侧未使用 train2017 图像（训练仅 CrowdHuman train），无跨集泄漏面
-隔离检查结论: PASS: 训练/开发/测试三清单互不相交
+注意：低照度评价集尚未生成，本报告仅覆盖训练/开发/独立测试三个数据角色
+隔离检查结论: PASS: 训练/开发/独立测试三清单互不相交（低照度评价集待生成后补查）

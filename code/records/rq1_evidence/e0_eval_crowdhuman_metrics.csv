@@ -1,0 +1,9 @@
+experiment_id,指标,数值,单位,样本数,口径说明
+exp_e0_eval_crowdhuman,precision,0.7469,ratio,200,"IoU>=0.5匈牙利匹配, conf>=0.25, GT=fbox非ignore person"
+exp_e0_eval_crowdhuman,recall,0.798,ratio,200,同上
+exp_e0_eval_crowdhuman,count_MAE,4.1,人/图,200,|det_count-gt_count|均值
+exp_e0_eval_crowdhuman,time_mean,74.8,ms/图,200,"端到端, imgsz=1280, RTX 5060"
+exp_e0_eval_crowdhuman,time_p95,99.1,ms/图,200,P95
+exp_e0_eval_crowdhuman,TP,3500,个,200,
+exp_e0_eval_crowdhuman,FP,1186,个,200,
+exp_e0_eval_crowdhuman,FN,886,个,200,

@@ -1,0 +1,28 @@
+# E0 微调权重在 COCO dev200 上的同口径评测（B0 对照组）
+# 与 config_eval_coco.yaml 唯一差异：权重、experiment_id、输出目录
+run:
+  experiment_id: exp_e0_eval_coco
+  seed: 0                    # 与 B0 相同种子，复现同一 200 张开发清单
+
+data:
+  images_dir: ../data/coco/val2017
+  annotation_file: ../data/coco/annotations/instances_val2017.json
+  n_samples: 200
+  min_person_count: 1
+
+model:
+  name: yolov8n-e0
+  weights: outputs/exp_e0_formal_yolov8n_sgd_b8/weights/best.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  iou_match: 0.5
+  person_only: true
+outputs:
+  baseline_ids: ../outputs/exp_e0_eval_coco/baseline_ids.csv
+  metrics_csv: ../outputs/exp_e0_eval_coco/metrics.csv
+  detections_csv: ../outputs/exp_e0_eval_coco/detections_coco.csv
+  log: ../outputs/exp_e0_eval_coco/run_log.txt

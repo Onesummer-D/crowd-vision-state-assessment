@@ -30,6 +30,18 @@ SEED_TEST = 1
 N_TEST = 200
 
 
+def isolation_verdict(ok: bool, ready: bool) -> str:
+    """隔离检查结论（第三轮复审整改：缺清单必须 NOT_READY，禁止默认 PASS）。
+
+    ok: 已载入清单间交集是否全为 0；ready: 必需清单是否齐备。
+    """
+    if not ready:
+        return "NOT_READY: 必需清单缺失，隔离检查未完成，禁止宣称通过"
+    if ok:
+        return "PASS: 训练/开发/独立测试三清单互不相交（低照度评价集待生成后补查）"
+    return "FAIL: 存在交集"
+
+
 def load_ids(path, col="image_id"):
     with open(path, encoding="utf-8") as f:
         return [r[col] for r in csv.DictReader(f)]
@@ -84,8 +96,18 @@ def main() -> int:
             w.writerow([iid, "independent_test", SEED_TEST])
     log(f"CrowdHuman 独立测试清单: {N_TEST} 张 (seed={SEED_TEST}, 与 dev 交集 {len(set(test_ch) & dev_ch)})")
 
-    # ---- 隔离检查 ----
-    ok = True
+    # ---- 隔离检查（第三轮复审整改：缺清单必须 NOT_READY，禁止默认 PASS）----
+    import hashlib
+
+    def sha256_of(path):
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+    # dev 完整清单副本入本目录，供审查方独立核验交集（历史目录只读不动）
+    for src, dst_name in ((DEV_COCO, "dev_ids_coco200.csv"), (DEV_CH, "dev_ids_crowdhuman200.csv")):
+        dst = OUT / dst_name
+        dst.write_text(Path(src).read_text(encoding="utf-8"), encoding="utf-8")
+
+    ok, ready = True, True
     if TRAIN_LIST.exists():
         train_ids = set(load_ids(TRAIN_LIST))
         inter_dev = train_ids & dev_ch
@@ -96,11 +118,21 @@ def main() -> int:
             ok = False
             log("!! 训练集与评测清单存在交集，隔离检查未通过")
     else:
-        log(f"训练清单尚未生成（{TRAIN_LIST.name}），跳过训练集交集检查（prepare_finetune_data.py 生成后重跑本脚本）")
+        ready = False
+        ok = False
+        log(f"!! 训练清单不存在（{TRAIN_LIST.name}），隔离检查无法完成（NOT_READY）")
     inter_dt = dev_ch & set(test_ch)
     log(f"dev 与独立测试集交集: {len(inter_dt)}")
     if inter_dt:
         ok = False
+
+    # 清单 SHA-256 留痕（审查方可独立复算）
+    for p in ("dev_ids_coco200.csv", "dev_ids_crowdhuman200.csv",
+              "test_ids_coco200.csv", "test_ids_crowdhuman200.csv",
+              "train_ids_crowdhuman.csv"):
+        f = OUT / p
+        if f.exists():
+            log(f"sha256({p}) = {sha256_of(f)}")
 
     # 官方 split 层面声明：CrowdHuman train/val 图像 ID 集合本身应不相交
     train_all = set()
@@ -112,8 +144,9 @@ def main() -> int:
     split_overlap = train_all & dev_ch
     log(f"CrowdHuman 官方 train 与 val(dev200) ID 交集: {len(split_overlap)}（官方划分应为 0）")
     log(f"COCO 侧未使用 train2017 图像（训练仅 CrowdHuman train），无跨集泄漏面")
+    log("注意：低照度评价集尚未生成，本报告仅覆盖训练/开发/独立测试三个数据角色")
 
-    verdict = "PASS: 训练/开发/测试三清单互不相交" if ok else "FAIL: 存在交集"
+    verdict = isolation_verdict(ok, ready)
     log(f"隔离检查结论: {verdict}")
     (OUT / "isolation_report.txt").write_text("\n".join(report) + "\n", encoding="utf-8")
     print(f"输出: {OUT}/isolation_report.txt")
