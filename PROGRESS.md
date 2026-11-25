@@ -22,9 +22,7 @@ PR #3（黄 RQ2 v1）开放待独立审查。开发重心转向系统集成：RQ
 - E4-a vs E0 遮挡召回差：bootstrap CI [-4.17, +0.36] pp **含 0**（image_id 显式配对
   + 三重校验 + 分位点修复后重算），约 -1.9pp 下降尚不足以确定统计显著性。
 
-## 〇之一、E4-a 结果与 PR #8 收尾（2026-11-26）
-
-- 五模型统一评价完成：`code/records/E4a结果报告.md`（主表 + crowd 口径敏感性分析
+## 〇之一、E4-a 结果与 PR #8 收尾（2026-11-26）- 五模型统一评价完成：`code/records/E4a结果报告.md`（主表 + crowd 口径敏感性分析
   + COCOeval 含 iscrowd 辅助评价 + crowd 区域未匹配检测分析，三口径一致不改变结论）。
 - PR #8 六项整改全部完成：B0 occR 数据源修复（回归断言 1073/3207）、
   主表/analysis.json/报告重生成、bootstrap 分位点 bug 修复（diffs[250]）与配对校验、
@@ -33,6 +31,22 @@ PR #3（黄 RQ2 v1）开放待独立审查。开发重心转向系统集成：RQ
   评价清单校验 `eval_manifest_verify_20261126.json`、冒烟证据索引
   `records/rq1_evidence/e4a_evidence_index.md`）、PROGRESS 与本登记更新。
 - 复审批准：六项整改完成后 PR #8 可直接合并，无需全面复审。
+
+## 〇之三、RQ3 二阶段进展：E0/E4-a RKNN FP16 三端对照 PASS（2026-11-26）
+
+- 分支 `rq3/rknn-conversion-validation`（自 main `2580084b`）：环境记录、
+  转换脚本、E4-a 1280 ONNX（指纹核验）、三端对照记录全部入库。
+- 环境：WSL2 Ubuntu + micromamba `rknn232`（Python 3.12 + rknn-toolkit2
+  **2.3.2**）。2.5.0 触发上游已知 bug（#581，YOLOv8 全平台 IndexError），
+  失败日志与处置已落盘 `outputs/exp_rq3_rknn/E0_rknn_FAIL.json`。
+- **E0 / E4-a 均完成 ONNX→RKNN FP16 转换 + x86 模拟器三端对照，PASS**
+  （最终检出等价口径：检出数 8/8 一致、IoU≥0.5 配对全成功、配对分数差<0.01；
+  E4-a 决策翻转 0）。注意：全部为**模拟器**结论，不代表真实 NPU；
+  记录见 `code/records/rq3_rknn_三端对照记录.md`。
+- 口径固化：FP16 模拟器一致性主判据=最终检出等价；原始锚点翻转须为
+  NMS 吸收/重复检出才判良性（E0 个案已证）。
+- 待续：B0（80 类输出头筛选）转换、INT8（校准仅用训练来源图像）、
+  640/960/1280 输入矩阵、真实视频对照（方案已入库）。
 
 ## 〇之二、E1 暗光增强实验完成（2026-11-25，条件式批准后同日完成）
 
