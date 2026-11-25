@@ -1,0 +1,51 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   null,
+   null,
+   null,
+   null,
+   null
+  ],
+  "B": [
+   null,
+   null,
+   null,
+   null,
+   null
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 0,
+   "exit_events": 0,
+   "max_occupancy": null,
+   "mean_occupancy_valid_frames": null,
+   "peak_density_per_10k_px2_debug": null,
+   "peak_density_per_m2": null,
+   "frames_valid": 0,
+   "frames_missing": 3,
+   "frames_invalid": 2
+  },
+  "B": {
+   "enter_events": 0,
+   "exit_events": 0,
+   "max_occupancy": null,
+   "mean_occupancy_valid_frames": null,
+   "frames_valid": 0,
+   "frames_missing": 3,
+   "frames_invalid": 2
+  }
+ },
+ "zone_track_summary": [],
+ "quality": {
+  "dropped_invalid_frame_rows": 3,
+  "segments_total": 0,
+  "calibration_valid": false,
+  "calibration_invalid_reason": "no_calibration"
+ }
+}

@@ -1,0 +1,91 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   2,
+   2,
+   2,
+   2,
+   1
+  ],
+  "B": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 2,
+   "exit_events": 2,
+   "enter_confirmed": 1,
+   "enter_appearance": 1,
+   "exit_confirmed": 1,
+   "exit_disappearance": 1
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "__outside__",
+   "frames_in_zone": 1,
+   "dwell_s": 0.1,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 0,
+   "enter_class": "appearance",
+   "exit_class": "confirmed"
+  },
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 4,
+   "dwell_s": 0.4,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 1,
+   "seg_end_frame": 4,
+   "enter_class": "confirmed",
+   "exit_class": "confirmed"
+  },
+  {
+   "track_id": 1,
+   "zone": "__outside__",
+   "frames_in_zone": 1,
+   "dwell_s": 0.1,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 5,
+   "seg_end_frame": 5,
+   "enter_class": "confirmed",
+   "exit_class": "disappearance"
+  },
+  {
+   "track_id": 2,
+   "zone": "A",
+   "frames_in_zone": 6,
+   "dwell_s": 0.6,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 5,
+   "enter_class": "appearance",
+   "exit_class": "disappearance"
+  }
+ ],
+ "quality": {
+  "segments_total": 4,
+  "segments_confirmed_boundary": 2,
+  "segments_appearance": 2,
+  "segments_disappearance": 0,
+  "segments_gap_split": 0
+ }
+}
