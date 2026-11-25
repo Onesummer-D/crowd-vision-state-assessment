@@ -1,0 +1,177 @@
+{
+ "model": "E4a",
+ "onnx": "outputs/exp_rq3_rknn_pc/e4a_best_1280.onnx",
+ "contract": {
+  "imgsz": 1280,
+  "color": "BGR(NHWC uint8)",
+  "normalize": "mean=0 std=255",
+  "letterbox_fill": 114,
+  "output_layout": "(1,84,8400)->(8400,84)",
+  "conf": 0.25,
+  "iou_nms": 0.45
+ },
+ "runtime": "simulator(非真实NPU)",
+ "steps": [
+  {
+   "step": "config",
+   "ok": true,
+   "mean": 0,
+   "std": 255,
+   "platform": "rk3588"
+  },
+  {
+   "step": "load_onnx",
+   "ok": true
+  },
+  {
+   "step": "build_fp16",
+   "ok": true,
+   "quantization": false
+  },
+  {
+   "step": "export",
+   "ok": true,
+   "path": "/mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code/outputs/exp_rq3_rknn/E4a_fp16.rknn",
+   "bytes": 9926200
+  },
+  {
+   "step": "init_runtime",
+   "ok": true,
+   "note": "x86 模拟器，不代表真实 NPU 精度/速度"
+  },
+  {
+   "step": "consistency",
+   "ok": true,
+   "passed": true,
+   "box_rel_mean": 0.002488,
+   "cls_max_abs": 0.00579,
+   "flips": 0,
+   "count_match": 8,
+   "pairs_all_matched": true
+  }
+ ],
+ "consistency": {
+  "per_image": [
+   {
+    "mean_abs": 0.13868996558639976,
+    "max_abs": 10.747955322265625,
+    "box_rel_mean": 0.0022878516493972873,
+    "cls_max_abs": 0.005791813135147095,
+    "decision_flips@0.25": 0,
+    "det_pairs": 7,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00041788816452026367
+   },
+   {
+    "mean_abs": 0.14066674876035679,
+    "max_abs": 8.20269775390625,
+    "box_rel_mean": 0.001860322504960051,
+    "cls_max_abs": 0.002033025026321411,
+    "decision_flips@0.25": 0,
+    "det_pairs": 6,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0004719197750091553
+   },
+   {
+    "mean_abs": 0.14154973709122057,
+    "max_abs": 5.01239013671875,
+    "box_rel_mean": 0.002612061074335709,
+    "cls_max_abs": 0.0028207004070281982,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.000565648078918457
+   },
+   {
+    "mean_abs": 0.14028208979467552,
+    "max_abs": 7.11065673828125,
+    "box_rel_mean": 0.002405668884492503,
+    "cls_max_abs": 0.0013641715049743652,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00030541419982910156
+   },
+   {
+    "mean_abs": 0.14267635262225356,
+    "max_abs": 17.27325439453125,
+    "box_rel_mean": 0.0032390456138028005,
+    "cls_max_abs": 0.0009255409240722656,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 3.88026237487793e-05
+   },
+   {
+    "mean_abs": 0.14794673251662227,
+    "max_abs": 26.043121337890625,
+    "box_rel_mean": 0.00276166794629793,
+    "cls_max_abs": 0.0008984208106994629,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0001513957977294922
+   },
+   {
+    "mean_abs": 0.13733675580365318,
+    "max_abs": 3.2789306640625,
+    "box_rel_mean": 0.0022462751547319593,
+    "cls_max_abs": 0.002697288990020752,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0004646778106689453
+   },
+   {
+    "mean_abs": 0.13940891910592715,
+    "max_abs": 2.99102783203125,
+    "box_rel_mean": 0.002488556713118331,
+    "cls_max_abs": 0.0013863444328308105,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0003452897071838379
+   }
+  ],
+  "output_channels": 5,
+  "box_rel_mean(平均)": 0.0024876811926420714,
+  "cls_max_abs(最大)": 0.005791813135147095,
+  "decision_flips@0.25(合计,仅记录)": 0,
+  "det_count_match": "8/8",
+  "det_pairs_all_matched": true,
+  "pair_score_diff_max": 0.000565648078918457,
+  "passed": true,
+  "tolerance": "FP16模拟器口径（主判据=最终检出等价）：NMS后检出数一致 且 IoU≥0.5贪心配对全部成功 且 配对分数差<0.01；辅助：cls分数max<0.01、框回归相对mean<1e-2；原始锚点翻转仅记录"
+ },
+ "det_counts": {
+  "rknn": [
+   7,
+   6,
+   2,
+   1,
+   1,
+   2,
+   2,
+   2
+  ],
+  "onnx": [
+   7,
+   6,
+   2,
+   1,
+   1,
+   2,
+   2,
+   2
+  ]
+ },
+ "status": "PASS"
+}
