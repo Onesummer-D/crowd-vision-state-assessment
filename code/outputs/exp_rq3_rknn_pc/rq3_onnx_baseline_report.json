@@ -37,7 +37,7 @@
       "pt": "outputs\\exp_e0_formal_yolov8n_sgd_b8\\weights\\best.pt",
       "pt_sha256": "1d7b94f91880af42db74cd2bab114541951fdb260aaf0ade30a2b3864ab2a6a9",
       "onnx": "outputs\\exp_rq3_rknn_pc\\e0_best_1280.onnx",
-      "onnx_sha256": "ce32cba2e3227525fef38c8d342e3574eb9c76e56160d8a0825b27d73e5c33d0",
+      "onnx_sha256": "5614a6e69a4ae770dd8775b59953f159e85a37d34a2c2cc6615b948d0c8a46e7",
       "onnx_contract": {
         "ir_version": 8,
         "opset": [
@@ -67,8 +67,9 @@
           }
         ],
         "n_nodes": 233,
-        "file_sha256": "ce32cba2e3227525fef38c8d342e3574eb9c76e56160d8a0825b27d73e5c33d0"
+        "file_sha256": "5614a6e69a4ae770dd8775b59953f159e85a37d34a2c2cc6615b948d0c8a46e7"
       },
+      "onnx_checker": "PASS",
       "consistency": {
         "torch_shape": [
           1,
@@ -90,7 +91,7 @@
       "pt": "outputs\\exp_e1_formal_yolov8n_sgd_b8_lowlight\\weights\\best.pt",
       "pt_sha256": "057f310e1388ac2ada44c9898adddfc30a2d32c5933c93d082306ef74922ebb1",
       "onnx": "outputs\\exp_rq3_rknn_pc\\e1_best_1280.onnx",
-      "onnx_sha256": "ad7dcdae8f35f5b6c24c156f407ba7f877143b20b41a60672c56f121035376bb",
+      "onnx_sha256": "db032f60d50745b6f67c57931a594a7a3d45a1637e25a5fad5862983c40b9ecf",
       "onnx_contract": {
         "ir_version": 8,
         "opset": [
@@ -120,8 +121,9 @@
           }
         ],
         "n_nodes": 233,
-        "file_sha256": "ad7dcdae8f35f5b6c24c156f407ba7f877143b20b41a60672c56f121035376bb"
+        "file_sha256": "db032f60d50745b6f67c57931a594a7a3d45a1637e25a5fad5862983c40b9ecf"
       },
+      "onnx_checker": "PASS",
       "consistency": {
         "torch_shape": [
           1,
@@ -140,5 +142,6 @@
       }
     }
   },
-  "overall": "PASS"
+  "overall": "PASS",
+  "scope": "仅合成输入前向数值一致性；B0 未重新导出验证；九月遗留 ONNX 仅作历史参照"
 }
