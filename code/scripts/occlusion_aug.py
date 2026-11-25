@@ -94,11 +94,33 @@ class OcclusionAugment:
         self.person_centered_prob = person_centered_prob
         self.size_frac = size_frac
         self.drop_visible_thresh = drop_visible_thresh
+        self._base_seed = seed
         self.rng = random.Random(seed)
+        import os
+        self._owner_pid = os.getpid()
+        self._pid_seeded = None
         self.counters = {"images_seen": 0, "images_triggered": 0,
                          "person_centered": 0, "boxes_dropped": 0, "occluders_placed": 0}
         # 多进程计数审计：每次调用追加一行 (pid, seen, triggered)
         self.counter_log_path = Path(counter_log_path) if counter_log_path else None
+
+    def _reseed_if_new_pid(self, pid=None):
+        """worker RNG 差异化（E2结果复审整改）。
+
+        Windows spawn 下每个 DataLoader worker 反序列化得到的是同一 seed 的
+        rng 副本——两个 worker 的随机序列完全相同，增强决策跨 worker 相关。
+        worker 进程首次调用时用 f"{base_seed}:{pid}" 重播种，保证不同进程之间
+        随机流相互独立；同一进程内跨 epoch 不重播种，保持序列确定性。
+        创建者进程（owner pid）不重播种，保持原 Random(seed) 流不变，
+        兼容既有单进程/探针行为。
+        """
+        import os
+        pid = os.getpid() if pid is None else pid
+        if pid == self._owner_pid:
+            return
+        if self._pid_seeded != pid:
+            self.rng = random.Random(f"{self._base_seed}:{pid}")
+            self._pid_seeded = pid
 
     def _log_call(self, triggered):
         if not self.counter_log_path:
@@ -136,6 +158,7 @@ class OcclusionAugment:
 
     def __call__(self, labels):
         """labels: ultralytics 格式 dict。不修改传入图像（内部复制）。"""
+        self._reseed_if_new_pid()
         self.counters["images_seen"] += 1
         if self.rng.random() >= self.p:
             self._log_call(False)
@@ -163,7 +186,8 @@ class OcclusionAugment:
             occ_rects.append((rx1, ry1, rx2, ry2))
             patch = img[ry1:ry2, rx1:rx2]
             if patch.size:
-                color = patch.reshape(-1, 3).mean(0) + np.random.uniform(-30, 30, 3)
+                jitter = np.array([self.rng.uniform(-30, 30) for _ in range(3)])
+                color = patch.reshape(-1, 3).mean(0) + jitter
                 cv2.rectangle(img, (rx1, ry1), (rx2 - 1, ry2 - 1),
                               tuple(int(c) for c in color), thickness=-1)
             self.counters["occluders_placed"] += 1
@@ -193,11 +217,49 @@ class OcclusionAugment:
             inst.id = None
 
 
+class _BuildTransformsWithAug:
+    """attach_augmentation 的可 pickle 包装（Windows spawn 兼容）。
+
+    不能定义成闭包：DataLoader 把 dataset 序列化到 worker 进程时，
+    函数内闭包无法 pickle（实测 AttributeError: Can't get local object）。
+    模块级类的实例含 orig_build（bound method，可 pickle）与 aug（模块级类，
+    可 pickle），worker 反序列化后行为一致。
+    """
+
+    def __init__(self, orig_build, aug):
+        self._orig_build = orig_build
+        self._aug = aug
+
+    def __call__(self, hyp=None):
+        transforms = self._orig_build(hyp)
+        if self._aug not in transforms.transforms:
+            transforms.transforms.insert(0, self._aug)  # 变换链最前，先于 mosaic
+        return transforms
+
+
+def attach_augmentation(ds, aug):
+    """把增强挂到训练数据集上，使 close_mosaic 重建变换链后增强仍然保留。
+
+    ultralytics 8.4.150：epoch == epochs - close_mosaic 时框架调用
+    dataset.close_mosaic(hyp)，其实现是 self.transforms = self.build_transforms(hyp)
+    整体重建变换链（data/dataset.py）。若只在 build_dataset 阶段 insert 一次，
+    重建后自定义增强即从链上丢失。E2 实际运行日志证实该缺陷：30 epoch 训练、
+    close_mosaic=10 时增强仅在前 20 epoch 生效（80064 次调用 ≈ 20×4000）。
+
+    本函数包装**实例**的 build_transforms：每次重建后自动重新 insert 增强，
+    对重建路径免疫；同时处理当前已构建的变换链。E1 等其他增强复用本函数。
+    """
+    ds.build_transforms = _BuildTransformsWithAug(ds.build_transforms, aug)
+    if aug not in ds.transforms.transforms:
+        ds.transforms.transforms.insert(0, aug)
+    return ds
+
+
 def build_e2_trainer(overrides=None, aug_kwargs=None):
     """返回插入 OcclusionAugment 的 DetectionTrainer 子类实例（E2 训练入口）。
 
     计数器在 Windows spawn 多进程下为各 worker 副本；审计计数请用 workers=0
-    短跑或读取 worker 日志，详见模块 docstring。
+    短跑或读取 counter_log（多进程追加，见 OcclusionAugment._log_call）。
     """
     from ultralytics.models.yolo.detect import DetectionTrainer
 
@@ -207,7 +269,7 @@ def build_e2_trainer(overrides=None, aug_kwargs=None):
         def build_dataset(self, img_path, mode="train", batch=None):
             ds = super().build_dataset(img_path, mode=mode, batch=batch)
             if mode == "train":
-                ds.transforms.transforms.insert(0, aug)  # 变换链最前，先于 mosaic
+                attach_augmentation(ds, aug)
             return ds
 
     return E2Trainer(overrides=overrides or {}), aug
