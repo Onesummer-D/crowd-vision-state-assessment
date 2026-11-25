@@ -1,0 +1,56 @@
+{
+  "口径": "GT 含 iscrowd person（主口径剔除）；检出 conf=0.25 与主口径同源；IoU>=0.5 匈牙利一对一",
+  "note": "detections 框为 4 位小数（主口径同源），影响可忽略",
+  "models": {
+    "B0": {
+      "precision": 0.6222,
+      "recall": 0.7269,
+      "count_MAE": 1.605,
+      "TP": 583,
+      "FP": 354,
+      "FN": 219,
+      "crowd_recall": 0.0,
+      "crowd_matched/total": "0/17"
+    },
+    "E0": {
+      "precision": 0.4093,
+      "recall": 0.5798,
+      "count_MAE": 2.79,
+      "TP": 465,
+      "FP": 671,
+      "FN": 337,
+      "crowd_recall": 0.0,
+      "crowd_matched/total": "0/17"
+    },
+    "E2": {
+      "precision": 0.3911,
+      "recall": 0.5599,
+      "count_MAE": 2.95,
+      "TP": 449,
+      "FP": 699,
+      "FN": 353,
+      "crowd_recall": 0.0,
+      "crowd_matched/total": "0/17"
+    },
+    "E1": {
+      "precision": 0.4301,
+      "recall": 0.5636,
+      "count_MAE": 2.505,
+      "TP": 452,
+      "FP": 599,
+      "FN": 350,
+      "crowd_recall": 0.0,
+      "crowd_matched/total": "0/17"
+    },
+    "E4a": {
+      "precision": 0.4728,
+      "recall": 0.606,
+      "count_MAE": 2.39,
+      "TP": 486,
+      "FP": 542,
+      "FN": 316,
+      "crowd_recall": 0.0,
+      "crowd_matched/total": "0/17"
+    }
+  }
+}
