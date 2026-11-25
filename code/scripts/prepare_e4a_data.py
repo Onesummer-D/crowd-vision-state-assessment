@@ -5,17 +5,26 @@
 图像 800 张固定抽取 = 4000 张。30 epochs × batch=8，不叠加 E1/E2 增强。
 
 COCO 标签转换规则（明示，供审查）：
-- 仅保留 category_id==1（person）且 **iscrowd==0** 的标注；iscrowd==1 不计入
-  训练标签（与 official_ap_eval.py 的 GT 协议一致：COCOeval 标准设置亦忽略 crowd）；
-- bbox 为 COCO xywh（绝对像素）→ YOLO xywh（归一化中心式），越界裁剪到 [0,1]；
-- 分割/关键点/ ignore 区域：COCO person 无 ignore 标记，crowd 由 iscrowd 表达，
-  已按上条处理；分割一律不转换（bbox-only 口径与 CrowdHuman 侧一致）。
+- 仅保留 category_id==1（person）且 **iscrowd==0** 的标注。**这是本项目训练标签的
+  简化策略，不等价于标准 COCOeval 的 crowd 处理机制**——标准 COCOeval 对 crowd
+  标注有专门的匹配/忽略规则，直接剔除会在评价侧引入标注覆盖差异（E4 评价需补
+  crowd/ignore 辅助评价，见复审指令 三）；
+- 越界框处理：先转**绝对 xyxy 四角**，逐边裁剪到图像边界，再回算归一化中心式 xywh；
+  裁剪后要求面积>0 且全部有限，否则该框报错（不静默丢弃）；
+- bbox 为 COCO xywh（绝对像素）→ YOLO xywh（归一化中心式）；
+- 分割/关键点不转换（bbox-only 口径与 CrowdHuman 侧一致）。
 
-隔离与核验：
-- train(E4a 4000) ∩ dev200 ∩ lowlight149 ∩ test200 = ∅（四清单核验）；
-- 跨数据集重复图像检查：COCO 800 与 CrowdHuman 全部图像做 MD5 比对；
-- YOLO 标签完整性（每图有标签、5 列、cls=0）、数据集加载器真实加载校验；
-- 交付：实际清单 + 标签 SHA-256 + 分布统计 + dataset.yaml。
+隔离与核验（verify 阶段全部硬失败，缺任何清单/图像/标签即报错退出）：
+- CH：3200 张**全部属于**原 4000 冻结清单（逐项集合核验），且属于
+  annotation_train.odgt、图像在盘；与 dev200/test200/lowlight149 零交集；
+- COCO：800 张全部属于 instances_train2017.json 的图像表；与 COCO dev200/test200
+  零交集（COCO 自身隔离，不靠 coco_ 前缀与 CH ID 比较的障眼法）；
+- 跨数据集重复图像检查（MD5 = **字节级精确重复**检测；重编码/缩放/裁剪类
+  近似重复不在检测范围，必要时另行感知哈希抽查——范围声明，不夸大）；
+- YOLO 标签完整性：图像与标签 **ID 集合完全一致**、5 列、cls=0、
+  坐标有限且 ∈[0,1]、宽高>0；
+- 数据集加载器真实加载校验（4000 张可枚举、标签框数>0）；
+- 交付：实际清单 + 清单/标签 SHA-256 + 分布统计 + dataset.yaml。
 
 三阶段（可独立执行，均确定性可复现，seed=42）：
     select  只做选择（需 instances_train2017.json + 冻结清单，不需要图像）
@@ -31,6 +40,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import random
 import shutil
 import sys
@@ -56,6 +66,9 @@ PERSON_CAT = 1
 CH_MANIFEST_SRC = PREP / "train_ids_crowdhuman.csv"
 DEV_MANIFEST = PREP / "dev_ids_crowdhuman200.csv"
 TEST_MANIFEST = PREP / "test_ids_crowdhuman200.csv"
+DEV_MANIFEST_COCO = PREP / "dev_ids_coco200.csv"
+TEST_MANIFEST_COCO = PREP / "test_ids_coco200.csv"
+CH_ODGT = ROOT / "data" / "crowdhuman" / "annotation_train.odgt"
 
 
 def log(msg):
@@ -138,12 +151,50 @@ def cmd_select():
 
 # ---------- build ----------
 
+def coco_to_yolo_xywh(bbox_abs_xywh, w, h):
+    """COCO xywh（绝对像素）→ YOLO 归一化中心式，**xyxy 四角裁剪**后回算。
+
+    越界处理（E1结果复审 P0）：先转左上角/右下角绝对坐标，四条边逐边裁剪到
+    [0, W]×[0, H]，再回算中心与宽高。裁剪后面积必须 >0 且坐标有限，
+    否则 raise（不静默丢弃）。
+    """
+    x, y, bw, bh = (float(v) for v in bbox_abs_xywh)
+    if not all(np_isfinite(v) for v in (x, y, bw, bh)):
+        raise ValueError(f"非有限坐标: {bbox_abs_xywh}")
+    x1, y1 = max(x, 0.0), max(y, 0.0)
+    x2, y2 = min(x + bw, float(w)), min(y + bh, float(h))
+    cw, ch = x2 - x1, y2 - y1
+    if cw <= 0 or ch <= 0:
+        raise ValueError(f"裁剪后面积为 0: {bbox_abs_xywh} @ {w}x{h}")
+    cx, cy = x1 + cw / 2, y1 + ch / 2
+    vals = (cx / w, cy / h, cw / w, ch / h)
+    if not all(0.0 <= v <= 1.0 for v in vals):
+        raise ValueError(f"归一化越界: {vals}")
+    return "0 {:.6f} {:.6f} {:.6f} {:.6f}".format(*vals)
+
+
+def np_isfinite(v):
+    import math
+    return math.isfinite(v)
+
+
 def yolo_line(bbox_abs_xywh, w, h):
-    x, y, bw, bh = bbox_abs_xywh
-    cx, cy = x + bw / 2, y + bh / 2
-    cx, cy = min(max(cx / w, 0.0), 1.0), min(max(cy / h, 0.0), 1.0)
-    nw, nh = min(max(bw / w, 0.0), 1.0), min(max(bh / h, 0.0), 1.0)
-    return f"0 {cx:.6f} {cy:.6f} {nw:.6f} {nh:.6f}"
+    """向后兼容旧名（内部统一走 coco_to_yolo_xywh）。"""
+    return coco_to_yolo_xywh(bbox_abs_xywh, w, h)
+
+
+def yolo_label_line_ok(line):
+    """单条 YOLO 标签行校验：5 列、cls=0、坐标有限且中心∈[0,1]、宽高>0。"""
+    parts = line.split()
+    if len(parts) != 5 or parts[0] != "0":
+        return False
+    try:
+        v = [float(x) for x in parts[1:]]
+    except ValueError:
+        return False
+    return (all(math.isfinite(x) for x in v)
+            and all(0.0 <= x <= 1.0 for x in v[:2])
+            and v[2] > 0 and v[3] > 0)
 
 
 def cmd_build(coco_source_zip=None):
@@ -187,6 +238,7 @@ def cmd_build(coco_source_zip=None):
     if not src_zip.exists():
         raise SystemExit(f"COCO zip 不存在: {src_zip}（先完成 train2017 下载）")
     n_img = 0
+    conv_stats = {"boxes_converted": 0, "boxes_zero_area_after_clip": 0}
     with zipfile.ZipFile(src_zip) as zf:
         names = zf.namelist()
         # zip 内目录前缀自适应（train2017.zip 为 train2017/，测试用 val2017.zip 为 val2017/）
@@ -201,13 +253,20 @@ def cmd_build(coco_source_zip=None):
             dst_img = E4A_DIR / "images" / "train" / ("coco_" + fname)
             with zf.open(prefix + fname) as src, open(dst_img, "wb") as dst:
                 shutil.copyfileobj(src, dst, 1 << 20)
-            lines = [yolo_line(a["bbox"], w, h) for a in anns_by_img.get(int(cid), [])]
+            lines = []
+            for a in anns_by_img.get(int(cid), []):
+                try:
+                    lines.append(coco_to_yolo_xywh(a["bbox"], w, h))
+                    conv_stats["boxes_converted"] += 1
+                except ValueError:
+                    # 裁剪后零面积等无效框：计入统计（不静默），允许 COCO 少量脏框
+                    conv_stats["boxes_zero_area_after_clip"] += 1
             (E4A_DIR / "labels" / "train" / ("coco_" + fname.replace(".jpg", ".txt"))
              ).write_text("\n".join(lines) + "\n", encoding="utf-8")
             n_img += 1
             if n_img % 200 == 0:
                 log(f"COCO 解压转换 {n_img}/800")
-    log(f"COCO 部分完成：{n_img} 张 + YOLO 标签（iscrowd 已排除）")
+    log(f"COCO 部分完成：{n_img} 张 + YOLO 标签；转换统计 {conv_stats}")
 
     # --- dataset.yaml（val 复用 CH dev200 现有目录）---
     yaml_text = (
@@ -229,6 +288,7 @@ def cmd_build(coco_source_zip=None):
         "mix": {"crowdhuman": N_CH, "coco_train2017": N_COCO,
                 "total": N_CH + N_COCO,
                 "no_e1_e2_augmentation": True},
+        "coco_label_conversion": conv_stats,
         "train_params_same_as_e0": {
             "epochs": 30, "imgsz": 1280, "batch": 8, "optimizer": "SGD",
             "lr0": 0.01, "lrf": 0.01, "momentum": 0.937, "weight_decay": 0.0005,
@@ -242,54 +302,150 @@ def cmd_build(coco_source_zip=None):
 
 # ---------- verify ----------
 
+def _failures(report, key, name, failures, detail):
+    """统一登记一项硬失败检查。"""
+    report["checks"][key] = {"name": name, "failures": failures[:20],
+                             "n_failures": len(failures), "pass": not failures}
+    if failures:
+        log(f"[FAIL] {name}: {len(failures)} 项，前 3: {failures[:3]}")
+    else:
+        log(f"[ok] {name}")
+
+
+def _read_odgt_ids(path):
+    ids = set()
+    with open(path, encoding="utf-8") as f:
+        for ln, line in enumerate(f, 1):
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                ids.add(json.loads(line)["ID"])
+            except (json.JSONDecodeError, KeyError) as e:
+                raise SystemExit(f"odgt 第 {ln} 行解析失败: {e}")
+    return ids
+
+
 def cmd_verify():
     report = {"checks": {}}
-    ch_sel = set(load_id_csv(OUT / "e4a_ch3200_ids.csv"))
-    coco_rows = list(csv.DictReader(open(OUT / "e4a_coco800_ids.csv", encoding="utf-8")))
-    e4a_train = ch_sel | {("coco_" + r["file_name"]).replace(".jpg", "")
-                          for r in coco_rows}
+    fails_total = []
 
-    # ① 四清单隔离
+    ch_rows = load_id_csv(OUT / "e4a_ch3200_ids.csv")
+    coco_rows = list(csv.DictReader(open(OUT / "e4a_coco800_ids.csv", encoding="utf-8")))
+    ch_sel = set(ch_rows)
+    coco_ids = [int(r["coco_image_id"]) for r in coco_rows]
+
+    # ① CH 链路：3200 ⊆ 4000 冻结清单 ⊆ odgt ⊆ 磁盘；唯一性
+    ch_all = load_id_csv(CH_MANIFEST_SRC)
+    odgt_ids = _read_odgt_ids(CH_ODGT)
+    train_imgs_on_disk = {p.stem for p in (CH_FINETUNE / "images" / "train").glob("*.jpg")}
+    f = []
+    if len(ch_all) != 4000:
+        f.append(f"冻结清单数量 {len(ch_all)} ≠ 4000")
+    if len(set(ch_all)) != len(ch_all):
+        f.append("冻结清单存在重复 ID")
+    if len(ch_sel) != N_CH:
+        f.append(f"e4a CH 清单数量 {len(ch_sel)} ≠ {N_CH}")
+    if len(ch_rows) != len(ch_sel):
+        f.append("e4a CH 清单存在重复 ID")
+    not_in_4000 = sorted(ch_sel - set(ch_all))
+    if not_in_4000:
+        f.append(f"{len(not_in_4000)} 张不在 4000 冻结清单: {not_in_4000[:3]}")
+    not_in_odgt = sorted(set(ch_all) - odgt_ids)
+    if not_in_odgt:
+        f.append(f"{len(not_in_odgt)} 张 4000 清单 ID 不在 odgt: {not_in_odgt[:3]}")
+    missing_disk = sorted(set(ch_all) - train_imgs_on_disk)
+    if missing_disk:
+        f.append(f"{len(missing_disk)} 张 4000 清单图像不在盘: {missing_disk[:3]}")
+    _failures(report, "ch_chain", "CH 3200⊆4000⊆odgt⊆磁盘 + 唯一性", f)
+    fails_total += f
+
+    # ② CH 侧隔离：与 dev200/test200/lowlight149 零交集（同一 ID 空间，直接比较）
     dev = set(load_id_csv(DEV_MANIFEST))
     test = set(load_id_csv(TEST_MANIFEST))
     low = set(load_id_csv(LOWLIGHT))
-    leaks = {"dev200": e4a_train & dev, "test200": e4a_train & test,
-             "lowlight149": e4a_train & low}
-    report["checks"]["isolation_4manifests"] = {
-        "e4a_train_size": len(e4a_train),
-        "overlap": {k: sorted(v) for k, v in leaks.items() if v},
-        "pass": not any(leaks.values())}
+    f = []
+    for name, s in [("dev200", dev), ("test200", test), ("lowlight149", low)]:
+        ov = sorted(ch_sel & s)
+        if ov:
+            f.append(f"与 {name} 交集 {len(ov)}: {ov[:3]}")
+    _failures(report, "ch_isolation", "CH 3200 与 dev200/test200/lowlight149 零交集", f)
+    fails_total += f
 
-    # ② 跨数据集重复图像（MD5）：COCO800 vs CH(dev/test/lowlight/4000train)
+    # ③ COCO 侧：800 ⊆ instances_train2017 图像表 + 与 COCO dev/test200 零交集
+    #    （数值 id 直接比较，不用 coco_ 前缀与 CH 字符串比较的障眼法）
+    coco = json.loads(COCO_ANN_TRAIN.read_text(encoding="utf-8"))
+    table_ids = {im["id"] for im in coco["images"]}
+    dev_c = {int(i) for i in load_id_csv(DEV_MANIFEST_COCO)}
+    test_c = {int(i) for i in load_id_csv(TEST_MANIFEST_COCO)}
+    f = []
+    if len(coco_ids) != N_COCO:
+        f.append(f"e4a COCO 清单数量 {len(coco_ids)} ≠ {N_COCO}")
+    if len(set(coco_ids)) != len(coco_ids):
+        f.append("e4a COCO 清单存在重复 ID")
+    not_in_table = sorted(set(coco_ids) - table_ids)
+    if not_in_table:
+        f.append(f"{len(not_in_table)} 张不在 train2017 图像表: {not_in_table[:3]}")
+    for name, s in [("coco_dev200", dev_c), ("coco_test200", test_c)]:
+        ov = sorted(set(coco_ids) & s)
+        if ov:
+            f.append(f"与 {name} 交集 {len(ov)}: {ov[:3]}")
+    missing_coco_img = [r["file_name"] for r in coco_rows
+                        if not (E4A_DIR / "images" / "train" / ("coco_" + r["file_name"])).exists()]
+    if missing_coco_img:
+        f.append(f"{len(missing_coco_img)} 张 COCO 图像未落地: {missing_coco_img[:3]}")
+    _failures(report, "coco_isolation",
+              "COCO 800⊆train2017 图像表 + 与 COCO dev/test200 零交集 + 图像在盘", f)
+    fails_total += f
+
+    # ④ 跨数据集重复图像（MD5 = 字节级精确重复；重编码/缩放/裁剪类近似重复
+    #    不在检测范围，必要时另行感知哈希抽查——范围声明，不夸大）
     log("跨数据集 MD5 查重（约 4700 张，稍候）...")
     def hashes_for(paths):
         return {md5(p): p.name for p in paths}
-    ch_pool = []
-    for iid in sorted(dev | test | low):
-        ch_pool.append(CH_IMAGES_VAL / (iid + ".jpg"))
+    ch_pool = [CH_IMAGES_VAL / (iid + ".jpg") for iid in sorted(dev | test | low)]
     ch_pool += sorted((CH_FINETUNE / "images" / "train").glob("*.jpg"))
     ch_hash = hashes_for([p for p in ch_pool if p.exists()])
     coco_paths = sorted((E4A_DIR / "images" / "train").glob("coco_*.jpg"))
     dup = {p.name: ch_hash[md5(p)] for p in coco_paths if md5(p) in ch_hash}
-    report["checks"]["cross_dataset_dups"] = {
-        "ch_pool_size": len(ch_hash), "coco_images": len(coco_paths),
-        "duplicates": dup, "pass": not dup}
+    f = [f"{k} == {v}" for k, v in dup.items()]
+    _failures(report, "cross_dataset_dups",
+              "跨数据集字节级重复（MD5）", f)
+    report["checks"]["cross_dataset_dups"].update(
+        {"scope": "仅字节级精确重复；近似重复不在范围",
+         "ch_pool_size": len(ch_hash), "coco_images": len(coco_paths)})
+    fails_total += f
 
-    # ③ 标签完整性
+    # ⑤ 标签完整性：图像/标签 ID 集合完全一致；5 列、cls=0、
+    #    坐标有限且 ∈[0,1]、宽高 >0
+    img_ids = {p.stem for p in (E4A_DIR / "images" / "train").glob("*.jpg")}
+    lb_files = sorted((E4A_DIR / "labels" / "train").glob("*.txt"))
+    lb_ids = {p.stem for p in lb_files}
+    f = []
+    if img_ids != lb_ids:
+        only_img = sorted(img_ids - lb_ids)[:3]
+        only_lb = sorted(lb_ids - img_ids)[:3]
+        f.append(f"图像/标签 ID 集合不一致: 有图无签 {only_img} 有签无图 {only_lb}")
     bad = []
-    n_train_imgs = len(list((E4A_DIR / "images" / "train").glob("*.jpg")))
-    for lb in sorted((E4A_DIR / "labels" / "train").glob("*.txt")):
-        for ln in lb.read_text(encoding="utf-8").splitlines():
-            parts = ln.split()
-            if len(parts) != 5 or parts[0] != "0":
+    empty_lb = []
+    for lb in lb_files:
+        lines = lb.read_text(encoding="utf-8").splitlines()
+        if not lines:
+            empty_lb.append(lb.name)
+        for ln in lines:
+            if not yolo_label_line_ok(ln):
                 bad.append(f"{lb.name}: {ln[:60]}")
                 break
-    report["checks"]["label_integrity"] = {
-        "train_images": n_train_imgs, "train_labels":
-            len(list((E4A_DIR / "labels" / "train").glob("*.txt"))),
-        "bad_files": bad[:10], "pass": not bad and n_train_imgs == 4000}
+    f += [f"标签格式非法: {b}" for b in bad[:10]]
+    if empty_lb:
+        f.append(f"{len(empty_lb)} 个空标签: {empty_lb[:3]}")
+    if len(img_ids) != N_CH + N_COCO:
+        f.append(f"训练图像总数 {len(img_ids)} ≠ {N_CH + N_COCO}")
+    _failures(report, "label_integrity",
+              "图像/标签 ID 集合一致 + 5列/cls=0/有限/∈[0,1]/宽高>0", f)
+    fails_total += f
 
-    # ④ 数据集加载器真实加载
+    # ⑥ 数据集加载器真实加载
     from ultralytics.cfg import get_cfg
     from ultralytics.data import build_yolo_dataset
     from ultralytics.data.utils import check_det_dataset
@@ -300,24 +456,30 @@ def cmd_verify():
     ds = build_yolo_dataset(cfg, data["train"], 16, data, mode="train")
     sample = [ds.get_image_and_label(i) for i in range(0, len(ds), max(1, len(ds) // 32))][:32]
     n_boxes = sum(len(s["instances"].bboxes) for s in sample)
-    report["checks"]["loader"] = {
-        "dataset_size": len(ds), "sampled": len(sample),
-        "boxes_in_sample": n_boxes, "pass": len(ds) == 4000 and n_boxes > 0}
+    f = []
+    if len(ds) != N_CH + N_COCO:
+        f.append(f"加载器枚举 {len(ds)} ≠ {N_CH + N_COCO}")
+    if n_boxes <= 0:
+        f.append("抽样框数为 0")
+    _failures(report, "loader", "数据集加载器真实加载（可枚举、框数>0）", f)
+    report["checks"]["loader"].update(
+        {"dataset_size": len(ds), "sampled": len(sample), "boxes_in_sample": n_boxes})
+    fails_total += f
 
-    # ⑤ 清单与标签 SHA-256
+    # ⑦ 清单与标签 SHA-256
     def sha256(path, chunk=1 << 20):
         h = hashlib.sha256()
-        with open(path, "rb") as f:
+        with open(path, "rb") as f2:
             while True:
-                b = f.read(chunk)
+                b = f2.read(chunk)
                 if not b:
                     break
                 h.update(b)
         return h.hexdigest()
-    with open(OUT / "e4a_manifest_sha256.txt", "w", encoding="utf-8") as f:
+    with open(OUT / "e4a_manifest_sha256.txt", "w", encoding="utf-8") as f2:
         for name in ["e4a_ch3200_ids.csv", "e4a_coco800_ids.csv",
                      "e4a_selection_stats.json"]:
-            f.write(f"{sha256(OUT / name)}  {name}\n")
+            f2.write(f"{sha256(OUT / name)}  {name}\n")
     report["sha256_manifest"] = str(OUT / "e4a_manifest_sha256.txt")
 
     ok = all(c["pass"] for c in report["checks"].values())
@@ -326,7 +488,7 @@ def cmd_verify():
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     log(json.dumps(report, ensure_ascii=False, indent=2))
     if not ok:
-        raise SystemExit("核验 FAIL，详见报告")
+        raise SystemExit(f"核验 FAIL（{len(fails_total)} 项），详见报告")
 
 
 if __name__ == "__main__":
