@@ -49,7 +49,9 @@ QUALITY_KEYS = {"position_mode", "dropped_duplicate_rows", "dropped_invalid_fram
                 "zones_mode", "overlapped_zones_debug", "roi_projection_singular",
                 "segments_total", "enter_confirmed", "enter_appearance", "enter_gap",
                 "enter_cross_gap", "exit_confirmed", "exit_disappearance", "exit_gap",
-                "exit_cross_gap"}
+                "exit_cross_gap", "calibration_source", "calibration_version",
+                "calibration_binding_mismatch",
+                "calibration_binding_mismatch_reasons"}
 ENTER_CLASSES = {"confirmed", "appearance", "disappearance", "gap", "cross_gap"}
 DWELL_STATUS = {"observed", "estimated", "lower_bound"}
 
@@ -115,14 +117,14 @@ def run_case(case_dir):
 
     mode = exp.get("position_mode", zm.FOOTPOINT)
     zones, zones_meta = zm.load_zones_v1(case_dir / "zones.json")
-    tracks = zm.load_tracks(case_dir / "tracks.csv")
+    tracks, track_meta = zm.load_tracks(case_dir / "tracks.csv")
     status_path = case_dir / "frame_status.csv"
     frame_status = zm.load_frame_status(status_path if status_path.exists() else None)
     calib_path = case_dir / "calib.json"
     calibration = zm.load_calibration(calib_path) if calib_path.exists() else None
     frame_rows, track_rows, summary_rows, zone_names, quality = zm.compute(
         tracks, zones, FPS, frame_status=frame_status, calibration=calibration,
-        position_mode=mode, zones_meta=zones_meta)
+        position_mode=mode, zones_meta=zones_meta, track_meta=track_meta)
     _check_no_nan(frame_rows, "帧占用", errs)
     _check_no_nan(track_rows, "轨迹段", errs)
     _check_no_nan(summary_rows, "区域汇总", errs)

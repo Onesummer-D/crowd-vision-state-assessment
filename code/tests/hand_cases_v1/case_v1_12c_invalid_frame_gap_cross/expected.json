@@ -47,7 +47,7 @@
    "seg_end_frame": 1,
    "enter_class": "appearance",
    "exit_class": "cross_gap",
-   "dwell_status": "lower_bound"
+   "dwell_status": "estimated"
   },
   {
    "track_id": 1,
@@ -60,7 +60,7 @@
    "seg_end_frame": 5,
    "enter_class": "cross_gap",
    "exit_class": "disappearance",
-   "dwell_status": "lower_bound"
+   "dwell_status": "estimated"
   }
  ],
  "quality": {

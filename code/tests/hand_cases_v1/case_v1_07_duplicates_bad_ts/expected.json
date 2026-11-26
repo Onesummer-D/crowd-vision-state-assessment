@@ -52,7 +52,7 @@
    "seg_end_frame": 1,
    "enter_class": "appearance",
    "exit_class": "disappearance",
-   "dwell_status": "lower_bound"
+   "dwell_status": "estimated"
   }
  ],
  "quality": {
