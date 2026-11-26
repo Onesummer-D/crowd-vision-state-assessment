@@ -36,7 +36,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 2,
    "enter_class": "appearance",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {

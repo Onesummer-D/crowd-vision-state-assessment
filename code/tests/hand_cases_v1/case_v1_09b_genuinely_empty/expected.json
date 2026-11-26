@@ -40,6 +40,7 @@
  },
  "zone_track_summary": [],
  "quality": {
-  "segments_total": 0
+  "segments_total": 0,
+  "calibration_valid": true
  }
 }

@@ -1,0 +1,79 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0
+  ],
+  "B": [
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   0,
+   1,
+   1
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "enter_appearance": 1,
+   "exit_cross_gap": 1
+  },
+  "B": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "enter_cross_gap": 1,
+   "exit_disappearance": 1
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 2,
+   "dwell_s": 0.2,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 1,
+   "enter_class": "appearance",
+   "exit_class": "cross_gap",
+   "dwell_status": "lower_bound"
+  },
+  {
+   "track_id": 1,
+   "zone": "B",
+   "frames_in_zone": 2,
+   "dwell_s": 0.2,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 7,
+   "seg_end_frame": 8,
+   "enter_class": "cross_gap",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "segments_total": 2,
+  "enter_appearance": 1,
+  "enter_cross_gap": 1,
+  "exit_cross_gap": 1,
+  "exit_disappearance": 1
+ }
+}

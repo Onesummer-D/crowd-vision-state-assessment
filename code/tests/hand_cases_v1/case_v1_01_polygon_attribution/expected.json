@@ -33,10 +33,8 @@
    "exit_events": 3,
    "enter_confirmed": 2,
    "enter_appearance": 1,
-   "enter_gap": 0,
    "exit_confirmed": 2,
    "exit_disappearance": 1,
-   "exit_gap": 0,
    "max_occupancy": 1,
    "mean_occupancy_valid_frames": 0.75,
    "frames_valid": 8,
@@ -49,6 +47,7 @@
    "enter_events": 1,
    "exit_events": 1,
    "enter_confirmed": 1,
+   "exit_confirmed": 1,
    "frames_valid": 8
   }
  },
@@ -63,7 +62,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 1,
    "enter_class": "appearance",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 1,
@@ -75,7 +75,8 @@
    "seg_start_frame": 2,
    "seg_end_frame": 2,
    "enter_class": "confirmed",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "observed"
   },
   {
    "track_id": 1,
@@ -87,7 +88,8 @@
    "seg_start_frame": 3,
    "seg_end_frame": 4,
    "enter_class": "confirmed",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "observed"
   },
   {
    "track_id": 1,
@@ -99,7 +101,8 @@
    "seg_start_frame": 5,
    "seg_end_frame": 5,
    "enter_class": "confirmed",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "observed"
   },
   {
    "track_id": 1,
@@ -111,16 +114,19 @@
    "seg_start_frame": 6,
    "seg_end_frame": 7,
    "enter_class": "confirmed",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "segments_total": 5,
-  "segments_confirmed_boundary": 4,
-  "segments_appearance": 1,
-  "segments_disappearance": 0,
-  "segments_gap_split": 0,
+  "enter_confirmed": 4,
+  "enter_appearance": 1,
+  "exit_confirmed": 4,
+  "exit_disappearance": 1,
   "ambiguous_assignments": 0,
+  "zones_mode": "formal",
+  "overlapped_zones_debug": [],
   "calibration_valid": false,
   "calibration_invalid_reason": "no_calibration"
  }

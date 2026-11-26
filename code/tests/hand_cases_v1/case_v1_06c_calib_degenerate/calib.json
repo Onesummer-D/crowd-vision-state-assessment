@@ -1,5 +1,6 @@
 {
  "version": "v1-synth-20261125",
+ "source": "synthetic",
  "camera_id": "cam_synth_01",
  "image_size": {
   "width": 200,

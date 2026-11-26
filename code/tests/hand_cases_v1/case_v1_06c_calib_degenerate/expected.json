@@ -17,7 +17,10 @@
  },
  "zone_summary": {
   "A": {
+   "enter_events": 1,
+   "exit_events": 1,
    "max_occupancy": 1,
+   "mean_occupancy_valid_frames": 1.0,
    "area_m2": null,
    "peak_density_per_m2": null
   }
@@ -33,7 +36,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 2,
    "enter_class": "appearance",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {

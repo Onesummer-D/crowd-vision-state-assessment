@@ -1,0 +1,2 @@
+frame_id,timestamp_s,track_id,x1,y1,x2,y2,conf
+0,0.0,1,90,30,110,50,0.9

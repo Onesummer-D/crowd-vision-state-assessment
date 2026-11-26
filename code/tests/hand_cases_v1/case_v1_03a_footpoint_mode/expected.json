@@ -44,7 +44,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 3,
    "enter_class": "appearance",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
@@ -52,9 +53,10 @@
   "truncated_box_observations": 1,
   "calibration_valid": true,
   "calibration_invalid_reason": null,
+  "zones_mode": "formal",
+  "overlapped_zones_debug": [],
   "segments_total": 1,
-  "segments_appearance": 1,
-  "segments_confirmed_boundary": 0,
-  "segments_disappearance": 0
+  "enter_appearance": 1,
+  "exit_disappearance": 1
  }
 }

@@ -1,43 +1,51 @@
 # -*- coding: utf-8 -*-
-"""区域指标模块 v1（2026-11-25，第二批A：空间与尺度基础）。
+"""区域指标模块 v1.1（2026-11-26，第二批A复审 ADJUST 定向整改）。
 
-在 v0.2 口径之上扩展，**不改动 v0.2 模块**（`zone_metrics.py` 与其 14 个手算用例
-保持冻结，历史结果可复现）。v0.2 与 v1 的人员位置口径不同（框中心 vs 落脚点），
-两版指标**禁止直接混用**；像素密度仅为调试指标，不得当作物理密度。
+相对 v1.0（d9d4483）的整改（不扩大研究范围，接口仅追加不破坏）：
+P0-1 跨界事件连续性：
+- confirmed 成立条件收紧：仅当跨界边界两侧观测**帧号连续**（gap == 0）才记
+  confirmed（连续跨界）；任何观测缺口后的区域变化记 cross_gap（跨缺口区域变化，
+  缺口期间去向不可知），与 gap（同区中断）区分。先检查观测连续性/帧质量/时间
+  间隔，再判断确认跨界。
+P0-2 标定有效性：
+- 区分合成标定（source="synthetic"，开发验证用）与正式实测标定
+  （source="measured"，缺省按正式严格校验）。
+- 正式标定缺少明确 valid=true、相机标识、正数分辨率、坐标系或核验记录时
+  **不得默认有效**；核验误差缺失不得默认 0（记非法）。
+- 矩阵 h33 非零时按 h33 尺度归一化；退化检查（det≈0）；ROI 投影奇异线检查
+  （顶点映射至无穷远 → 该区域物理面积/密度输出 None，列入
+  quality["roi_projection_singular"]，人数等指标不受影响）。
+- 纯标准库 DLT 仅用于开发验证；正式标定由陈生成。
+P0-3 ROI 几何及密度口径：
+- 正式模式（默认）禁止正面积重叠（加载期拒绝，共享边界允许）；
+  先声明先赢保留为调试模式（"mode":"debug"），调试模式下重叠区域不输出
+  供正式 CSI 使用的物理密度（输出 None，列入 overlapped_zones_debug）。
+- 补充非有限矩形坐标、无效区域名（空名/保留名 __outside__）检查；
+  物理面积内部保持完整精度，仅在输出时舍入。
+数据质量：
+- 时间戳按帧序列校验：非有限/负值剔除并计数（observations_bad_ts）；
+  倒序时间戳不再作为可靠时间使用，剔除并单独计数
+  （observations_out_of_order_ts）；端点时间戳不可用的停留段回退 帧数/fps。
+- 名义采样间隔优先依据视频时间轴（video_dt = 1/fps），禁止用长时间缺席的
+  轨迹差分推断采样间隔。
+- 停留时长保留质量标记 dwell_status：observed（两侧 confirmed）、
+  estimated（含 gap/cross_gap 中断，覆盖口径为估计值）、lower_bound
+  （触窗口首/末的 appearance/disappearance，真实停留不可知，当前值为下界）。
+- 进入/离开事件类型分别统计（enter_* / exit_*），修复 disappearance 只按
+  进入侧计数的问题。
+其余口径同 v1.0：落脚点/框中心双口径、多边形 ROI、物理面积/密度（m²、人/m²）、
+像素密度仅调试、事件分类 appearance/disappearance/gap、计数 0 仅表示未记录到
+有效事件。接口契约见 docs/区域指标v1空间尺度接口.md。
 
-新能力（复审"第二批A"范围）：
-1. 空间结构：多边形 ROI（保留矩形兼容入口）、开放/通道两类空间、瓶颈附加属性；
-   边界点归属包容、相邻/重叠区域按文件顺序"先声明先赢"且记录歧义计数、
-   无效多边形（顶点不足/零面积/自相交）加载期显式拒绝。
-2. 人员位置：检测框底边中心为近似地面落脚点（`position_mode="footpoint"`，v1 默认），
-   保留框中心口径（`"center"`）供对照；图像截断的框给出质量标记
-   （需标定提供图像分辨率；无标定时该标记不可用）。
-3. 尺度标定接口：陈主责生成与误差核验，本模块只消费（参数约定见
-   docs/区域指标v1空间尺度接口.md）：标定版本、相机/节点标识、图像分辨率与
-   坐标系、地面控制点（米）、单应性矩阵及转换方向、独立核验点误差、
-   有效性及失效原因。初期允许合成标定。缺矩阵但有 ≥4 组 GCP 时可用 DLT 求解。
-4. 物理指标：ROI 物理面积（m²， shoelace 公式作用于地面坐标）与物理密度
-   （人/m²）。标定无效/缺失时输出人数与相对指标，物理密度输出空值并附失效原因；
-   正式 CSI 与绝对速度同样不可用（速度在第二批B实现）。
-5. 轨迹与数据质量：(track_id, frame_id) 重复行保留首条并计数；退化检测框剔除
-   并计数；异常时间戳（非有限/负值）不用作停留端点并计数，时间戳不可用段落回退
-   帧数/fps 并计数；无效帧观测整体剔除（同 v0.2）；视频首尾截断在事件分类中体现。
-6. 事件分类契约（供第二批B流量计算）：每个驻留段的进入/离开事件分类——
-   confirmed（段边界另一侧有他区/区外观测，真实跨界）、appearance（窗口首帧出现，
-   可能本来就在内）、disappearance（窗口末帧消失，可能仍在内）、gap（同区中断
-   拆分，可能从未离开）。轨迹出现/终止不直接等价于真实进出。
-   全窗口无有效帧时任何计数 0 仅表示"未记录到有效事件"，不证明现场真实次数为 0。
-
-输入（轨迹与帧状态接口与 v0.2 冻结接口一致）:
+输入:
     tracks CSV: frame_id, timestamp_s, track_id, x1, y1, x2, y2, conf
-    zones JSON（v1）: {"zones":[{"name","type":"open|corridor","bottleneck":false,
-                                "polygon":[[x,y],...]} 或 {"x1","y1","x2","y2"}, ...]}
-                      兼容 v0.2 的裸矩形列表（type 默认 open，口径 center 与否由
-                      position_mode 决定）
+    zones JSON（v1）: {"mode":"formal|debug"(可选，默认formal),
+                      "zones":[{"name","type","bottleneck","polygon"|rect}, ...]}
     frame_status CSV（可选）: frame_id,status  (status ∈ valid/missing/invalid)
-    calibration JSON（可选）: 见 docs/区域指标v1空间尺度接口.md
+    calibration JSON（可选）: 见接口文档（source/camera_id/image_size/
+                              coordinate_system/gcp/homography/verification/valid）
 
-确定性: 纯标准库实现，同一输入输出完全一致，供手算/合成用例逐位比对。
+确定性: 纯标准库实现，同一输入输出完全一致。
 """
 import csv
 import json
@@ -45,14 +53,16 @@ import math
 import sys
 from collections import defaultdict
 from pathlib import Path
-import statistics
 
 OUTSIDE = "__outside__"
 VALID, MISSING, INVALID = "valid", "missing", "invalid"
 FOOTPOINT, CENTER = "footpoint", "center"
 ZONE_TYPES = ("open", "corridor")
-EVENT_CONFIRMED, EVENT_APPEARANCE, EVENT_DISAPPEARANCE, EVENT_GAP = (
-    "confirmed", "appearance", "disappearance", "gap")
+FORMAL, DEBUG = "formal", "debug"
+CALIB_SYNTHETIC, CALIB_MEASURED = "synthetic", "measured"
+EVENT_CONFIRMED, EVENT_APPEARANCE = "confirmed", "appearance"
+EVENT_DISAPPEARANCE, EVENT_GAP, EVENT_CROSS_GAP = "disappearance", "gap", "cross_gap"
+DWELL_OBSERVED, DWELL_ESTIMATED, DWELL_LOWER = "observed", "estimated", "lower_bound"
 _EPS = 1e-9
 
 
@@ -63,7 +73,6 @@ def _cross(ax, ay, bx, by):
 
 
 def _on_segment(px, py, ax, ay, bx, by):
-    """点是否在线段 ab 上（含端点，容差 _EPS）。"""
     if abs(_cross(bx - ax, by - ay, px - ax, py - ay)) > _EPS:
         return False
     return (min(ax, bx) - _EPS <= px <= max(ax, bx) + _EPS
@@ -71,7 +80,6 @@ def _on_segment(px, py, ax, ay, bx, by):
 
 
 def _segments_intersect(a1, a2, b1, b2):
-    """两线段是否相交（含共点）。用于自相交检测。"""
     d1 = _cross(b2[0] - b1[0], b2[1] - b1[1], a1[0] - b1[0], a1[1] - b1[1])
     d2 = _cross(b2[0] - b1[0], b2[1] - b1[1], a2[0] - b1[0], a2[1] - b1[1])
     d3 = _cross(a2[0] - a1[0], a2[1] - a1[1], b1[0] - a1[0], b1[1] - a1[1])
@@ -81,6 +89,16 @@ def _segments_intersect(a1, a2, b1, b2):
         return True
     return (_on_segment(*a1, *b1, *b2) or _on_segment(*a2, *b1, *b2)
             or _on_segment(*b1, *a1, *a2) or _on_segment(*b2, *a1, *a2))
+
+
+def _proper_cross(a1, a2, b1, b2):
+    """真交点：严格异号相穿（非端点接触、非共线重叠）。"""
+    d1 = _cross(b2[0] - b1[0], b2[1] - b1[1], a1[0] - b1[0], a1[1] - b1[1])
+    d2 = _cross(b2[0] - b1[0], b2[1] - b1[1], a2[0] - b1[0], a2[1] - b1[1])
+    d3 = _cross(a2[0] - a1[0], a2[1] - a1[1], b1[0] - a1[0], b1[1] - a1[1])
+    d4 = _cross(a2[0] - a1[0], a2[1] - a1[1], b2[0] - a1[0], b2[1] - a1[1])
+    return ((d1 > _EPS and d2 < -_EPS) or (d1 < -_EPS and d2 > _EPS)) and \
+           ((d3 > _EPS and d4 < -_EPS) or (d3 < -_EPS and d4 > _EPS))
 
 
 def point_in_polygon(px, py, poly):
@@ -104,8 +122,19 @@ def point_in_polygon(px, py, poly):
     return inside
 
 
+def _strictly_inside(px, py, poly):
+    """严格内部（边界点不算），用于重叠判定。"""
+    n = len(poly)
+    for i in range(n):
+        ax, ay = poly[i]
+        bx, by = poly[(i + 1) % n]
+        if _on_segment(px, py, ax, ay, bx, by):
+            return False
+    return point_in_polygon(px, py, poly)
+
+
 def polygon_area(poly):
-    """鞋带公式面积（不退化时恒为正，调用方保证）。"""
+    """鞋带公式面积（恒非负）。内部计算保持完整精度，仅在输出时舍入。"""
     s = 0.0
     n = len(poly)
     for i in range(n):
@@ -115,16 +144,103 @@ def polygon_area(poly):
     return abs(s) / 2.0
 
 
+def _signed_area(poly):
+    s = 0.0
+    n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % n]
+        s += x1 * y2 - x2 * y1
+    return s / 2.0
+
+
 def _polygon_self_intersects(poly):
     n = len(poly)
     edges = [(poly[i], poly[(i + 1) % n]) for i in range(n)]
     for i in range(n):
         for j in range(i + 1, n):
-            # 相邻边共享顶点，跳过
             if j == i or (j + 1) % n == i or (i + 1) % n == j:
                 continue
             if _segments_intersect(edges[i][0], edges[i][1], edges[j][0], edges[j][1]):
                 return True
+    return False
+
+
+def _is_convex(poly):
+    n = len(poly)
+    if n < 3:
+        return False
+    sign = 0
+    for i in range(n):
+        a, b, c = poly[i], poly[(i + 1) % n], poly[(i + 2) % n]
+        cr = _cross(b[0] - a[0], b[1] - a[1], c[0] - b[0], c[1] - b[1])
+        if abs(cr) <= _EPS:
+            continue
+        s = 1 if cr > 0 else -1
+        if sign == 0:
+            sign = s
+        elif s != sign:
+            return False
+    return True
+
+
+def _line_intersection(p1, p2, p3, p4):
+    """直线 p1p2 与 p3p4 的交点（假设不平行）。"""
+    x1, y1 = p1
+    x2, y2 = p2
+    x3, y3 = p3
+    x4, y4 = p4
+    den = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4)
+    if abs(den) < _EPS:
+        return p2
+    t = ((x1 - x3) * (y3 - y4) - (y1 - y3) * (x3 - x4)) / den
+    return (x1 + t * (x2 - x1), y1 + t * (y2 - y1))
+
+
+def _clip_convex(subject, clip):
+    """Sutherland–Hodgman：用凸多边形 clip 裁剪 subject，返回交多边形顶点。"""
+    if _signed_area(clip) < 0:
+        clip = list(reversed(clip))
+
+    def inside(p, a, b):
+        return _cross(b[0] - a[0], b[1] - a[1], p[0] - a[0], p[1] - a[1]) >= -_EPS
+
+    output = list(subject)
+    for i in range(len(clip)):
+        a, b = clip[i], clip[(i + 1) % len(clip)]
+        if not output:
+            break
+        inp, output = output, []
+        s = inp[-1]
+        for e in inp:
+            if inside(e, a, b):
+                if not inside(s, a, b):
+                    output.append(_line_intersection(s, e, a, b))
+                output.append(e)
+            elif inside(s, a, b):
+                output.append(_line_intersection(s, e, a, b))
+            s = e
+    return output
+
+
+def polygons_overlap(a, b):
+    """正面积重叠判定（共享边界/点接触不算）。
+    判定路径：严格内部顶点 → 真交点 → 一方凸时精确裁剪求面积。"""
+    for p in a:
+        if _strictly_inside(p[0], p[1], b):
+            return True
+    for p in b:
+        if _strictly_inside(p[0], p[1], a):
+            return True
+    na, nb = len(a), len(b)
+    for i in range(na):
+        for j in range(nb):
+            if _proper_cross(a[i], a[(i + 1) % na], b[j], b[(j + 1) % nb]):
+                return True
+    if _is_convex(b):
+        return polygon_area(_clip_convex(a, b)) > _EPS
+    if _is_convex(a):
+        return polygon_area(_clip_convex(b, a)) > _EPS
     return False
 
 
@@ -157,17 +273,30 @@ def _validate_polygon(name, poly):
         raise ValueError(f"区域 {name}: 多边形自相交")
 
 
+def _validate_zone_name(name, seen):
+    if not isinstance(name, str) or not name.strip():
+        raise ValueError(f"无效区域名: {name!r}（不能为空）")
+    if name == OUTSIDE:
+        raise ValueError(f"无效区域名: {OUTSIDE!r} 为保留名（区域外留痕专用）")
+    if name in seen:
+        raise ValueError(f"区域名重复: {name}")
+
+
 def load_zones_v1(path):
-    """加载 v1 区域定义；兼容 v0.2 裸矩形列表。无效多边形加载期显式拒绝。"""
+    """加载 v1 区域定义，返回 (zones, zones_meta)。
+    zones_meta = {"mode": formal|debug, "overlapped": 调试模式下参与正面积重叠的区域名}
+    正式模式（默认）禁止正面积重叠（共享边界允许），加载期显式拒绝。"""
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
+    mode = data.get("mode", FORMAL) if isinstance(data, dict) else FORMAL
+    if mode not in (FORMAL, DEBUG):
+        raise ValueError(f"未知区域文件模式: {mode!r}（应为 formal/debug）")
     entries = data["zones"] if isinstance(data, dict) else data
     seen = set()
     zones = []
     for z in entries:
         name = z["name"]
-        if name in seen:
-            raise ValueError(f"区域名重复: {name}")
+        _validate_zone_name(name, seen)
         seen.add(name)
         ztype = z.get("type", "open")
         if ztype not in ZONE_TYPES:
@@ -176,17 +305,31 @@ def load_zones_v1(path):
             poly = [(float(x), float(y)) for x, y in z["polygon"]]
             _validate_polygon(name, poly)
         else:
-            x1, y1, x2, y2 = float(z["x1"]), float(z["y1"]), float(z["x2"]), float(z["y2"])
+            rect = [float(z[k]) for k in ("x1", "y1", "x2", "y2")]
+            if not all(math.isfinite(c) for c in rect):
+                raise ValueError(f"区域 {name}: 矩形坐标含非有限值")
+            x1, y1, x2, y2 = rect
             if x2 - x1 <= _EPS or y2 - y1 <= _EPS:
                 raise ValueError(f"区域 {name}: 矩形退化（x2<=x1 或 y2<=y1）")
             poly = [(x1, y1), (x2, y1), (x2, y2), (x1, y2)]
         zones.append(Zone(name, ztype, z.get("bottleneck", False), poly))
-    return zones
+    overlapped = []
+    for i in range(len(zones)):
+        for j in range(i + 1, len(zones)):
+            if polygons_overlap(zones[i].polygon, zones[j].polygon):
+                if mode == FORMAL:
+                    raise ValueError(
+                        f"区域重叠：{zones[i].name} 与 {zones[j].name} 存在正面积重叠"
+                        f"（正式模式禁止，共享边界允许；调试用 \"mode\":\"debug\"）")
+                for nm in (zones[i].name, zones[j].name):
+                    if nm not in overlapped:
+                        overlapped.append(nm)
+    return zones, {"mode": mode, "overlapped": overlapped}
 
 
 def assign_zone_v1(px, py, zones):
     """按文件顺序"先声明先赢"；返回 (区域名, 命中区域数)。
-    边界点包容；重叠/共界命中 >1 时归首个声明区域并记歧义。"""
+    正式文件已保证无重叠；调试模式下重叠命中 >1 归首个声明区域并记歧义。"""
     hits = [z for z in zones if point_in_polygon(px, py, z.polygon)]
     if not hits:
         return OUTSIDE, 0
@@ -196,23 +339,24 @@ def assign_zone_v1(px, py, zones):
 # ---------------------------------------------------------------- 尺度标定
 
 class Calibration:
-    __slots__ = ("version", "camera_id", "image_size", "homography",
+    __slots__ = ("version", "camera_id", "source", "image_size", "homography",
                  "direction", "gcp", "verification", "valid", "invalid_reason")
 
-    def __init__(self, version, camera_id, image_size, homography, direction,
-                 gcp, verification, valid, invalid_reason):
+    def __init__(self, version, camera_id, source, image_size, homography,
+                 direction, gcp, verification, valid, invalid_reason):
         self.version = version
         self.camera_id = camera_id
+        self.source = source
         self.image_size = image_size            # (width, height) 或 None
-        self.homography = homography            # 3x3 或 None
-        self.direction = direction              # "image_to_ground"
+        self.homography = homography            # 3x3（已按 h33 归一化，若可）或 None
+        self.direction = direction
         self.gcp = gcp
-        self.verification = verification
+        self.verification = verification        # [error_m, ...]（可为空/含 None 前已被拒）
         self.valid = valid
         self.invalid_reason = invalid_reason
 
     def image_to_ground(self, u, v):
-        """像素 -> 地面（米）。调用方须先确认 valid；返回 (x_m, y_m, 有限)。"""
+        """像素 -> 地面（米）。调用方须先确认 valid；返回 (x, y, 有限)。"""
         h = self.homography
         den = h[2][0] * u + h[2][1] * v + h[2][2]
         if abs(den) < _EPS:
@@ -222,6 +366,11 @@ class Calibration:
         return x, y, math.isfinite(x) and math.isfinite(y)
 
 
+def _invalid_calib(version, camera_id, source, image_size, gcp, verification, reason):
+    return Calibration(version, camera_id, source, image_size, None, None,
+                       gcp, verification, False, reason)
+
+
 def _det3(m):
     return (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
             - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
@@ -229,7 +378,6 @@ def _det3(m):
 
 
 def _solve_linear(a, b):
-    """高斯消元（部分主元）解 a x = b；a 为 n×n。奇异时返回 None。"""
     n = len(a)
     m = [row[:] + [b[i]] for i, row in enumerate(a)]
     for col in range(n):
@@ -249,15 +397,13 @@ def _solve_linear(a, b):
 
 
 def _dlt_from_gcp(gcp):
-    """由 ≥4 组 GCP（像素->米）求单应性（DLT，正规方程）。不足/退化返回 None。"""
+    """由 ≥4 组 GCP 求单应性（DLT，正规方程 + h33=1 线性化）。仅开发验证用。"""
     if len(gcp) < 4:
         return None
     rows = []
     for (u, v), (x, y) in gcp:
         rows.append([-u, -v, -1, 0, 0, 0, x * u, x * v, x])
         rows.append([0, 0, 0, -u, -v, -1, y * u, y * v, y])
-    # 正规方程 (A^T A) h = 0 的最小特征向量不可纯 stdlib 稳定求得；
-    # 采用固定尺度的线性化：令 h9 = 1（要求 h33 非零），解 8×8 最小二乘。
     ata = [[0.0] * 8 for _ in range(8)]
     atb = [0.0] * 8
     for r in rows:
@@ -275,39 +421,84 @@ def _dlt_from_gcp(gcp):
 
 def load_calibration(path):
     """消费标定 JSON（契约见 docs/区域指标v1空间尺度接口.md）。
-    结构缺失/矩阵退化/标记无效 → Calibration(valid=False, 原因)。"""
+    合成标定（source="synthetic"）用于开发验证；正式实测标定缺省严格校验：
+    缺明确 valid=true / 相机标识 / 正数分辨率 / 坐标系 / 核验记录（误差缺失
+    不得默认 0）一律判无效。无效时保留人数等指标，物理指标 None + 原因。"""
     with open(path, encoding="utf-8") as f:
         d = json.load(f)
     version = d.get("version")
     camera_id = d.get("camera_id")
-    img = d.get("image_size") or {}
-    image_size = (int(img["width"]), int(img["height"])) if img.get("width") else None
+    source = d.get("source", CALIB_MEASURED)   # 缺省按正式实测严格校验
     gcp = [((float(p["image"][0]), float(p["image"][1])),
             (float(p["ground"][0]), float(p["ground"][1]))) for p in d.get("gcp", [])]
-    verification = [(float(p.get("error_m", 0.0))) for p in d.get("verification", [])]
+    verification = []
+    verif_bad = False
+    for p in d.get("verification", []):
+        e = p.get("error_m")
+        if e is None or not isinstance(e, (int, float)) \
+                or not math.isfinite(e) or e < 0:
+            verif_bad = True
+            break
+        verification.append(float(e))
+    img = d.get("image_size") or {}
+    iw, ih = img.get("width"), img.get("height")
+    image_size = None
+    if isinstance(iw, int) and isinstance(ih, int) and iw > 0 and ih > 0:
+        image_size = (iw, ih)
+    if source not in (CALIB_SYNTHETIC, CALIB_MEASURED):
+        return _invalid_calib(version, camera_id, source, image_size, gcp,
+                              verification, f"未知标定来源: {source!r}")
     homography = d.get("homography")
     if homography is not None:
-        homography = [[float(c) for c in row] for row in homography]
+        try:
+            homography = [[float(c) for c in row] for row in homography]
+        except (TypeError, ValueError):
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "单应性矩阵非数值")
         if len(homography) != 3 or any(len(r) != 3 for r in homography) \
                 or not all(math.isfinite(c) for r in homography for c in r):
-            return Calibration(version, camera_id, image_size, None, None, gcp,
-                               verification, False, "单应性矩阵非 3×3 或含非有限元素")
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "单应性矩阵非 3×3 或含非有限元素")
+        if abs(homography[2][2]) > _EPS:          # 尺度归一化
+            h33 = homography[2][2]
+            homography = [[c / h33 for c in row] for row in homography]
         if abs(_det3(homography)) < _EPS:
-            return Calibration(version, camera_id, image_size, None, None, gcp,
-                               verification, False, "单应性矩阵退化（det≈0）")
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "单应性矩阵退化（det≈0）")
     else:
         homography = _dlt_from_gcp(gcp)
         if homography is None:
-            return Calibration(version, camera_id, image_size, None, None, gcp,
-                               verification, False, "缺少单应性矩阵且 GCP 不足 4 组")
-    if d.get("valid") is False:
-        return Calibration(version, camera_id, image_size, homography,
-                           d.get("homography_direction", "image_to_ground"), gcp,
-                           verification, False, d.get("invalid_reason") or "标定文件标记为无效")
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "缺少单应性矩阵且 GCP 不足 4 组")
     if d.get("homography_direction", "image_to_ground") != "image_to_ground":
-        return Calibration(version, camera_id, image_size, None, None, gcp,
-                           verification, False, "不支持的转换方向（仅支持 image_to_ground）")
-    return Calibration(version, camera_id, image_size, homography,
+        return _invalid_calib(version, camera_id, source, image_size, gcp,
+                              verification, "不支持的转换方向（仅支持 image_to_ground）")
+    if source == CALIB_MEASURED:
+        if d.get("valid") is not True:
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "正式标定缺少明确 valid=true 声明")
+        if not isinstance(camera_id, str) or not camera_id.strip():
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "正式标定缺少相机或节点标识")
+        if image_size is None:
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "正式标定缺少正数图像分辨率")
+        if not isinstance(d.get("coordinate_system"), str) or not d["coordinate_system"].strip():
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "正式标定缺少坐标系说明")
+        if not d.get("verification"):
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "正式标定缺少独立核验记录")
+        if verif_bad:
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification, "核验误差缺失或非有限/负数（不得默认 0）")
+    else:
+        if d.get("valid") is False:
+            return Calibration(version, camera_id, source, image_size, homography,
+                               d.get("homography_direction", "image_to_ground"), gcp,
+                               verification, False,
+                               d.get("invalid_reason") or "标定文件标记为无效")
+    return Calibration(version, camera_id, source, image_size, homography,
                        "image_to_ground", gcp, verification, True, None)
 
 
@@ -348,19 +539,10 @@ def _position(r, mode):
     return (r["x1"] + r["x2"]) / 2.0, (r["y1"] + r["y2"]) / 2.0
 
 
-def nominal_dt(pairs):
-    """轨迹名义帧间隔 = 有效时间戳差分中位数；回退 None。"""
-    ts = sorted(t for _, t in pairs)
-    if len(ts) < 2:
-        return None
-    dts = [b - a for a, b in zip(ts, ts[1:]) if b > a]
-    return statistics.median(dts) if dts else None
-
-
 def split_stay_segments(obs, interruption_frames):
     """同 v0.2 拆分规则：明确跨区必拆；同区缺席 >= interruption_frames 拆；
     缺席 1–2 帧不拆。返回 [(zone, [frames], end_reason), ...]，
-    end_reason ∈ {None(跨区切换结束), EVENT_GAP(中断结束)}，供事件分类使用。"""
+    end_reason ∈ {None(跨区切换结束), EVENT_GAP(中断结束)}。"""
     segments = []
     cur_zone, cur_frames = obs[0][1], [obs[0][0]]
     for (pf, pz), (nf, nz) in zip(obs, obs[1:]):
@@ -378,28 +560,37 @@ def split_stay_segments(obs, interruption_frames):
 
 
 def compute(tracks, zones, fps, n_frames=None, frame_status=None,
-            calibration=None, position_mode=FOOTPOINT, interruption_frames=3):
+            calibration=None, position_mode=FOOTPOINT, interruption_frames=3,
+            zones_meta=None):
     """返回 (frame_rows, track_rows, summary_rows, zone_names, quality)。
-    所有非有限指标一律置 None 并计数，校验器同时拒绝 NaN/inf 漏报。"""
+    名义采样间隔以视频时间轴为准：video_dt = 1/fps。"""
     frame_status = frame_status or {}
     calib = calibration
+    zones_meta = zones_meta or {"mode": FORMAL, "overlapped": []}
+    if fps <= 0 or not math.isfinite(fps):
+        raise ValueError(f"fps 必须为正有限值: {fps}")
+    video_dt = 1.0 / fps
     quality = {
         "position_mode": position_mode,
         "dropped_duplicate_rows": 0,
         "dropped_invalid_frame_rows": 0,
         "dropped_degenerate_boxes": 0,
         "observations_bad_ts": 0,
+        "observations_out_of_order_ts": 0,
         "dwell_fallback_fps_segments": 0,
         "ambiguous_assignments": 0,
         "truncated_box_observations": 0,
         "calibration_valid": bool(calib and calib.valid),
         "calibration_invalid_reason": calib.invalid_reason if calib else "no_calibration",
         "zones_total": len(zones),
+        "zones_mode": zones_meta["mode"],
+        "overlapped_zones_debug": list(zones_meta["overlapped"]),
+        "roi_projection_singular": [],
         "segments_total": 0,
-        "segments_confirmed_boundary": 0,
-        "segments_appearance": 0,
-        "segments_disappearance": 0,
-        "segments_gap_split": 0,
+        "enter_confirmed": 0, "enter_appearance": 0,
+        "enter_gap": 0, "enter_cross_gap": 0,
+        "exit_confirmed": 0, "exit_disappearance": 0,
+        "exit_gap": 0, "exit_cross_gap": 0,
     }
     if position_mode not in (FOOTPOINT, CENTER):
         raise ValueError(f"未知位置口径: {position_mode}")
@@ -410,9 +601,8 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         n_frames = hi + 1
 
     occ = defaultdict(lambda: defaultdict(int))
-    obs_of = defaultdict(list)      # track -> [(frame, zone, ts_good, truncated)]
+    obs_of = defaultdict(list)      # track -> [(frame, zone, ts_raw, truncated)]
     seen_tf = set()
-    last_ts = {}
     for r in tracks:
         tid, fi = r["track_id"], r["frame_id"]
         key = (tid, fi)
@@ -427,14 +617,6 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                 or r["x2"] - r["x1"] <= _EPS or r["y2"] - r["y1"] <= _EPS:
             quality["dropped_degenerate_boxes"] += 1
             continue
-        ts = r["timestamp_s"]
-        ts_good = math.isfinite(ts) and ts >= 0
-        if not ts_good:
-            quality["observations_bad_ts"] += 1
-        elif tid in last_ts and ts < last_ts[tid]:
-            quality["observations_bad_ts"] += 1      # 时间戳倒序，仅计数，仍可用
-        if ts_good:
-            last_ts[tid] = max(last_ts.get(tid, ts), ts)
         px, py = _position(r, position_mode)
         z, nhits = assign_zone_v1(px, py, zones)
         if nhits > 1:
@@ -446,24 +628,35 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             if truncated:
                 quality["truncated_box_observations"] += 1
         occ[fi][z] += 1
-        obs_of[tid].append((fi, z, ts if ts_good else None, truncated))
+        obs_of[tid].append((fi, z, r["timestamp_s"], truncated))
 
-    dt_of = {}
+    # 时间戳按帧序列校验：非有限/负值剔除（observations_bad_ts）；
+    # 倒序剔除且不作为可靠时间（observations_out_of_order_ts）。
     ts_of = {}
     for tid, obs in obs_of.items():
-        ts_of[tid] = {f: t for f, _, t, _ in obs if t is not None}
-        dt_of[tid] = nominal_dt([(f, t) for f, t in ts_of[tid].items()])
+        usable = {}
+        last_good = None
+        for f, _, ts, _ in sorted(obs):
+            if not math.isfinite(ts) or ts < 0:
+                quality["observations_bad_ts"] += 1
+                continue
+            if last_good is not None and ts < last_good:
+                quality["observations_out_of_order_ts"] += 1
+                continue
+            usable[f] = ts
+            last_good = ts
+        ts_of[tid] = usable
 
     def dwell_s(tid, seg_frames):
-        dt = dt_of.get(tid)
         ts = ts_of.get(tid, {})
         t0, t1 = ts.get(seg_frames[0]), ts.get(seg_frames[-1])
-        if dt and t0 is not None and t1 is not None and t1 >= t0:
-            return (t1 - t0) + dt
+        if t0 is not None and t1 is not None and t1 >= t0:
+            return (t1 - t0) + video_dt      # 名义间隔以视频时间轴为准
         quality["dwell_fallback_fps_segments"] += 1
         return len(seg_frames) / fps
 
-    track_rows = []   # (tid, zone, frames, dwell, entered, exited, start, end, enter_class, exit_class)
+    track_rows = []   # (tid, zone, frames, dwell, entered, exited, start, end,
+                      #  enter_class, exit_class, dwell_status)
     enter_cnt = defaultdict(int)
     exit_cnt = defaultdict(int)
     enter_cls = defaultdict(lambda: defaultdict(int))
@@ -475,39 +668,46 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         for idx, (z, seg_frames, end_reason) in enumerate(segs):
             quality["segments_total"] += 1
             start_reason = segs[idx - 1][2] if idx > 0 else None
-            # 进入分类：首段（首帧或前史不可知）= appearance（不确定）；
-            # 前段以中断结束 = gap（同区中断重现，可能从未离开）；
-            # 前段以跨区结束 = confirmed（明确观测到的跨界）。
+            gap_before = seg_frames[0] - segs[idx - 1][1][-1] - 1 if idx > 0 else 0
+            # 进入分类：首段 appearance；前段同区中断 → gap；前段跨区且观测连续
+            # （gap == 0）→ confirmed；前段跨区但有缺口 → cross_gap。
             if idx == 0:
                 enter_kind = EVENT_APPEARANCE
             elif start_reason == EVENT_GAP:
                 enter_kind = EVENT_GAP
-            else:
+            elif gap_before == 0:
                 enter_kind = EVENT_CONFIRMED
-            # 离开分类：末段（窗口内终止，含遮挡终止与视频末尾截断）= disappearance
-            # （不确定）；本段以中断结束 = gap；以跨区结束 = confirmed。
+            else:
+                enter_kind = EVENT_CROSS_GAP
+            # 离开分类：末段 disappearance；本段同区中断结束 → gap；跨区连续
+            # （gap == 0）→ confirmed；跨区有缺口 → cross_gap。
             if idx == len(segs) - 1:
                 exit_kind = EVENT_DISAPPEARANCE
             elif end_reason == EVENT_GAP:
                 exit_kind = EVENT_GAP
             else:
-                exit_kind = EVENT_CONFIRMED
+                gap_after = segs[idx + 1][1][0] - seg_frames[-1] - 1
+                exit_kind = EVENT_CONFIRMED if gap_after == 0 else EVENT_CROSS_GAP
+            # 停留质量标记：触窗口首/末 → lower_bound；含中断 → estimated；
+            # 两侧 confirmed → observed。
+            if enter_kind == EVENT_APPEARANCE or exit_kind == EVENT_DISAPPEARANCE:
+                dwell_status = DWELL_LOWER
+            elif enter_kind in (EVENT_GAP, EVENT_CROSS_GAP) \
+                    or exit_kind in (EVENT_GAP, EVENT_CROSS_GAP):
+                dwell_status = DWELL_ESTIMATED
+            else:
+                dwell_status = DWELL_OBSERVED
             d = dwell_s(tid, seg_frames)
             track_rows.append([tid, z, len(seg_frames), round(d, 6), 1, 1,
-                               seg_frames[0], seg_frames[-1], enter_kind, exit_kind])
+                               seg_frames[0], seg_frames[-1],
+                               enter_kind, exit_kind, dwell_status])
             if z in zone_names:
                 enter_cnt[z] += 1
                 exit_cnt[z] += 1
                 enter_cls[z][enter_kind] += 1
                 exit_cls[z][exit_kind] += 1
-
-    # 段级质量统计（按进入类计数，避免双计）
-    for row in track_rows:
-        k = row[8]
-        quality[{"confirmed": "segments_confirmed_boundary",
-                 "appearance": "segments_appearance",
-                 "disappearance": "segments_disappearance",
-                 "gap": "segments_gap_split"}[k]] += 1
+            quality[f"enter_{enter_kind}"] += 1
+            quality[f"exit_{exit_kind}"] += 1
 
     frame_rows = []
     max_occ = defaultdict(int)
@@ -519,12 +719,9 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         for z in zone_names:
             if st == VALID:
                 c = occ[fi].get(z, 0)
-                if not math.isfinite(c):
-                    c = None
                 row.append(c)
-                if c is not None:
-                    max_occ[z] = max(max_occ[z], c)
-                    sum_occ[z] += c
+                max_occ[z] = max(max_occ[z], c)
+                sum_occ[z] += c
             else:
                 row.append(None)
         frame_rows.append(row)
@@ -535,8 +732,8 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         else:
             n_invalid += 1
 
-    # 物理尺度：地面坐标多边形面积
-    area_m2 = {}
+    # 物理尺度：地面坐标多边形面积（内部完整精度，输出时才舍入）
+    area_m2_raw = {}
     if calib and calib.valid:
         for z in zones:
             pts = []
@@ -547,36 +744,49 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                     ok = False
                     break
                 pts.append((x, y))
-            area_m2[z.name] = round(polygon_area(pts), 6) if ok else None
+            if ok:
+                area_m2_raw[z.name] = polygon_area(pts)
+            else:
+                quality["roi_projection_singular"].append(z.name)
 
+    overlapped = set(zones_meta["overlapped"])
     summary_rows = []
     for z in zones:
-        area_px = round(polygon_area(z.polygon), 6)
+        area_px_raw = polygon_area(z.polygon)
+        physical_ok = (calib and calib.valid
+                       and z.name in area_m2_raw
+                       and z.name not in overlapped)
         if n_valid == 0:
             mx = mean_occ = peak_px = dens = None    # 不可评估，禁止 0 冒充
         else:
             mx = max_occ[z.name]
             mean_occ = round(sum_occ[z.name] / n_valid, 6)
-            peak_px = round(mx / area_px * 10000, 6)  # 调试指标，非物理密度
-            am = area_m2.get(z.name)
-            dens = round(mx / am, 6) if (calib and calib.valid and am) else None
+            peak_px = round(mx / area_px_raw * 10000, 6)  # 调试指标，非物理密度
+            if physical_ok:
+                dens = round(mx / area_m2_raw[z.name], 6)
+            else:
+                dens = None   # 标定无效/缺失、ROI 投影奇异或调试模式重叠区域
         summary_rows.append([z.name, z.zone_type, int(z.bottleneck),
                              enter_cnt[z.name], exit_cnt[z.name],
                              enter_cls[z.name][EVENT_CONFIRMED],
                              enter_cls[z.name][EVENT_APPEARANCE],
                              enter_cls[z.name][EVENT_GAP],
+                             enter_cls[z.name][EVENT_CROSS_GAP],
                              exit_cls[z.name][EVENT_CONFIRMED],
                              exit_cls[z.name][EVENT_DISAPPEARANCE],
                              exit_cls[z.name][EVENT_GAP],
-                             mx, mean_occ, peak_px, area_px, area_m2.get(z.name), dens,
-                             n_valid, n_missing, n_invalid])
+                             exit_cls[z.name][EVENT_CROSS_GAP],
+                             mx, mean_occ, peak_px,
+                             round(area_px_raw, 6),
+                             round(area_m2_raw[z.name], 6) if z.name in area_m2_raw else None,
+                             dens, n_valid, n_missing, n_invalid])
     return frame_rows, track_rows, summary_rows, zone_names, quality
 
 
 SUMMARY_HEADER = ["zone", "zone_type", "bottleneck",
                   "enter_events", "exit_events",
-                  "enter_confirmed", "enter_appearance", "enter_gap",
-                  "exit_confirmed", "exit_disappearance", "exit_gap",
+                  "enter_confirmed", "enter_appearance", "enter_gap", "enter_cross_gap",
+                  "exit_confirmed", "exit_disappearance", "exit_gap", "exit_cross_gap",
                   "max_occupancy", "mean_occupancy_valid_frames",
                   "peak_density_per_10k_px2_debug", "area_px2", "area_m2",
                   "peak_density_per_m2", "frames_valid", "frames_missing", "frames_invalid"]
@@ -591,12 +801,12 @@ def main():
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     tracks = load_tracks(tracks_path)
-    zones = load_zones_v1(zones_path)
+    zones, zones_meta = load_zones_v1(zones_path)
     frame_status = load_frame_status(status_path)
     calibration = load_calibration(calib_path) if calib_path else None
     frame_rows, track_rows, summary_rows, zone_names, quality = compute(
         tracks, zones, fps, frame_status=frame_status,
-        calibration=calibration, position_mode=position_mode)
+        calibration=calibration, position_mode=position_mode, zones_meta=zones_meta)
 
     with open(out / "zone_frame_occupancy.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
@@ -606,7 +816,7 @@ def main():
         w = csv.writer(f)
         w.writerow(["track_id", "zone", "frames_in_zone", "dwell_s",
                     "entered", "exited", "seg_start_frame", "seg_end_frame",
-                    "enter_class", "exit_class"])
+                    "enter_class", "exit_class", "dwell_status"])
         w.writerows(track_rows)
     with open(out / "zone_summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)

@@ -45,7 +45,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 1,
    "enter_class": "appearance",
-   "exit_class": "gap"
+   "exit_class": "gap",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 1,
@@ -57,14 +58,15 @@
    "seg_start_frame": 5,
    "seg_end_frame": 6,
    "enter_class": "gap",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "segments_total": 2,
-  "segments_appearance": 1,
-  "segments_gap_split": 1,
-  "segments_confirmed_boundary": 0,
-  "segments_disappearance": 0
+  "enter_appearance": 1,
+  "enter_gap": 1,
+  "exit_gap": 1,
+  "exit_disappearance": 1
  }
 }

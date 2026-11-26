@@ -37,11 +37,15 @@
    "seg_start_frame": 0,
    "seg_end_frame": 1,
    "enter_class": "appearance",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "calibration_valid": true,
-  "calibration_invalid_reason": null
+  "calibration_invalid_reason": null,
+  "segments_total": 1,
+  "enter_appearance": 1,
+  "exit_disappearance": 1
  }
 }

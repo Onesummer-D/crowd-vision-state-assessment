@@ -42,7 +42,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 0,
    "enter_class": "appearance",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 1,
@@ -54,7 +55,8 @@
    "seg_start_frame": 1,
    "seg_end_frame": 4,
    "enter_class": "confirmed",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "observed"
   },
   {
    "track_id": 1,
@@ -66,7 +68,8 @@
    "seg_start_frame": 5,
    "seg_end_frame": 5,
    "enter_class": "confirmed",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 2,
@@ -78,14 +81,15 @@
    "seg_start_frame": 0,
    "seg_end_frame": 5,
    "enter_class": "appearance",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "segments_total": 4,
-  "segments_confirmed_boundary": 2,
-  "segments_appearance": 2,
-  "segments_disappearance": 0,
-  "segments_gap_split": 0
+  "enter_confirmed": 2,
+  "enter_appearance": 2,
+  "exit_confirmed": 2,
+  "exit_disappearance": 2
  }
 }

@@ -42,7 +42,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 2,
    "enter_class": "appearance",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 1,
@@ -54,14 +55,16 @@
    "seg_start_frame": 3,
    "seg_end_frame": 3,
    "enter_class": "confirmed",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "position_mode": "center",
   "truncated_box_observations": 0,
   "calibration_valid": false,
-  "calibration_invalid_reason": "no_calibration"
+  "calibration_invalid_reason": "no_calibration",
+  "zones_mode": "formal"
  },
  "position_mode": "center"
 }

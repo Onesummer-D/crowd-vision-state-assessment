@@ -22,13 +22,15 @@
    "enter_appearance": 1,
    "enter_confirmed": 1,
    "exit_confirmed": 1,
-   "exit_disappearance": 1
+   "exit_disappearance": 1,
+   "peak_density_per_m2": null
   },
   "B": {
    "enter_events": 1,
    "exit_events": 1,
    "enter_confirmed": 1,
-   "exit_confirmed": 1
+   "exit_confirmed": 1,
+   "peak_density_per_m2": null
   }
  },
  "zone_track_summary": [
@@ -42,7 +44,8 @@
    "seg_start_frame": 0,
    "seg_end_frame": 0,
    "enter_class": "appearance",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "lower_bound"
   },
   {
    "track_id": 1,
@@ -54,7 +57,8 @@
    "seg_start_frame": 1,
    "seg_end_frame": 1,
    "enter_class": "confirmed",
-   "exit_class": "confirmed"
+   "exit_class": "confirmed",
+   "dwell_status": "observed"
   },
   {
    "track_id": 1,
@@ -66,15 +70,21 @@
    "seg_start_frame": 2,
    "seg_end_frame": 2,
    "enter_class": "confirmed",
-   "exit_class": "disappearance"
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
   }
  ],
  "quality": {
   "ambiguous_assignments": 2,
   "segments_total": 3,
-  "segments_confirmed_boundary": 2,
-  "segments_appearance": 1,
-  "segments_disappearance": 0,
-  "segments_gap_split": 0
+  "enter_confirmed": 2,
+  "enter_appearance": 1,
+  "exit_confirmed": 2,
+  "exit_disappearance": 1,
+  "zones_mode": "debug",
+  "overlapped_zones_debug": [
+   "A",
+   "B"
+  ]
  }
 }
