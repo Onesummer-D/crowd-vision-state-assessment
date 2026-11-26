@@ -1,8 +1,12 @@
-# RQ2 第二批B：动态指标设计（并行起草稿，2026-11-27）
+# RQ2 第二批B：动态指标设计与实现（2026-11-27）
 
-状态：**设计稿，按第二批A复审 §四授权并行起草**。本文档只定义公式、口径与
-合成验证方案；**正式 CSI 阈值暂不冻结，不提前实现正式评分**。所有指标消费
-第一批A/第二批A已验收的 v1 静态基础（区域归属、标定、事件分类、停留质量标记）。
+状态：**已实现并测试通过**（`code/scripts/zone_metrics_dynamic.py` +
+`code/tests/run_hand_cases_dynamic.py`，12 个手算用例全绿，CI job
+`hand-cases-dynamic` 已追加）。本文档前半部分（§〇–§七）为设计口径存档，
+公式/单位/质量门控与实现一致；§九记录实现状态、输出 schema 与已知局限。
+正式 CSI 阈值**仍未冻结，未实现正式评分**。所有指标消费 v1 静态基础（区域
+归属、标定、事件分类、停留质量标记 + 观测级导出 `zone_observations.csv`），
+不绕过 v1 质量门控。
 
 **与申报书 CSI 指标的对应关系为初步映射，黄在做 CSI 公式对照时需与申报书
 原文逐条核对后方可引用**；下表"CSI 维度"列仅为占位说明。
@@ -120,14 +124,82 @@
   mean=1.0, max=2, p95=1.85（线性插值百分位口径，交付时固定并文档化）。
 - **CSI 维度（占位）**：全部 CSI 指标的时间聚合层。
 
-## 八、落地顺序与验收口径（建议）
+## 八、实现状态（2026-11-27 终审 ACCEPT WITH SCOPE 后实施）
+
+### 8.1 模块与入口
+
+- 模块：`code/scripts/zone_metrics_dynamic.py`（纯标准库，确定性）。
+- 入口：`compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
+  summary_rows, quality, cfg)`，`cfg` 为 `DynamicConfig`（fps、window_frames、
+  step_frames、v_stationary、theta_stag_s、coverage_min、main_directions、
+  trend_eps、min_trend_points；阈值均为候选值，未冻结）。
+- 输入全部来自 `zone_metrics_v1.compute` 输出，其中 `obs_rows` 为第二批B
+  新增的第 6 个返回值（观测级导出，列序见 `OBSERVATION_HEADER`）。
+
+### 8.2 输出 schema（每窗口 × 每区域）
+
+- 窗口级：`index / frame_start / frame_end / coverage / usable /
+  n_excluded_pairs`；usable = 窗口内 valid 帧比例 ≥ coverage_min（候选 0.8），
+  不可用时该区域聚合指标一律 None（coverage 照常输出）。
+- 时间窗口统计：`mean_occupancy / max_occupancy / occupancy_coverage`。
+- 流量 `flow`：`in_confirmed / out_confirmed / in_cross_gap / out_cross_gap /
+  in_appearance / out_disappearance / in_gap / out_gap / uncertain_in /
+  uncertain_out / q_*_per_s（确认与跨缺口分列，人/s）/ window_duration_s /
+  valid_obs_duration_s / coverage`；**按区域分列**（进入取段首帧、离开取段末帧
+  落在窗口内的事件）。confirmed 为观测口径，非无误差的实际跨界次数。
+- 物理速度 `speed`：仅消费**连续有效观测对**（同区、帧差==1、末端帧在窗口内、
+  两侧 ts_status=ok、地面坐标可用、t2>t1）；人员级中位数与对级 median/p90
+  分列（`person_median_mps / pair_median_mps / pair_p90_mps / n_pairs /
+  n_persons / n_stationary_pairs`）；无可靠输入或物理不可用时为 None。
+- 方向集中度/逆向比例 `direction`：速度加权合成向量 R、逆向比、主方向
+  （配置 `main_directions` 显式声明，不自动推断）、静止对（< v_stationary）
+  单独计数不进分母；未配置主方向或物理不可用时为 None。
+- 滞留 `stagnation`：在线口径（只使用 ≤ 窗口末的观测，禁未来数据），
+  `N_stag / growth_per_s / dwell_threshold_s / basis{observed, estimated,
+  lower_bound}` 三态分列。
+- 趋势 `trends`：对 mean_occupancy 序列做最小二乘，斜率统一 **per minute**；
+  有效点 < min_trend_points（候选 5）→ None；|slope| ≤ trend_eps → stable。
+
+### 8.3 窗口与 CSI 更新周期 / M-out-of-N 的关系（职责边界）
+
+本模块只产出**统计窗口 W**（帧为单位，fps 换算秒）上的窗口级指标，窗口对齐
+左闭右开 `[frame_start, frame_end]`。**CSI 更新周期**（指标多久刷新一次上报）
+与 **M-out-of-N 确认策略**（连续 N 个 CSI 周期内 M 次越限才触发状态切换）
+属消费侧（Web/CSI 后端）职责：消费侧按自身周期抽取窗口指标序列并做确认
+裁决，本模块不做确认、不冻结阈值、不实现评分。
+
+### 8.4 合成用例（12 例，全部手算可复核）
+
+`code/tests/hand_cases_dynamic/`（fps=10、窗口 10 帧=1 s、合成标定 0.05 m/px
+仿射、1 px/帧=0.5 m/s）：d01 静止（真实零速度）/ d02 正常通行（confirmed
+跨界、边界点先声明先赢）/ d03 双向运动（R=0、逆向比 0.5）/ d04 通道逆向
+（R=0.5、逆向比 0.25）/ d05 轨迹中断（gap 拆分、无跨缺口速度对）/ d06 异常
+时间戳（重复 ts 对排除并留痕 n_excluded_pairs）/ d07 无标定（物理 None、
+计数可用）/ d08 绑定失败（物理 None）/ d09 全窗口无效（全部 None）/ d10 真实
+空场（真实零值）/ d11 跨窗口滞留（在线累计）/ d12 趋势（slope −60.0/min，
+falling）。校验器 `run_hand_cases_dynamic.py`：深比较、未知期望键报错、
+None 只等于 None、区分 0 与 None。
+
+### 8.5 已知局限（交付声明）
+
+1. θ_stag_s（候选 2 s）、v_stationary（候选 0.1 m/s）、coverage_min
+   （候选 0.8）、min_trend_points（候选 5）均为候选值，**未冻结**。
+2. confirmed 流量为**观测口径**的跨界计数，不宣称为无误差的实际跨界次数；
+   轨迹质量（遮挡/漏检/截断）经质量标记透传，由 CSI 侧修正。
+3. 物理速度首版只用连续有效对，丢帧/缺口区间的速度不估计。
+4. 主方向集中度要求配置声明 main_directions，未配置区域只输出计数。
+5. 合成标定仅用于开发/测试/展示，输出须标注来源版本，禁止与实测混用
+   （正式标定接口仍待陈确认，`docs/标定接口确认材料.md` 为讨论基础）。
+
+## 九、落地顺序与验收口径（存档：实际已按此完成）
 
 1. 实现顺序：流量（二）→ 时间窗口统计（七）→ 速度（一）→ 方向集中度（三）/
    逆向比例（四）→ 滞留（五）→ 趋势（六）；速度及其下游需要标定，先用合成
    标定 + 绑定通过 fixture 闭环。
 2. 每个指标按本文档"手算合成用例"先落 fixture（第二批B用例目录
-   `code/tests/hand_cases_v1b/`，校验器复用 v1 严格模式），再实现。
-3. 与第二批A的衔接：输入一律走 v1 输出（帧级占用 + track summary + 质量
-   报告），不绕过 v1 质量门控；物理指标 None 语义原样透传。
+   `code/tests/hand_cases_dynamic/`，专用校验器 `run_hand_cases_dynamic.py`
+   复用 v1 严格比较模式），再实现。
+3. 与第二批A的衔接：输入一律走 v1 输出（帧级占用 + track summary + 观测级
+   导出 + 质量报告），不绕过 v1 质量门控；物理指标 None 语义原样透传。
 4. CSI 对应关系：待黄完成申报书公式对照后回填"CSI 维度"列；**不冻结阈值、
    不实现评分**，评分逻辑属阶段三系统集成时另立契约。
