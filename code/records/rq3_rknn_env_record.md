@@ -103,4 +103,8 @@ cd /mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code
 4. **per-tensor 激活量化的结构性风险**：检测头把框回归（0–imgsz）与分数
    （0–1）拼进同一张量时，统一 scale≈imgsz/127，分数通道量化步长远超值域
    → int8 全 0、检出全灭（E4-a INT8 实测证实，见三端对照记录第五节）。
-   该问题与校准集无关；余弦误差（0.99985）对正比例不敏感，不能作通过依据。
+   **该结论限定于当前输出结构、per-tensor 策略与实测尺度条件**：此条件下
+   问题与校准集选择无关（scale 由值域跨度决定），但不排除更换输出结构/
+   量化策略后改善；余弦误差（0.99985）对正比例不敏感，不能作通过依据。
+   诊断证据：`outputs/exp_rq3_rknn/E4a_int8_quant_diagnostics.json`
+   （per-tensor 步长 5.02、score 通道 n_unique=1 全 0、zp=0）。
