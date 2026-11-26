@@ -1,0 +1,39 @@
+{
+ "model": "E0",
+ "weights": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_e0_formal_yolov8n_sgd_b8\\weights\\best.pt",
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "n_frames": 1313,
+ "fps": 30.00738186164609,
+ "imgsz": 1280,
+ "conf": 0.25,
+ "nms_iou": 0.7,
+ "max_det": 300,
+ "classes_filter": null,
+ "total_dets": 14436,
+ "mean_dets_per_frame": 10.995,
+ "n_tracks": 514,
+ "n_short_lived_tracks_lt15": 239,
+ "track_break_gaps_gt1": 2415,
+ "id_switch_candidates": [
+  {
+   "old_track": 1075,
+   "old_last_frame": 552,
+   "new_track": 1137,
+   "new_first_frame": 554
+  },
+  {
+   "old_track": 1503,
+   "old_last_frame": 679,
+   "new_track": 1553,
+   "new_first_frame": 680
+  },
+  {
+   "old_track": 1577,
+   "old_last_frame": 863,
+   "new_track": 2084,
+   "new_first_frame": 866
+  }
+ ],
+ "infer_ms_per_frame_mean": 37.84,
+ "disclaimer": "无轨迹真值：上述轨迹数/断裂/疑似ID切换均为启发式候选，不构成标准 MOT 指标评价；计数曲线对人工时点比较用。"
+}
