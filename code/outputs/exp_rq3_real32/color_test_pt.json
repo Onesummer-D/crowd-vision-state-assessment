@@ -1,0 +1,24 @@
+{
+ "leg": "pt",
+ "image": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_rq3_real32\\asymmetric_color.png",
+ "imgsz": 1280,
+ "correct": {
+  "pt_dets": [],
+  "pt_raw_cls_max": 0.004086642991751432,
+  "pt_raw_box_mean": 362.37982177734375
+ },
+ "wrong": {
+  "pt_raw_cls_max": 0.002795799868181348,
+  "pt_raw_box_mean": 362.4693603515625,
+  "note": "故意把 BGR 当 RGB 喂入（模拟旧脚本错误链路）"
+ },
+ "note_pt": "ultralytics 内部 BGR→RGB（preprocess 源码核验），predict 收 BGR 文件 = 正确链路",
+ "real_image_check": {
+  "image_id": "1000",
+  "correct_dets_n": 11,
+  "correct_conf_max": 0.9243803024291992,
+  "wrong_dets_n": 11,
+  "wrong_conf_max": 0.9206429719924927,
+  "interpretation": "正确链路（predict）与错误链路（BGR 当 RGB）检出数/分数应存在可检测差异"
+ }
+}
