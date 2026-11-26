@@ -1,0 +1,22 @@
+{
+  "images_seen": 8,
+  "images_triggered": 3,
+  "trigger_rate": 0.375,
+  "params_sample": [
+    {
+      "gamma": 1.7589,
+      "keep": 0.4534,
+      "sigma": 6.644
+    },
+    {
+      "gamma": 2.3917,
+      "keep": 0.3655,
+      "sigma": 4.253
+    },
+    {
+      "gamma": 2.4097,
+      "keep": 0.5948,
+      "sigma": 10.292
+    }
+  ]
+}

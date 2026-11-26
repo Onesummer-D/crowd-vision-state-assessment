@@ -50,3 +50,21 @@ jobs:
           python-version: "3.11"
       - name: 数据准备合成测试（stdlib only，覆盖路径/标签/缺失/重复ID/隔离判定）
         run: python code/tests/test_prepare_finetune_data.py
+
+  aug-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装 numpy/opencv-headless/onnx
+        run: pip install numpy opencv-python-headless onnx
+      - name: E1 暗光增强合成测试（7 例：gamma 方向/截断/标注不变/触发率/参数区间/复现/重建免疫）
+        run: python code/tests/test_e1_lowlight.py
+      - name: E2 执行周期修复回归测试（9 例：close_mosaic 免疫/worker RNG 差异化）
+        run: python code/tests/test_e2_execution_cycle.py
+      - name: RQ3 ONNX 契约合成测试（6 例：checker/契约字段/shape/有限性硬校验）
+        run: python code/tests/test_rq3_onnx_contract.py
+      - name: E4-a 数据准备合成回归测试（19 例：转换边界/裁剪/隔离集合逻辑/确定性抽样）
+        run: python code/tests/test_e4a_prep.py

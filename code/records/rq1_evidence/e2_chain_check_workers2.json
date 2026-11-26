@@ -1,0 +1,23 @@
+{
+  "workers_observed": 2,
+  "total_images_seen": 192,
+  "total_images_triggered": 81,
+  "trigger_rate": 0.4219,
+  "per_pid": {
+    "17488": {
+      "seen": 96,
+      "triggered": 43
+    },
+    "20036": {
+      "seen": 96,
+      "triggered": 38
+    }
+  },
+  "main_process_counters": {
+    "images_seen": 0,
+    "images_triggered": 0,
+    "person_centered": 0,
+    "boxes_dropped": 0,
+    "occluders_placed": 0
+  }
+}

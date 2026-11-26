@@ -1,0 +1,25 @@
+# E1 微调权重在 CrowdHuman dev200 上的同口径评测（B0/E0/E2 对照组）
+# 与 config_eval_e2_crowdhuman.yaml 唯一差异：权重、experiment_id
+run:
+  experiment_id: exp_e1_eval_crowdhuman
+  seed: 0                    # 与 B0 相同种子，复现同一 200 张开发清单
+
+data:
+  images_dir: ../data/crowdhuman/Images
+  annotation_file: ../data/crowdhuman/annotation_val.odgt
+  n_samples: 200
+  min_person_count: 1
+
+model:
+  name: yolov8n-e1
+  weights: outputs/exp_e1_formal_yolov8n_sgd_b8_lowlight/weights/best.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  iou_match: 0.5
+  gt_box: fbox
+outputs:
+  metrics_csv: ../outputs/exp_e1_eval_crowdhuman/metrics.csv

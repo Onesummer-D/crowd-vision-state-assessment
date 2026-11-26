@@ -1,0 +1,48 @@
+{
+  "checks": {
+    "ch_chain": {
+      "name": "CH 3200⊆4000⊆odgt⊆磁盘 + 唯一性",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true
+    },
+    "ch_isolation": {
+      "name": "CH 3200 与 dev200/test200/lowlight149 零交集",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true
+    },
+    "coco_isolation": {
+      "name": "COCO 800⊆train2017 图像表 + 与 COCO dev/test200 零交集 + 图像在盘",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true
+    },
+    "cross_dataset_dups": {
+      "name": "跨数据集字节级重复（MD5）",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true,
+      "scope": "仅字节级精确重复；近似重复不在范围",
+      "ch_pool_size": 4549,
+      "coco_images": 800
+    },
+    "label_integrity": {
+      "name": "图像/标签 ID 集合一致 + 5列/cls=0/有限/∈[0,1]/宽高>0",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true
+    },
+    "loader": {
+      "name": "数据集加载器真实加载（可枚举、框数>0）",
+      "failures": [],
+      "n_failures": 0,
+      "pass": true,
+      "dataset_size": 4000,
+      "sampled": 32,
+      "boxes_in_sample": 1012
+    }
+  },
+  "sha256_manifest": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_e4a_data_prep\\e4a_manifest_sha256.txt",
+  "overall": "PASS"
+}

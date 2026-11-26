@@ -1,0 +1,24 @@
+# B0（预训练 yolov8n）在冻结低亮度子集 149 张上的基线评价（E2结果复审 二.5）
+# 权重：smoke_init.pt 与 yolov8n.pt SHA-256 逐字节一致（f59b3d83…3b36），
+# 用中性名规避 8.4.150 按文件名重定向下载的坑；模型本体即 B0。
+# 清单：冻结的 lowlight_ids_a.csv（149 张，禁抽样，脚本硬校验）
+run:
+  experiment_id: exp_b0_eval_lowlight149
+  seed: 42                    # 清单冻结，seed 仅留痕
+
+data:
+  images_dir: ../data/crowdhuman/Images
+  annotation_file: ../data/crowdhuman/annotation_val.odgt
+  manifest: outputs/exp_rq1_lowlight/lowlight_ids_a.csv
+
+model:
+  name: yolov8n-b0
+  weights: weights/smoke_init.pt
+  conf: 0.25
+  iou: 0.7
+  imgsz: 1280
+  classes: [0]
+
+eval:
+  iou_match: 0.5
+  gt_box: fbox

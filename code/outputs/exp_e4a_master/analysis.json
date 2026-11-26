@@ -1,0 +1,35 @@
+{
+  "b0_occr_official": "1073/3207",
+  "bootstrap_ch_occR_e4a_minus_e0_pp": [
+    -4.171494785631524,
+    -1.8093049971280806,
+    0.3644797879390316
+  ],
+  "failure_cases": [
+    {
+      "image_id": "282555,982b2000cedee6f0",
+      "occluded_gt": 239,
+      "missed": 97
+    },
+    {
+      "image_id": "282555,a95ae00023adbec1",
+      "occluded_gt": 120,
+      "missed": 62
+    },
+    {
+      "image_id": "282555,91ae20000e8373f8",
+      "occluded_gt": 152,
+      "missed": 41
+    },
+    {
+      "image_id": "282555,caa04000043df5ba",
+      "occluded_gt": 54,
+      "missed": 27
+    },
+    {
+      "image_id": "273271,28115000d728c131",
+      "occluded_gt": 37,
+      "missed": 22
+    }
+  ]
+}

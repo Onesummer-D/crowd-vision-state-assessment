@@ -1,0 +1,7 @@
+[2026-11-26 01:34:03] 固定清单(seed=0, 200张): D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_crowdhuman\baseline_ids.csv
+[2026-11-26 01:34:18] 推理进度 50/200
+[2026-11-26 01:34:23] 推理进度 100/200
+[2026-11-26 01:34:27] 推理进度 150/200
+[2026-11-26 01:34:31] 推理进度 200/200
+[2026-11-26 01:34:31] 结果: precision=0.7452 recall=0.7841 count_MAE=4.515 (遮挡分层见 occlusion_recall_detail.csv)
+[2026-11-26 01:34:31] 输出: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_e4a_eval_crowdhuman\metrics.csv

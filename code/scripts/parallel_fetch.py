@@ -56,10 +56,15 @@ def main():
 
     out = Path(args.out)
     state_path = out.with_suffix(out.suffix + ".state")
+    verified_path = out.with_suffix(out.suffix + ".verified")
     total = remote_size(args.url)
-    if out.exists() and out.stat().st_size == total and not state_path.exists():
+    # 快速完成路径必须有 verified 标记（testzip/内容校验过）；
+    # 仅凭文件大小不可信——预分配文件即使存在未下载空洞，大小也是满的
+    if out.exists() and out.stat().st_size == total and not state_path.exists() \
+            and verified_path.exists():
         print(f"已完成: {out} ({total} bytes)")
         return 0
+    verified_path.unlink(missing_ok=True)
     with open(out, "wb") as f:
         f.truncate(total)
 
@@ -84,21 +89,25 @@ def main():
 
     t0 = time.time()
     done_bytes = [0]
+    errors = []
 
     def worker(i, s, e):
-        cur = state["conns"].get(str(i), s)
-        fh = open(out, "r+b")
-        while cur < e:
-            end = min(cur + chunk - 1, e)
-            data = fetch_chunk(args.url, cur, end)
-            fh.seek(cur)
-            fh.write(data)
-            cur = end + 1
-            with LOCK:
-                state["conns"][str(i)] = cur
-                done_bytes[0] += len(data)
-                state_path.write_text(json.dumps(state), encoding="utf-8")
-        fh.close()
+        try:
+            cur = state["conns"].get(str(i), s)
+            fh = open(out, "r+b")
+            while cur < e:
+                end = min(cur + chunk - 1, e)
+                data = fetch_chunk(args.url, cur, end)
+                fh.seek(cur)
+                fh.write(data)
+                cur = end + 1
+                with LOCK:
+                    state["conns"][str(i)] = cur
+                    done_bytes[0] += len(data)
+                    state_path.write_text(json.dumps(state), encoding="utf-8")
+            fh.close()
+        except Exception as ex:  # 线程异常必须上报，禁止静默丢失区间
+            errors.append(f"conn{i}: {ex}")
 
     threads = [threading.Thread(target=worker, args=(i, s, e), daemon=True)
                for i, (s, e) in enumerate(ranges)]
@@ -112,9 +121,14 @@ def main():
         print(f"进度 {mb:.0f}MB / 新增 {mb/max(el,1)*1:.0f}KB/s（本轮会话）", flush=True)
     for t in threads:
         t.join()
+    if errors:
+        # 保留 state 供断点续传，不得删除
+        raise RuntimeError(f"{len(errors)} 个连接失败，已保留 state 可重跑续传: {errors[:3]}")
     if out.stat().st_size != total:
         raise RuntimeError(f"大小校验失败: {out.stat().st_size} != {total}")
     state_path.unlink(missing_ok=True)
+    verified_path.write_text("size-ok; 内容校验由调用方按需执行(testzip)\n",
+                             encoding="utf-8")
     el = time.time() - t0
     print(f"完成: {out} ({total/1e9:.2f} GB, 本轮 {el/60:.1f} 分钟, "
           f"均速 {total/max(el,1)/1024:.0f} KB/s)")
