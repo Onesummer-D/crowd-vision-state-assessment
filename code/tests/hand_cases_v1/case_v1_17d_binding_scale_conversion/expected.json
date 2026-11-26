@@ -13,8 +13,8 @@
    "max_occupancy": 1,
    "mean_occupancy_valid_frames": 1.0,
    "area_px2": 5000.0,
-   "area_m2": 3.125,
-   "peak_density_per_m2": 0.32,
+   "area_m2": 50.0,
+   "peak_density_per_m2": 0.02,
    "frames_valid": 2
   }
  },

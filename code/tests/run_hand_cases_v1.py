@@ -50,7 +50,7 @@ QUALITY_KEYS = {"position_mode", "dropped_duplicate_rows", "dropped_invalid_fram
                 "segments_total", "enter_confirmed", "enter_appearance", "enter_gap",
                 "enter_cross_gap", "exit_confirmed", "exit_disappearance", "exit_gap",
                 "exit_cross_gap", "calibration_source", "calibration_version",
-                "calibration_binding_mismatch",
+                "calibration_binding_mismatch", "dwell_segments_with_anomalous_ts",
                 "calibration_binding_mismatch_reasons"}
 ENTER_CLASSES = {"confirmed", "appearance", "disappearance", "gap", "cross_gap"}
 DWELL_STATUS = {"observed", "estimated", "lower_bound"}

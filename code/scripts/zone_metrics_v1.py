@@ -10,12 +10,13 @@
 - 单应性归一化接受**任意非零整体尺度**：按绝对值最大元素归一化（h33 为零
   时不再跳过），等价矩阵不因尺度不同被误判退化。
 - 正式实测标定（source="measured"）**绑定校验**：轨迹 CSV 可声明
-  camera_id/image_width/image_height/coordinate_system 列，区域文件可声明
-  顶层 camera_id/coordinate_system/pixel_scale_track_to_calib（已知缩放
-  换算系数，轨迹像素 = 系数 × 标定像素）。绑定不一致或正式模式下无法验证
-  绑定 → 物理指标（area_m2/peak_density_per_m2）一律 None，计入
-  quality["calibration_binding_mismatch"](+原因列表)；人数等指标不受影响。
-  检测框越界仅为辅助质量信号，不替代绑定验证。
+  camera_id/image_width/image_height/coordinate_system 列（**整列必须一致**），
+  区域文件可声明顶层 camera_id/coordinate_system/pixel_scale_track_to_calib
+  （已知缩放换算系数，**标定像素 = 系数 × 轨迹像素**）。轨迹、ROI、标定三方
+  两两独立校验（轨迹与区域各自声明冲突时显式报冲突，禁止 or 掩盖）；绑定
+  不一致或正式模式下无法验证绑定 → 物理指标（area_m2/peak_density_per_m2）
+  一律 None，计入 quality["calibration_binding_mismatch"](+原因列表)；人数等
+  指标不受影响。检测框越界仅为辅助质量信号，不替代绑定验证。
 - 正式标定缺少有效矩阵时**禁用 DLT 自动补齐**（仅合成标定允许 DLT 开发求解）；
   核验点增加结构与有限性校验（image/ground 坐标须为有限数对）。
 - 合成标定仅用于开发/测试/展示：quality 输出 calibration_source/
@@ -511,11 +512,18 @@ def load_calibration(path):
         # 矩阵不再被漏归一化或因尺度小被误判退化。
         flat = [c for row in homography for c in row]
         pivot = max(flat, key=abs)
-        if abs(pivot) < _EPS:
+        if pivot == 0.0:
             return _invalid_calib(version, camera_id, source, image_size, gcp,
                                   verification, "单应性矩阵全零")
+        # 任意非零整体尺度均可：按最大元素归一；极小尺度归一后若超出浮点
+        # 可表示范围（非有限）则判无效，不再把小尺度误判为退化。
         homography = [[c / pivot for c in row] for row in homography]
-        if abs(_det3(homography)) < 1e-12:
+        if not all(math.isfinite(c) for row in homography for c in row):
+            return _invalid_calib(version, camera_id, source, image_size, gcp,
+                                  verification,
+                                  "归一化后含非有限元素（矩阵整体尺度超出可表示范围）")
+        det = _det3(homography)
+        if not math.isfinite(det) or abs(det) < 1e-12:
             return _invalid_calib(version, camera_id, source, image_size, gcp,
                                   verification, "单应性矩阵退化（det≈0）")
     else:
@@ -567,17 +575,22 @@ def load_calibration(path):
 def load_tracks(path):
     """tracks CSV 必需列：frame_id, timestamp_s, track_id, x1..y2, conf。
     可选绑定元数据列（正式实测标定绑定校验用）：camera_id, image_width,
-    image_height, coordinate_system——取首行值，计算时校验全列一致。"""
+    image_height, coordinate_system——**逐行校验整列一致**，不一致显式拒绝。"""
     rows = []
     meta = {}
     with open(path, encoding="utf-8") as f:
         for i, r in enumerate(csv.DictReader(f)):
-            if i == 0:
-                for k in ("camera_id", "image_width", "image_height",
-                          "coordinate_system"):
-                    v = r.get(k)
-                    if v not in (None, ""):
-                        meta[k] = v
+            for k in ("camera_id", "image_width", "image_height",
+                      "coordinate_system"):
+                v = r.get(k)
+                if v in (None, ""):
+                    continue
+                if k not in meta:
+                    meta[k] = v
+                elif meta[k] != v:
+                    raise ValueError(
+                        f"轨迹绑定元数据列 {k} 整列不一致: 首行={meta[k]!r} "
+                        f"第{i + 1}行={v!r}（禁止以首行掩盖冲突）")
             rows.append({
                 "frame_id": int(r["frame_id"]),
                 "timestamp_s": float(r.get("timestamp_s", 0)),
@@ -647,17 +660,25 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         raise ValueError(f"fps 必须为正有限值: {fps}")
     video_dt = 1.0 / fps
 
-    # 正式实测标定绑定校验（复审 §一.3/.4）：轨迹/区域实际使用的相机、分辨率
-    # （可经已知缩放换算）、坐标系必须与标定一致或可由声明系数换算；不一致
-    # 或正式模式下无法验证 → 物理指标一律 None（人数等指标不受影响）。
+    # 正式实测标定绑定校验（复审 §一.3/.4 + 第二批B前置修复）：轨迹/区域实际
+    # 使用的相机、分辨率（可经已知缩放换算）、坐标系必须与标定一致或可由
+    # 声明系数换算；不一致或正式模式下无法验证 → 物理指标一律 None（人数等
+    # 指标不受影响）。三方（轨迹、ROI、标定）两两独立校验，禁止 or 掩盖冲突。
     # 检测框越界（calibration_resolution_mismatch*）仅为辅助质量信号。
+    # pixel_scale_track_to_calib 定义：标定像素 = 系数 × 轨迹像素
+    # （换算与分辨率校验同为乘法，方向一致）。
     binding_reasons = []
     coord_scale = zones_meta["pixel_scale_track_to_calib"] or 1.0
     if calib and calib.valid and calib.source == CALIB_MEASURED \
             and zones_meta["mode"] == FORMAL:
-        cam = track_meta.get("camera_id") or zones_meta.get("camera_id")
+        t_cam = track_meta.get("camera_id")
+        z_cam = zones_meta.get("camera_id")
+        if t_cam and z_cam and t_cam != z_cam:
+            binding_reasons.append(
+                f"轨迹与区域声明的 camera_id 相互冲突: 轨迹={t_cam} 区域={z_cam}")
+        cam = t_cam or z_cam
         if not cam:
-            binding_reasons.append("数据未声明 camera_id（轨迹列或区域文件），绑定无法验证")
+            binding_reasons.append("数据未声明 camera_id（轨迹列与区域文件均无），绑定无法验证")
         elif calib.camera_id and cam != calib.camera_id:
             binding_reasons.append(
                 f"camera_id 不一致: 数据={cam} 标定={calib.camera_id}")
@@ -675,11 +696,16 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                     ok_res = False
                 if not ok_res:
                     binding_reasons.append(
-                        f"图像分辨率不一致: 轨迹={tw}x{th}（换算系数 {coord_scale}）"
-                        f" 标定={cw}x{ch}")
-        cs = track_meta.get("coordinate_system") or zones_meta.get("coordinate_system")
+                        f"图像分辨率不一致: 轨迹={tw}x{th}（标定像素=系数×轨迹像素，"
+                        f"系数 {coord_scale}）标定={cw}x{ch}")
+        t_cs = track_meta.get("coordinate_system")
+        z_cs = zones_meta.get("coordinate_system")
+        if t_cs and z_cs and t_cs != z_cs:
+            binding_reasons.append(
+                f"轨迹与区域声明的 coordinate_system 相互冲突: 轨迹={t_cs} 区域={z_cs}")
+        cs = t_cs or z_cs
         if not cs:
-            binding_reasons.append("数据未声明 coordinate_system，坐标系绑定无法验证")
+            binding_reasons.append("数据未声明 coordinate_system（轨迹列与区域文件均无），坐标系绑定无法验证")
         elif calib.coordinate_system and cs != calib.coordinate_system:
             binding_reasons.append(
                 f"坐标系不一致: 数据={cs} 标定={calib.coordinate_system}")
@@ -698,6 +724,7 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         "calibration_resolution_mismatch": False,
         "calibration_resolution_mismatch_observations": 0,
         "estimated_frame_dt_s": None,
+        "dwell_segments_with_anomalous_ts": 0,
         "calibration_valid": bool(calib and calib.valid),
         "calibration_invalid_reason": calib.invalid_reason if calib else "no_calibration",
         "calibration_source": calib.source if calib else None,
@@ -745,10 +772,14 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             quality["ambiguous_assignments"] += 1
         truncated = False
         if calib and calib.valid and calib.image_size:
+            # 越界/截断判定的图像边界按轨迹坐标空间换算（标定像素=系数×轨迹像素）
             w, h = calib.image_size
-            if r["x1"] < -_EPS or r["y1"] < -_EPS or r["x2"] > w + _EPS or r["y2"] > h + _EPS:
+            tw_bound, th_bound = w / coord_scale, h / coord_scale
+            if r["x1"] < -_EPS or r["y1"] < -_EPS \
+                    or r["x2"] > tw_bound + _EPS or r["y2"] > th_bound + _EPS:
                 quality["calibration_resolution_mismatch_observations"] += 1
-            truncated = r["x1"] <= 0 or r["y1"] <= 0 or r["x2"] >= w or r["y2"] >= h
+            truncated = r["x1"] <= 0 or r["y1"] <= 0 \
+                or r["x2"] >= tw_bound or r["y2"] >= th_bound
             if truncated:
                 quality["truncated_box_observations"] += 1
         occ[fi][z] += 1
@@ -758,6 +789,7 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
     # 不作为可靠时间（observations_out_of_order_ts）；重复时间戳计数但仍可用
     # （observations_duplicate_ts，dwell 由实际端点时间差 + 视频名义间隔得出）。
     ts_of = {}
+    anomalous_frames = {}   # tid -> 因异常 ts 被剔除的帧集合（段内异常时间戳标记）
     dt_samples = []
     for tid, obs in obs_of.items():
         usable = {}
@@ -765,9 +797,11 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         for f, _, ts, _ in sorted(obs):
             if not math.isfinite(ts) or ts < 0:
                 quality["observations_bad_ts"] += 1
+                anomalous_frames.setdefault(tid, set()).add(f)
                 continue
             if last_good is not None and ts < last_good:
                 quality["observations_out_of_order_ts"] += 1
+                anomalous_frames.setdefault(tid, set()).add(f)
                 continue
             if last_good is not None and ts == last_good:
                 quality["observations_duplicate_ts"] += 1
@@ -840,12 +874,16 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                          if a is not None and b is not None]
             dup_in_seg = any(a == b for a, b in paired_ts)
             internal_gap = any(b - a > 1 for a, b in zip(seg_frames, seg_frames[1:]))
+            internal_anom = any(f in anomalous_frames.get(tid, ())
+                                for f in seg_frames)
+            if internal_anom:
+                quality["dwell_segments_with_anomalous_ts"] += 1
             d, used_fallback = dwell_s(tid, seg_frames)
             truncated = enter_kind == EVENT_APPEARANCE \
                 or exit_kind == EVENT_DISAPPEARANCE
             if enter_kind in (EVENT_GAP, EVENT_CROSS_GAP) \
                     or exit_kind in (EVENT_GAP, EVENT_CROSS_GAP) \
-                    or used_fallback or internal_gap or dup_in_seg:
+                    or used_fallback or internal_gap or dup_in_seg or internal_anom:
                 dwell_status = DWELL_ESTIMATED
             elif truncated:
                 dwell_status = DWELL_LOWER
@@ -897,7 +935,8 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             pts = []
             ok = True
             for u, v in z.polygon:
-                uc, vc = u / coord_scale, v / coord_scale
+                # 坐标换算：标定像素 = 系数 × 轨迹像素（与分辨率绑定校验同向）
+                uc, vc = u * coord_scale, v * coord_scale
                 x, y, finite = calib.image_to_ground(uc, vc)
                 den = (calib.homography[2][0] * uc + calib.homography[2][1] * vc
                        + calib.homography[2][2])
@@ -918,7 +957,6 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                 area_m2_raw[z.name] = polygon_area(pts)
             else:
                 quality["roi_projection_singular"].append(z.name)
-
     overlapped = set(zones_meta["overlapped"])
     summary_rows = []
     for z in zones:

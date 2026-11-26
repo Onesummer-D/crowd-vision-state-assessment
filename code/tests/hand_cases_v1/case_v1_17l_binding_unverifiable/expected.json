@@ -37,9 +37,9 @@
   "calibration_valid": true,
   "calibration_binding_mismatch": true,
   "calibration_binding_mismatch_reasons": [
-   "数据未声明 camera_id（轨迹列或区域文件），绑定无法验证",
+   "数据未声明 camera_id（轨迹列与区域文件均无），绑定无法验证",
    "轨迹未声明 image_width/image_height，分辨率绑定无法验证",
-   "数据未声明 coordinate_system，坐标系绑定无法验证"
+   "数据未声明 coordinate_system（轨迹列与区域文件均无），坐标系绑定无法验证"
   ]
  }
 }

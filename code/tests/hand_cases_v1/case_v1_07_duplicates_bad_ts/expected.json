@@ -39,7 +39,7 @@
    "seg_end_frame": 4,
    "enter_class": "appearance",
    "exit_class": "disappearance",
-   "dwell_status": "lower_bound"
+   "dwell_status": "estimated"
   },
   {
    "track_id": 2,
