@@ -47,7 +47,7 @@ with open(COCO_IDS, encoding="utf-8") as f:
     for r in list(csv.DictReader(f))[:8]:
         img = COCO_IMG / f"{int(r['image_id']):012d}.jpg"
         rows.append({"source": "coco_dev200", "image_id": str(int(r["image_id"])),
-                     "file_name": img.name, "img_path": str(img.relative_to(ROOT)),
+                     "file_name": img.name, "img_path": img.relative_to(ROOT).as_posix(),
                      "sha256": sha256(img)})
 
 # 2) CrowdHuman dev200：按 gt 人数排序等距抽 16（覆盖密度谱）
@@ -58,7 +58,7 @@ for r in picked:
     img = CH_IMG / r["file_name"]
     rows.append({"source": "crowdhuman_dev200", "image_id": r["image_id"],
                  "file_name": r["file_name"],
-                 "img_path": str(img.relative_to(ROOT)),
+                 "img_path": img.relative_to(ROOT).as_posix(),
                  "sha256": sha256(img)})
 
 # 3) 低亮度子集：按 brightness_mean 排序等距抽 8（覆盖亮度谱）
@@ -68,7 +68,7 @@ picked = evenly_spaced(low, 8)
 for r in picked:
     img = CH_IMG / f"{r['image_id']}.jpg"
     rows.append({"source": "lowlight_subset", "image_id": r["image_id"],
-                 "file_name": img.name, "img_path": str(img.relative_to(ROOT)),
+                 "file_name": img.name, "img_path": img.relative_to(ROOT).as_posix(),
                  "sha256": sha256(img)})
 
 # 硬校验：32 张、image_id 唯一、文件存在
