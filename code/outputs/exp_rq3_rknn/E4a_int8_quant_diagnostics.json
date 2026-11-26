@@ -1,0 +1,69 @@
+{
+ "sample": "E4a INT8 img07 (COCO val dev 前8张之一)",
+ "channels": {
+  "cx": {
+   "quantized_min": 5.019986152648926,
+   "quantized_max": 1280.096435546875,
+   "n_unique": 255,
+   "effective_quant_step": 5.019989013671875,
+   "golden_range": [
+    2.031618356704712,
+    1277.8060302734375
+   ],
+   "quantization_error_mean_abs": 2.714478710095088
+  },
+  "cy": {
+   "quantized_min": 5.019986152648926,
+   "quantized_max": 1280.096435546875,
+   "n_unique": 254,
+   "effective_quant_step": 5.019989013671875,
+   "golden_range": [
+    3.5397891998291016,
+    1276.4134521484375
+   ],
+   "quantization_error_mean_abs": 2.9391777901990075
+  },
+  "w": {
+   "quantized_min": 0.0,
+   "quantized_max": 883.517578125,
+   "n_unique": 84,
+   "effective_quant_step": 10.039962768554688,
+   "golden_range": [
+    4.5850830078125,
+    860.682861328125
+   ],
+   "quantization_error_mean_abs": 7.448827951919465
+  },
+  "h": {
+   "quantized_min": 0.0,
+   "quantized_max": 903.5975341796875,
+   "n_unique": 89,
+   "effective_quant_step": 7.52996826171875,
+   "golden_range": [
+    3.271728515625,
+    918.2525634765625
+   ],
+   "quantization_error_mean_abs": 6.4671290217127115
+  },
+  "score": {
+   "quantized_min": 0.0,
+   "quantized_max": 0.0,
+   "n_unique": 1,
+   "effective_quant_step": null,
+   "golden_range": [
+    0.0,
+    0.9385741353034973
+   ],
+   "quantization_error_mean_abs": 0.0004991148030828862
+  }
+ },
+ "conclusion": {
+  "shared_step_across_channels": "输出张量各通道共用同一量化步长（per-tensor）",
+  "box_step": 5.019989013671875,
+  "score_channel_all_zero": true,
+  "score_golden_max": 0.9385741353034973,
+  "zero_point": 0,
+  "zp_note": "RKNN 对称量化 zp=0；快照量化值最小值均>=0，与 ReLU 系激活输出非负一致",
+  "scope_limit": "结论限定于当前输出结构（框与分数拼接单张量）、当前 per-tensor 量化策略与实测尺度条件下"
+ }
+}
