@@ -645,8 +645,9 @@ def split_stay_segments(obs, interruption_frames):
 def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             calibration=None, position_mode=FOOTPOINT, interruption_frames=3,
             zones_meta=None, track_meta=None):
-    """返回 (frame_rows, track_rows, summary_rows, zone_names, quality)。
-    名义采样间隔以视频时间轴为准：video_dt = 1/fps。"""
+    """返回 (frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows)。
+    obs_rows 为观测级导出（OBSERVATION_HEADER 列序），供第二批B动态指标与
+    Web 后端消费。名义采样间隔以视频时间轴为准：video_dt = 1/fps。"""
     frame_status = frame_status or {}
     calib = calibration
     track_meta = track_meta or {}
@@ -783,28 +784,34 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             if truncated:
                 quality["truncated_box_observations"] += 1
         occ[fi][z] += 1
-        obs_of[tid].append((fi, z, r["timestamp_s"], truncated))
+        obs_of[tid].append((fi, z, r["timestamp_s"], truncated, px, py, nhits > 1))
 
     # 时间戳按帧序列校验：非有限/负值剔除（observations_bad_ts）；倒序剔除且
     # 不作为可靠时间（observations_out_of_order_ts）；重复时间戳计数但仍可用
     # （observations_duplicate_ts，dwell 由实际端点时间差 + 视频名义间隔得出）。
     ts_of = {}
+    ts_status = {}          # (tid, frame) -> ok/bad_ts/out_of_order/duplicate
     anomalous_frames = {}   # tid -> 因异常 ts 被剔除的帧集合（段内异常时间戳标记）
     dt_samples = []
     for tid, obs in obs_of.items():
         usable = {}
         last_good = None
-        for f, _, ts, _ in sorted(obs):
+        for f, _, ts, *_ in sorted(obs):
             if not math.isfinite(ts) or ts < 0:
                 quality["observations_bad_ts"] += 1
+                ts_status[(tid, f)] = "bad_ts"
                 anomalous_frames.setdefault(tid, set()).add(f)
                 continue
             if last_good is not None and ts < last_good:
                 quality["observations_out_of_order_ts"] += 1
+                ts_status[(tid, f)] = "out_of_order"
                 anomalous_frames.setdefault(tid, set()).add(f)
                 continue
             if last_good is not None and ts == last_good:
                 quality["observations_duplicate_ts"] += 1
+                ts_status[(tid, f)] = "duplicate"
+            else:
+                ts_status[(tid, f)] = "ok"
             usable[f] = ts
             last_good = ts
         ts_of[tid] = usable
@@ -837,7 +844,7 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
     exit_cls = defaultdict(lambda: defaultdict(int))
     for tid in sorted(obs_of):
         obs = sorted(obs_of[tid])
-        seq = [(f, z) for f, z, _, _ in obs]
+        seq = [(f, z) for f, z, *_ in obs]
         segs = split_stay_segments(seq, interruption_frames)
         for idx, (z, seg_frames, end_reason) in enumerate(segs):
             quality["segments_total"] += 1
@@ -988,7 +995,29 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
                              round(area_px_raw, 6),
                              round(area_m2_raw[z.name], 6) if z.name in area_m2_raw else None,
                              dens, n_valid, n_missing, n_invalid])
-    return frame_rows, track_rows, summary_rows, zone_names, quality
+    # 观测级导出（第二批B数据接口 §三）：帧级轨迹观测 + 地面坐标 + 质量标记，
+    # 供动态指标与 Web 后端消费；跨窗口轨迹状态由 DynamicConfig/state 机制承载。
+    obs_rows = []
+    physical_usable = bool(calib and calib.valid and not binding_reasons)
+    for tid in sorted(obs_of):
+        for f, z, ts_raw, truncated, px, py, ambiguous in sorted(obs_of[tid]):
+            gx = gy = None
+            if physical_usable:
+                gx, gy, finite = calib.image_to_ground(px * coord_scale,
+                                                       py * coord_scale)
+                if not finite:
+                    gx = gy = None
+            obs_rows.append([f, ts_raw, tid, z, round(px, 6), round(py, 6),
+                             round(gx, 6) if gx is not None else None,
+                             round(gy, 6) if gy is not None else None,
+                             int(truncated), int(ambiguous),
+                             ts_status.get((tid, f), "ok")])
+    return frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows
+
+
+OBSERVATION_HEADER = ["frame_id", "timestamp_s", "track_id", "zone",
+                      "fp_x", "fp_y", "ground_x", "ground_y",
+                      "truncated", "ambiguous", "ts_status"]
 
 
 SUMMARY_HEADER = ["zone", "zone_type", "bottleneck",
@@ -1012,7 +1041,7 @@ def main():
     zones, zones_meta = load_zones_v1(zones_path)
     frame_status = load_frame_status(status_path)
     calibration = load_calibration(calib_path) if calib_path else None
-    frame_rows, track_rows, summary_rows, zone_names, quality = compute(
+    frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows = compute(
         tracks, zones, fps, frame_status=frame_status,
         calibration=calibration, position_mode=position_mode, zones_meta=zones_meta,
         track_meta=track_meta)
@@ -1021,6 +1050,10 @@ def main():
         w = csv.writer(f)
         w.writerow(["frame_id"] + [f"occ_{z}" for z in zone_names])
         w.writerows(frame_rows)
+    with open(out / "zone_observations.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(OBSERVATION_HEADER)
+        w.writerows(obs_rows)
     with open(out / "zone_track_summary.csv", "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["track_id", "zone", "frames_in_zone", "dwell_s",
@@ -1033,8 +1066,8 @@ def main():
         w.writerows(summary_rows)
     with open(out / "quality_report.json", "w", encoding="utf-8") as f:
         json.dump(quality, f, ensure_ascii=False, indent=1)
-    print(f"输出: {out}/zone_frame_occupancy.csv, zone_track_summary.csv, "
-          f"zone_summary.csv, quality_report.json")
+    print(f"输出: {out}/zone_frame_occupancy.csv, zone_observations.csv, "
+          f"zone_track_summary.csv, zone_summary.csv, quality_report.json")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,41 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 1.0,
+     "max_occupancy": 1,
+     "speed": {
+      "pair_median_mps": 0.0,
+      "n_pairs": 9,
+      "n_persons": 1
+     },
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": null,
+      "dwell_threshold_s": 2.0
+     }
+    }
+   },
+   "n_excluded_pairs": 0
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 1.0,
+     "max_occupancy": 1,
+     "stagnation": {
+      "N_stag": 1,
+      "growth_per_s": 1.0,
+      "basis": {
+       "lower_bound": 1
+      }
+     }
+    }
+   },
+   "n_excluded_pairs": 0
+  }
+ ]
+}

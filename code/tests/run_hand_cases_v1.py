@@ -122,7 +122,7 @@ def run_case(case_dir):
     frame_status = zm.load_frame_status(status_path if status_path.exists() else None)
     calib_path = case_dir / "calib.json"
     calibration = zm.load_calibration(calib_path) if calib_path.exists() else None
-    frame_rows, track_rows, summary_rows, zone_names, quality = zm.compute(
+    frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows = zm.compute(
         tracks, zones, FPS, frame_status=frame_status, calibration=calibration,
         position_mode=mode, zones_meta=zones_meta, track_meta=track_meta)
     _check_no_nan(frame_rows, "帧占用", errs)

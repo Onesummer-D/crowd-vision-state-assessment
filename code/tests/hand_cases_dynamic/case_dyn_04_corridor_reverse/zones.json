@@ -1,0 +1,13 @@
+{
+ "zones": [
+  {
+   "name": "C",
+   "type": "corridor",
+   "bottleneck": true,
+   "x1": 0,
+   "y1": 0,
+   "x2": 200,
+   "y2": 100
+  }
+ ]
+}

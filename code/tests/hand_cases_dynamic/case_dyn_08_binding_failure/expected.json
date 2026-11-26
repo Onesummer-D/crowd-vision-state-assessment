@@ -1,0 +1,23 @@
+{
+ "v1_quality": {
+  "calibration_valid": true,
+  "calibration_binding_mismatch": true
+ },
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "speed": null,
+     "direction": null,
+     "flow": {
+      "uncertain_in": 1
+     },
+     "stagnation": {
+      "N_stag": 0
+     }
+    }
+   }
+  }
+ ]
+}

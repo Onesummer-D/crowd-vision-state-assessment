@@ -27,6 +27,16 @@ jobs:
       - name: 区域指标v1手算/合成用例（stdlib only，第二批A复审授权追加）
         run: python code/tests/run_hand_cases_v1.py
 
+  hand-cases-dynamic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 第二批B动态指标手算用例（stdlib only，12 例：静止/通行/双向/逆向/中断/异常ts/无标定/绑定失败/全无效/空场/跨窗口滞留/趋势）
+        run: python code/tests/run_hand_cases_dynamic.py
+
   matching-tests:
     runs-on: ubuntu-latest
     steps:
