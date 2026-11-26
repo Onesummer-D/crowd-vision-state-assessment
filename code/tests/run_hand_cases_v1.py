@@ -39,8 +39,12 @@ TRACK_KEYS = {"track_id", "zone", "frames_in_zone", "dwell_s", "entered", "exite
               "dwell_status"}
 QUALITY_KEYS = {"position_mode", "dropped_duplicate_rows", "dropped_invalid_frame_rows",
                 "dropped_degenerate_boxes", "observations_bad_ts",
-                "observations_out_of_order_ts", "dwell_fallback_fps_segments",
+                "observations_out_of_order_ts", "observations_duplicate_ts",
+                "dwell_fallback_fps_segments",
                 "ambiguous_assignments", "truncated_box_observations",
+                "calibration_resolution_mismatch",
+                "calibration_resolution_mismatch_observations",
+                "estimated_frame_dt_s",
                 "calibration_valid", "calibration_invalid_reason", "zones_total",
                 "zones_mode", "overlapped_zones_debug", "roi_projection_singular",
                 "segments_total", "enter_confirmed", "enter_appearance", "enter_gap",

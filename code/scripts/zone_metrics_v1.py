@@ -53,6 +53,7 @@ import math
 import sys
 from collections import defaultdict
 from pathlib import Path
+import statistics
 
 OUTSIDE = "__outside__"
 VALID, MISSING, INVALID = "valid", "missing", "invalid"
@@ -577,9 +578,13 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         "dropped_degenerate_boxes": 0,
         "observations_bad_ts": 0,
         "observations_out_of_order_ts": 0,
+        "observations_duplicate_ts": 0,
         "dwell_fallback_fps_segments": 0,
         "ambiguous_assignments": 0,
         "truncated_box_observations": 0,
+        "calibration_resolution_mismatch": False,
+        "calibration_resolution_mismatch_observations": 0,
+        "estimated_frame_dt_s": None,
         "calibration_valid": bool(calib and calib.valid),
         "calibration_invalid_reason": calib.invalid_reason if calib else "no_calibration",
         "zones_total": len(zones),
@@ -624,15 +629,19 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         truncated = False
         if calib and calib.valid and calib.image_size:
             w, h = calib.image_size
+            if r["x1"] < -_EPS or r["y1"] < -_EPS or r["x2"] > w + _EPS or r["y2"] > h + _EPS:
+                quality["calibration_resolution_mismatch_observations"] += 1
             truncated = r["x1"] <= 0 or r["y1"] <= 0 or r["x2"] >= w or r["y2"] >= h
             if truncated:
                 quality["truncated_box_observations"] += 1
         occ[fi][z] += 1
         obs_of[tid].append((fi, z, r["timestamp_s"], truncated))
 
-    # 时间戳按帧序列校验：非有限/负值剔除（observations_bad_ts）；
-    # 倒序剔除且不作为可靠时间（observations_out_of_order_ts）。
+    # 时间戳按帧序列校验：非有限/负值剔除（observations_bad_ts）；倒序剔除且
+    # 不作为可靠时间（observations_out_of_order_ts）；重复时间戳计数但仍可用
+    # （observations_duplicate_ts，dwell 由实际端点时间差 + 视频名义间隔得出）。
     ts_of = {}
+    dt_samples = []
     for tid, obs in obs_of.items():
         usable = {}
         last_good = None
@@ -643,9 +652,21 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
             if last_good is not None and ts < last_good:
                 quality["observations_out_of_order_ts"] += 1
                 continue
+            if last_good is not None and ts == last_good:
+                quality["observations_duplicate_ts"] += 1
             usable[f] = ts
             last_good = ts
         ts_of[tid] = usable
+        frames = sorted(usable)
+        for f0, f1 in zip(frames, frames[1:]):
+            gap = f1 - f0
+            if gap >= 1:
+                # 名义采样间隔诊断：按帧号差加权，漏帧时间跨度不会被当作单帧间隔
+                dt_samples.append((usable[f1] - usable[f0]) / gap)
+    quality["estimated_frame_dt_s"] = round(statistics.median(dt_samples), 6) \
+        if dt_samples else None
+    quality["calibration_resolution_mismatch"] = (
+        quality["calibration_resolution_mismatch_observations"] > 0)
 
     def dwell_s(tid, seg_frames):
         ts = ts_of.get(tid, {})
