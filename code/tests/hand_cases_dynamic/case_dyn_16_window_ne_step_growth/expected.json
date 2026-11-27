@@ -1,0 +1,60 @@
+{
+ "config": {
+  "window_frames": 20,
+  "step_frames": 10
+ },
+ "windows": [
+  {
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 0,
+      "growth_basis": "first_window"
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": 0.0,
+      "growth_dt_s": 1.0
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 1,
+      "growth_per_s": 1.0
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 1,
+      "growth_per_s": 0.0
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 1,
+      "growth_basis": "degenerate_dt",
+      "growth_per_s": null
+     }
+    }
+   }
+  }
+ ]
+}

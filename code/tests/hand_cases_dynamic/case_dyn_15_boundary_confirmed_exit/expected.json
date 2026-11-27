@@ -1,0 +1,45 @@
+{
+ "windows": [
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "uncertain_in": 1
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "out_confirmed": 1,
+      "q_out_confirmed_per_s": 1.0
+     }
+    },
+    "B": {
+     "flow": {
+      "in_confirmed": 1,
+      "uncertain_in": 0
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "out_confirmed": 0,
+      "uncertain_in": 0
+     }
+    },
+    "B": {
+     "flow": {
+      "in_confirmed": 0,
+      "uncertain_in": 0
+     }
+    }
+   }
+  }
+ ]
+}

@@ -30,8 +30,8 @@
     "A": {
      "flow": {
       "in_gap": 0,
-      "out_disappearance": 1,
-      "uncertain_out": 1
+      "out_disappearance": 0,
+      "uncertain_out": 0
      },
      "speed": {
       "n_pairs": 10,

@@ -1,29 +1,41 @@
 # -*- coding: utf-8 -*-
-"""RQ2 第二批B 动态指标模块 v1.0（2026-11-27，终审 ACCEPT WITH SCOPE 后实施）。
+"""RQ2 第二批B 动态指标模块 v1.1（2026-11-27，第二批B复审 ADJUST 整改版）。
 
 输入：zone_metrics_v1.compute 的输出（obs_rows 观测级 + track_rows 驻留段 +
 frame_rows 帧级占用 + summary_rows 区域汇总 + quality），不绕过 v1 质量门控。
 指标分组（按终审 §二 实施顺序）：
 第一组 事件时间轴 / 流量 / 时间窗口统计；
-第二组 物理速度（仅连续有效观测对）/ 方向集中度 / 通道逆向比例；
-第三组 动态停留（在线口径，禁未来数据）/ 滞留增长 / 状态变化趋势。
+第二组 物理速度（仅连续有效观测对）/ 方向集中度 / 通道逆向比例 / 窗口物理密度；
+第三组 动态停留（在线口径，禁未来数据）/ 滞留增长 / 状态变化趋势（离线+实时）。
 
-通用语义（终审 §二/§四）：
+复审 ADJUST 整改要点：
+- P0.1 在线状态机：观测 observed / 短时丢失 lost（≤ lost_frames，保留在区，
+  按 estimated 计）/ 超时失活 inactive（≥ timeout_frames，移出在区集合，
+  **超时失活不生成退出事件、不等价真实离开**）/ 已跨界 exited（由流量事件表达）。
+- P0.2 无未来信息泄漏：在线停留质量只由 ≤ 窗口末的观测推导（不依赖完整驻留段
+  最终状态）；退出事件的可用时刻 = 后继段首帧（跨界确认观测），无后继则末帧+1。
+- P0.3 一致时间轴：增长率分母 = 相邻可评估统计时点的实际时间差（窗口末时刻），
+  前一窗口不可评估 → 增长降级 None（growth_basis 标注）。
+- P0.4 basis 分列：observed / estimated / lower_bound 分列统计；N_stag 为可靠口径
+  （observed + lower_bound），estimated 不计入可靠滞留人数；区分在区人员质量分布
+  与达阈人员质量分布。
+- 二.1 min_samples 真实门控速度与方向（人员级 n_persons / 对级 n_pairs /
+  运动对 n_moving_pairs 分列计数，样本数随输出可见）。
+- 二.2 方向集中度 R 独立于主方向配置；逆向比例仅在声明 main_directions 的
+  通道输出，开放区域 reverse_ratio 为 None。
+- 二.3 窗口级物理密度（mean/peak per m²），物理不可用为 None。
+- 二.4/二.5 趋势：离线总体趋势 + 每窗口实时趋势（只消费当前及历史窗口）；
+  元数据含有效点覆盖率、时间轴（窗口末时刻，per minute）、零值与 None 语义
+  （0.0 是有效点，None 窗口不参与回归但计入覆盖率分母）。
+- 二.6 输出携带标定来源/版本、绑定状态、区域物理可用性与有效样本信息。
+- 二.7 配置参数有效范围硬校验；coverage_min ∈ (0,1] 保证全无效窗口输出
+  None 而非真实零值。
+
+通用语义（终审 §二/§四，继续有效）：
 - 统计窗口 W 与步长 S（帧为单位，fps 换算秒）；CSI 更新周期与 M-out-of-N
-  确认策略由消费侧（Web/CSI）决定，本模块只产出窗口级指标，不做确认裁决；
-- 窗口覆盖率 = 窗口内 valid 帧 / 窗口帧数 < coverage_min → 该窗口聚合指标
-  一律 None（coverage 本身照常输出）；全窗口无效 → None，真实空场 → 0.0；
-- 物理速度首版仅消费**连续（gap==0）有效观测对**（两侧 ts_status=ok、地面
-  坐标可用、ts1>ts0）；异常时间戳与跨缺口观测对不计入可靠速度输入，只计数
-  留痕（n_excluded_pairs）；
-- 人员级聚合 = 该人在窗口区域内的可靠对速度中位数；观测对级聚合 = 全部
-  可靠对池化的中位数 / p90。两者都输出，不混用；
-- 方向集中度为速度加权口径（对级向量等权 = 按观测对加权）；通道主方向由
-  配置声明（main_directions），静止对（速度 < v_stationary）单独计数，
-  不参与 R 与逆向比的分母；
-- 滞留为在线口径：只使用 ≤ 窗口末的观测，当前在区 = 末次观测所在驻留段
-  尚未结束；累计停留 = 窗口末时刻 − 段进入时刻；禁止未来轨迹数据；
-- 趋势斜率统一单位"每分钟"（per minute）。
+  确认策略由消费侧决定，本模块只产出窗口级指标，不做确认裁决；
+- 无有效数据输出 None 与真实零值 0.0 严格区分；像素口径禁止冒充物理量；
+- 滞留/增长为在线口径：只使用 ≤ 窗口末的观测；趋势斜率统一 per minute。
 
 确定性：纯标准库；同一输入输出完全一致。
 """
@@ -34,12 +46,18 @@ _OUTSIDE = "__outside__"
 
 
 class DynamicConfig:
-    """动态指标窗口与阈值配置（θ 与 v_stationary 为候选值，暂不冻结）。"""
+    """动态指标窗口与阈值配置（θ / v_stationary / lost / timeout 等为候选值）。
+
+    有效范围硬校验（复审二.7）：fps>0 有限；window/step 正整数；
+    v_stationary ≥ 0 有限；theta_stag_s > 0；min_samples ≥ 1；
+    coverage_min ∈ (0,1]；trend_eps ≥ 0；min_trend_points ≥ 2；
+    0 ≤ lost_frames < timeout_frames。"""
 
     def __init__(self, fps, window_frames=10, step_frames=10,
                  v_stationary=0.1, theta_stag_s=2.0, min_samples=3,
                  coverage_min=0.8, main_directions=None,
-                 trend_eps=1e-9, min_trend_points=5):
+                 trend_eps=1e-9, min_trend_points=5,
+                 lost_frames=5, timeout_frames=10):
         if fps <= 0 or not math.isfinite(fps):
             raise ValueError(f"fps 必须为正有限值: {fps}")
         self.fps = float(fps)
@@ -48,9 +66,23 @@ class DynamicConfig:
         if self.window_frames <= 0 or self.step_frames <= 0:
             raise ValueError("window_frames/step_frames 必须为正整数")
         self.v_stationary = float(v_stationary)
+        if not math.isfinite(self.v_stationary) or self.v_stationary < 0:
+            raise ValueError(f"v_stationary 必须为非负有限值: {v_stationary}")
         self.theta_stag_s = float(theta_stag_s)
+        if not math.isfinite(self.theta_stag_s) or self.theta_stag_s <= 0:
+            raise ValueError(f"theta_stag_s 必须为正有限值: {theta_stag_s}")
         self.min_samples = int(min_samples)
+        if self.min_samples < 1:
+            raise ValueError(f"min_samples 必须 ≥ 1: {min_samples}")
         self.coverage_min = float(coverage_min)
+        if not math.isfinite(self.coverage_min) \
+                or not (0.0 < self.coverage_min <= 1.0):
+            raise ValueError(f"coverage_min 必须在 (0, 1]: {coverage_min}")
+        self.lost_frames = int(lost_frames)
+        self.timeout_frames = int(timeout_frames)
+        if self.lost_frames < 0 or self.timeout_frames <= self.lost_frames:
+            raise ValueError(
+                f"需 0 ≤ lost_frames({lost_frames}) < timeout_frames({timeout_frames})")
         # {zone: (dx, dy)}，通道主流方向（单位向量，内部归一化）
         self.main_directions = {}
         for z, d in (main_directions or {}).items():
@@ -59,7 +91,11 @@ class DynamicConfig:
                 raise ValueError(f"区域 {z}: 主流方向须为非零有限向量: {d!r}")
             self.main_directions[z] = (d[0] / n, d[1] / n)
         self.trend_eps = float(trend_eps)
+        if not math.isfinite(self.trend_eps) or self.trend_eps < 0:
+            raise ValueError(f"trend_eps 必须为非负有限值: {trend_eps}")
         self.min_trend_points = int(min_trend_points)
+        if self.min_trend_points < 2:
+            raise ValueError(f"min_trend_points 必须 ≥ 2: {min_trend_points}")
 
 
 def _median(vals):
@@ -96,7 +132,6 @@ def _window_spans(n_frames, cfg):
 def _build_zone_info(zone_names, summary_rows):
     info = {}
     for row in summary_rows:
-        # SUMMARY_HEADER 同 zone_metrics_v1
         info[row[0]] = {
             "zone_type": row[1],
             "bottleneck": bool(row[2]),
@@ -166,71 +201,152 @@ def _excluded_pair_count(by_track, frame_start, frame_end, zone_names):
     return n
 
 
-def _flow_for_window(track_rows, fs, fe):
-    """驻留段事件在窗口 [fs, fe] 内的分类计数（按区域分列）。
-
-    进入取段首帧、离开取段末帧；键为 (zone, "in_/out_<分类>")，
-    消费侧按区域取子集，避免甲区退出被记到乙区。"""
-    cnt = defaultdict(int)
+# ---------------------------------------------------------------- 在线状态机
+# 驻留段视图：tid -> 按 start 排序的段列表（复审 P0.1/P0.2）
+def _segments_by_track(track_rows):
+    segs = defaultdict(list)
     for r in track_rows:
-        tid, zone, _frames, _dwell, _en, _ex, start, end, ecls, xcls, _st = r
+        tid, zone = r[0], r[1]
         if zone == _OUTSIDE:
             continue
-        if fs <= start <= fe:
-            cnt[(zone, f"in_{ecls}")] += 1
-        if fs <= end <= fe:
-            cnt[(zone, f"out_{xcls}")] += 1
+        segs[tid].append({
+            "tid": tid, "zone": zone, "start": r[6], "end": r[7],
+            "ecls": r[8], "xcls": r[9],
+        })
+    for tid in segs:
+        segs[tid].sort(key=lambda s: s["start"])
+    return segs
+
+
+def _flow_for_window(segs_by_track, fs, fe):
+    """驻留段事件在窗口 [fs, fe] 内的分类计数（按区域分列，在线可用时刻）。
+
+    可用时刻（复审 P0.2，不得早于确认该事件的观测）：
+    - 进入事件（所有类型）：段首帧（首帧观测即确认进入）；
+    - 退出事件：后继段首帧（跨界/再入的确认观测）；无后继（轨迹终止）= 末帧+1
+      （缺席首帧）。超时失活**不产生任何退出事件**。
+    键为 (zone, "in_/out_<分类>")。"""
+    cnt = defaultdict(int)
+    for tid, segs in segs_by_track.items():
+        for i, s in enumerate(segs):
+            if fs <= s["start"] <= fe:
+                cnt[(s["zone"], f"in_{s['ecls']}")] += 1
+            if i + 1 < len(segs):
+                avail = segs[i + 1]["start"]
+            else:
+                avail = s["end"] + 1
+            if fs <= avail <= fe:
+                cnt[(s["zone"], f"out_{s['xcls']}")] += 1
     return cnt
 
 
-def _active_segments(track_rows, frame_end, ts_of_frame, by_track):
-    """≤ frame_end 时刻仍在区域内的驻留段（在线口径，禁未来数据）。
+def _online_in_zone(segs_by_track, by_track, ts_of_frame, frame_end, cfg):
+    """≤ frame_end 时刻各轨迹的在区在线状态（在线口径，禁未来数据）。
 
-    当前在区 = 该轨迹 ≤ frame_end 的末次观测所在驻留段（段首 ≤ 末次观测 ≤ 段末，
-    即退出事件尚未发生）。段进入时刻取段首帧可用时间戳，缺失时回退 frame/fps。
-    返回 {tid: (zone, enter_time_s, dwell_status_basis)}。"""
-    last_obs_of = {}
-    for tid, obs in by_track.items():
-        frames = [r[0] for r in obs if r[0] <= frame_end]
-        if frames:
-            last_obs_of[tid] = max(frames)
-    active = {}
-    for r in track_rows:
-        tid, zone, _f, _d, _e, _x, start, end, _ec, _xc, status = r
-        last_obs = last_obs_of.get(tid)
-        if last_obs is None or not (start <= last_obs <= end):
+    状态机（复审 P0.1）：观测 observed（末次观测距窗口末 ≤ lost_frames）/
+    短时丢失 lost（< timeout_frames，保留在区，质量降级 estimated）/
+    超时失活 inactive（移出在区，不等价真实离开）。
+    已跨界（后继段首 ≤ frame_end）不在区。
+    返回 {tid: {"zone","state","dwell_s","basis"}}；在线停留质量只由
+    ≤ frame_end 的观测推导，不依赖完整驻留段最终状态（复审 P0.2）。"""
+    t_end = (frame_end + 1) / cfg.fps
+    in_zone = {}
+    for tid, segs in segs_by_track.items():
+        obs = by_track.get(tid, [])
+        last_obs = None
+        for r in obs:
+            if r[0] <= frame_end:
+                last_obs = r[0]
+            else:
+                break
+        if last_obs is None:
             continue
-        if zone == _OUTSIDE:
+        cur = None
+        for s in segs:
+            if s["start"] <= last_obs:
+                cur = s
+            else:
+                break
+        if cur is None:
             continue
-        enter_t = ts_of_frame.get((tid, start))
-        if enter_t is None:
-            enter_t = start / _fps_holder[0]
-        active[tid] = (zone, enter_t, status)
-    return active
+        # 已跨界？后继段首帧 ≤ frame_end（其首帧观测已在 obs 中，≤ frame_end）
+        nxt = next((s for s in segs if s["start"] > cur["start"]
+                    and s["start"] <= frame_end), None)
+        if nxt is not None:
+            continue    # 已跨界：不在区（退出由流量事件表达）
+        lost = frame_end - last_obs
+        if lost >= cfg.timeout_frames:
+            state = "inactive"
+            continue    # 超时失活：移出，不生成退出事件
+        state = "observed" if lost <= cfg.lost_frames else "lost"
+        # 在线停留质量：段内 ≤ frame_end 的观测时间戳全部干净 + 段首 ts 可用
+        # → 时间基可靠；否则 estimated。退出未发生（含 lost）→ lower_bound；
+        # 已确认跨界退出（不会走到这里）→ observed。禁止依赖段最终状态。
+        anomalous = any(r[10] != "ok" for r in obs
+                        if cur["start"] <= r[0] <= min(cur["end"], frame_end))
+        enter_t = ts_of_frame.get((tid, cur["start"]))
+        fallback = enter_t is None
+        if fallback:
+            enter_t = cur["start"] / cfg.fps
+        if anomalous or fallback:
+            basis = "estimated"
+        else:
+            basis = "lower_bound"     # 时间基可靠、仍在区：≥ 当前累计值
+        # 累计停留上界口径：观测中人员算到窗口末；短时丢失只算到最后观测
+        t_exit = t_end if state == "observed" else (last_obs + 1) / cfg.fps
+        dwell = max(0.0, t_exit - enter_t)
+        in_zone[tid] = {"zone": cur["zone"], "state": state,
+                        "dwell_s": dwell, "basis": basis}
+    return in_zone
 
 
-_fps_holder = [30.0]   # compute_dynamic 内设置，模块级仅内部使用
+def stagnation_for_window(in_zone, prev_point, t_now, cfg, zone):
+    """在线滞留：当前在 zone 且累计停留 ≥ θ 的人数（basis 分列，复审 P0.4）。
 
-
-def stagnation_for_window(track_rows, frame_end, ts_of_frame, cfg, zone,
-                          by_track):
-    """在线滞留：当前在 zone 且累计停留 ≥ θ 的人数（obs 全部 ≤ frame_end）。"""
-    n = 0
-    basis = {"observed": 0, "estimated": 0, "lower_bound": 0}
-    t_end = (frame_end + 1) / _fps_holder[0]   # 窗口末时刻（帧覆盖 [f, f+1)）
-    for tid, (z, enter_t, status) in \
-            _active_segments(track_rows, frame_end, ts_of_frame, by_track).items():
-        if z != zone:
+    N_stag = 可靠口径（observed + lower_bound）；estimated 单列不计入。
+    增长分母 = 相邻可评估统计时点的实际时间差（复审 P0.3）；前一窗口不可评估
+    → 增长 None 并标注 growth_basis="prev_unusable"。"""
+    in_basis = {"observed": 0, "estimated": 0, "lower_bound": 0}
+    stag_basis = {"observed": 0, "estimated": 0, "lower_bound": 0}
+    for tid, st in in_zone.items():
+        if st["zone"] != zone:
             continue
-        basis[status] = basis.get(status, 0) + 1
-        if t_end - enter_t >= cfg.theta_stag_s:
-            n += 1
-    return n, basis
+        in_basis[st["basis"]] += 1
+        if st["dwell_s"] >= cfg.theta_stag_s:
+            stag_basis[st["basis"]] += 1
+    n_stag = stag_basis["observed"] + stag_basis["lower_bound"]
+    growth = None
+    growth_dt = None
+    growth_basis = None
+    if prev_point is None:
+        growth_basis = "first_window"
+    else:
+        prev_t, prev_n, prev_ok = prev_point
+        if not prev_ok:
+            growth_basis = "prev_unusable"
+        else:
+            dt = t_now - prev_t
+            if dt <= 0:
+                growth_basis = "degenerate_dt"
+            else:
+                growth_dt = dt
+                growth = round((n_stag - prev_n) / dt, 6)
+                growth_basis = "ok"
+    return {
+        "N_stag": n_stag,
+        "N_stag_by_basis": stag_basis,
+        "in_zone_by_basis": in_basis,
+        "in_zone_total": sum(in_basis.values()),
+        "growth_per_s": growth,
+        "growth_dt_s": growth_dt,
+        "growth_basis": growth_basis,
+        "dwell_threshold_s": cfg.theta_stag_s,
+    }, (t_now, n_stag, True)
 
 
 def least_squares_slope_per_min(points, eps, min_points=5):
-    """points = [(t_min, value)]（value 非 None）。斜率单位：值/分钟。
-    有效点 < min_points 返回 None；|slope| <= eps → stable。"""
+    """points = [(t_min, value)]。斜率单位：值/分钟。0.0 是有效点，None 窗口
+    由调用方剔除（不计入回归点但计入覆盖率分母）。有效点 < min_points → None。"""
     pts = [(t, v) for t, v in points if v is not None]
     if len(pts) < min_points:
         return None
@@ -248,15 +364,42 @@ def least_squares_slope_per_min(points, eps, min_points=5):
     return slope
 
 
+def _trend_dict(series, cfg):
+    """由窗口序列生成趋势字典（含覆盖率等元数据，复审二.5）。"""
+    slope = least_squares_slope_per_min(series, cfg.trend_eps,
+                                        cfg.min_trend_points)
+    n_total = len(series)
+    n_valid = sum(1 for _, v in series if v is not None)
+    return {
+        "metric": "mean_occupancy",
+        "slope_per_min": round(slope, 6) if slope is not None else None,
+        "trend": (None if slope is None else
+                  ("stable" if abs(slope) <= cfg.trend_eps else
+                   ("rising" if slope > 0 else "falling"))),
+        "n_points": n_total,
+        "n_valid_points": n_valid,
+        "coverage": round(n_valid / n_total, 6) if n_total else None,
+        "time_axis": "window_end_min",
+        "zero_vs_none": "0.0 是有效采样点；None 窗口不参与回归但计入 n_points",
+    }
+
+
 def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                     summary_rows, quality, cfg):
     """返回可 JSON 序列化的窗口级动态指标字典（结构见模块 docstring）。"""
-    _fps_holder[0] = cfg.fps
     zone_info = _build_zone_info(zone_names, summary_rows)
     by_track = _obs_index(obs_rows)
+    segs_by_track = _segments_by_track(track_rows)
     ts_of_frame = {(r[2], r[0]): r[1] for r in obs_rows}
     n_frames = len(frame_rows)
     spans = _window_spans(n_frames, cfg)
+
+    calib_info = {
+        "source": quality.get("calibration_source"),
+        "version": quality.get("calibration_version"),
+        "valid": quality.get("calibration_valid"),
+        "binding_mismatch": bool(quality.get("calibration_binding_mismatch")),
+    }
 
     # 帧 valid 掩码与占用索引
     occ_of = {}          # (frame, zone) -> count（valid 帧）
@@ -269,7 +412,7 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
         for j, z in enumerate(zone_names):
             occ_of[(fi, z)] = row[1 + j]
 
-    prev_stag = {z: None for z in zone_names}
+    prev_stag = {z: None for z in zone_names}   # (t_now, N_stag, usable)
     mean_occ_series = {z: [] for z in zone_names}
     windows = []
     for idx, fs, fe in spans:
@@ -280,14 +423,18 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
         window_duration_s = w_len / cfg.fps
         valid_obs_duration_s = n_valid / cfg.fps
         usable = coverage >= cfg.coverage_min
+        t_now = (fe + 1) / cfg.fps
 
         pairs = _reliable_pairs(by_track, fs, fe,
                                 zone_filter=lambda z: z in zone_info)
         excluded = _excluded_pair_count(by_track, fs, fe, set(zone_info))
+        in_zone = _online_in_zone(segs_by_track, by_track, ts_of_frame,
+                                  fe, cfg)
 
         w_zones = {}
         for z in zone_names:
             z_pairs = [p for p in pairs if p[0] == z]
+            physical_ok = zone_info[z]["physical_ok"]
             # —— 时间窗口统计（第一组）——
             occs = [occ_of.get((f, z)) for f in w_frames]
             if usable:
@@ -296,8 +443,17 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                 max_occ = max(vals) if vals else 0
             else:
                 mean_occ = max_occ = None
+            # —— 窗口级物理密度（复审二.3）——
+            if usable and physical_ok and mean_occ is not None:
+                area = zone_info[z]["area_m2"]
+                density = {
+                    "mean_per_m2": round(mean_occ / area, 6),
+                    "peak_per_m2": round(max_occ / area, 6),
+                }
+            else:
+                density = None
             # —— 流量（第一组）：确认/跨缺口/不确定分列 + 时长与覆盖率 ——
-            cnt_all = _flow_for_window(track_rows, fs, fe) if usable else {}
+            cnt_all = _flow_for_window(segs_by_track, fs, fe) if usable else {}
             cnt = {k[1]: v for k, v in cnt_all.items() if k[0] == z}
             flow = None
             if usable:
@@ -327,7 +483,7 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                     "valid_obs_duration_s": round(valid_obs_duration_s, 6),
                     "coverage": round(coverage, 6),
                 }
-            # —— 物理速度（第二组，可靠对）——
+            # —— 物理速度（第二组，可靠对；min_samples 门控，复审二.1）——
             speeds = [p[3] for p in z_pairs]
             per_person = defaultdict(list)
             for _z, _vx, _vy, sp, tid in z_pairs:
@@ -335,89 +491,93 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
             person_med = {tid: _median(v) for tid, v in per_person.items()}
             moving = [p for p in z_pairs if p[3] >= cfg.v_stationary]
             stationary = [p for p in z_pairs if p[3] < cfg.v_stationary]
-            if usable and zone_info[z]["physical_ok"]:
+            if usable and physical_ok:
                 if speeds:
+                    pair_ok = len(speeds) >= cfg.min_samples
+                    person_ok = len(person_med) >= cfg.min_samples
                     speed = {
-                        "pair_median_mps": round(_median(speeds), 6),
-                        "pair_p90_mps": round(_p90(speeds), 6),
+                        "pair_median_mps":
+                            round(_median(speeds), 6) if pair_ok else None,
+                        "pair_p90_mps":
+                            round(_p90(speeds), 6) if pair_ok else None,
                         "person_median_mps":
                             round(_median(list(person_med.values())), 6)
-                            if person_med else None,
+                            if person_med and person_ok else None,
                         "n_pairs": len(speeds),
                         "n_persons": len(person_med),
                         "n_stationary_pairs": len(stationary),
+                        "min_samples": cfg.min_samples,
                     }
                 else:
                     speed = None    # 无可靠速度输入：不可评估
             else:
                 speed = None        # 物理不可用的区域：禁止像素口径冒充
-            # —— 方向集中度 / 逆向比例（第二组）——
+            # —— 方向集中度 / 逆向比例（第二组；R 独立于主方向，复审二.2）——
             direction = None
-            if usable and zone_info[z]["physical_ok"]:
+            if usable and physical_ok:
                 d_hat = cfg.main_directions.get(z)
                 mv = [(p[1], p[2], p[3]) for p in moving]
-                if d_hat and len(mv) >= 1:
+                if mv:
                     sx = sum(vx for vx, _vy, _s in mv)
                     sy = sum(vy for _vx, vy, _s in mv)
                     ssum = sum(s for _vx, _vy, s in mv)
                     r_res = math.hypot(sx, sy) / ssum if ssum > 0 else None
                     n_rev = sum(1 for vx, vy, _s in mv
-                                if vx * d_hat[0] + vy * d_hat[1] < 0)
+                                if vx * d_hat[0] + vy * d_hat[1] < 0) \
+                        if d_hat else None
+                    moving_ok = len(mv) >= cfg.min_samples
                     direction = {
-                        "resultant_R": round(r_res, 6) if r_res is not None else None,
+                        # 集中度独立于主方向配置；样本不足 → None（计数保留）
+                        "resultant_R": round(r_res, 6)
+                        if (r_res is not None and moving_ok) else None,
+                        # 逆向比例仅适用于声明主方向的通道（开放区域 None）
                         "reverse_ratio":
-                            round(n_rev / len(mv), 6) if mv else None,
+                            round(n_rev / len(mv), 6)
+                            if (d_hat and n_rev is not None and moving_ok)
+                            else None,
                         "n_moving_pairs": len(mv),
-                        "n_reverse_pairs": n_rev,
+                        "n_reverse_pairs": n_rev if d_hat else 0,
                         "n_stationary_pairs": len(stationary),
-                        "main_direction": list(d_hat),
+                        "main_direction": list(d_hat) if d_hat else None,
+                        "min_samples": cfg.min_samples,
                     }
             # —— 滞留与增长（第三组，在线口径）——
             if usable:
-                n_stag, basis = stagnation_for_window(
-                    track_rows, fe, ts_of_frame, cfg, z, by_track)
-                growth = None
-                if prev_stag[z] is not None:
-                    growth = round((n_stag - prev_stag[z]) / window_duration_s, 6)
-                prev_stag[z] = n_stag
-                stagnation = {
-                    "N_stag": n_stag,
-                    "growth_per_s": growth,
-                    "dwell_threshold_s": cfg.theta_stag_s,
-                    "basis": basis,   # observed/estimated/lower_bound 分列
-                }
+                stagnation, prev_stag[z] = stagnation_for_window(
+                    in_zone, prev_stag[z], t_now, cfg, z)
             else:
                 stagnation = None
+                prev_stag[z] = (t_now, None, False)   # 降级点（P0.3）
             w_zones[z] = {
                 "mean_occupancy": mean_occ,
                 "max_occupancy": max_occ,
                 "occupancy_coverage": round(coverage, 6),
+                "density": density,
                 "flow": flow,
                 "speed": speed,
                 "direction": direction,
                 "stagnation": stagnation,
+                "physical_ok": physical_ok,
             }
-            mean_occ_series[z].append(((fe + 1) / cfg.fps / 60.0, mean_occ))
+            mean_occ_series[z].append((t_now / 60.0, mean_occ))
+        # —— 实时趋势（只消费当前及历史窗口，复审二.4）——
+        trend_rt = {}
+        for z in zone_names:
+            trend_rt[z] = _trend_dict(mean_occ_series[z], cfg)
         windows.append({
             "index": idx, "frame_start": fs, "frame_end": fe,
             "coverage": round(coverage, 6),
             "usable": usable,
             "n_excluded_pairs": excluded,
             "zones": w_zones,
+            "calibration": calib_info,
+            "trend_realtime": trend_rt,
         })
 
-    # —— 状态变化趋势（第三组）：斜率统一 per minute ——
+    # —— 离线总体趋势（第三组）：斜率统一 per minute ——
     trends = {}
     for z in zone_names:
-        slope = least_squares_slope_per_min(mean_occ_series[z], cfg.trend_eps,
-                                            cfg.min_trend_points)
-        trends[z] = {
-            "metric": "mean_occupancy",
-            "slope_per_min": round(slope, 6) if slope is not None else None,
-            "trend": (None if slope is None else
-                      ("stable" if abs(slope) <= cfg.trend_eps else
-                       ("rising" if slope > 0 else "falling"))),
-        }
+        trends[z] = _trend_dict(mean_occ_series[z], cfg)
     return {"windows": windows, "trends": trends,
             "config": {
                 "fps": cfg.fps, "window_frames": cfg.window_frames,
@@ -428,6 +588,8 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                 "coverage_min": cfg.coverage_min,
                 "trend_eps": cfg.trend_eps,
                 "min_trend_points": cfg.min_trend_points,
+                "lost_frames": cfg.lost_frames,
+                "timeout_frames": cfg.timeout_frames,
                 "main_directions": {z: list(d) for z, d in
                                     cfg.main_directions.items()},
             }}

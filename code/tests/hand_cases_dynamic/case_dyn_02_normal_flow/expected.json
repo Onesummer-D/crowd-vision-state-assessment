@@ -39,7 +39,8 @@
       "in_confirmed": 1,
       "out_confirmed": 0,
       "q_in_confirmed_per_s": 1.0,
-      "uncertain_out": 1
+      "uncertain_out": 0,
+      "out_disappearance": 0
      },
      "speed": {
       "pair_median_mps": 0.5,

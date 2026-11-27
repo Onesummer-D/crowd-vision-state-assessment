@@ -14,7 +14,8 @@
      "stagnation": {
       "N_stag": 0,
       "growth_per_s": null,
-      "dwell_threshold_s": 2.0
+      "dwell_threshold_s": 2.0,
+      "growth_basis": "first_window"
      }
     }
    },
@@ -29,9 +30,19 @@
      "stagnation": {
       "N_stag": 1,
       "growth_per_s": 1.0,
-      "basis": {
+      "N_stag_by_basis": {
+       "observed": 0,
+       "estimated": 0,
        "lower_bound": 1
-      }
+      },
+      "in_zone_by_basis": {
+       "observed": 0,
+       "estimated": 0,
+       "lower_bound": 1
+      },
+      "in_zone_total": 1,
+      "growth_dt_s": 1.0,
+      "growth_basis": "ok"
      }
     }
    },

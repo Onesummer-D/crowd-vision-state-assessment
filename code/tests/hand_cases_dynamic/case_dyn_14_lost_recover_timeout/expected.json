@@ -1,0 +1,73 @@
+{
+ "windows": [
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "in_appearance": 2,
+      "uncertain_in": 2
+     },
+     "stagnation": {
+      "in_zone_total": 2,
+      "N_stag": 0,
+      "in_zone_by_basis": {
+       "observed": 0,
+       "estimated": 0,
+       "lower_bound": 2
+      },
+      "growth_basis": "first_window"
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "out_gap": 1,
+      "in_gap": 1,
+      "uncertain_in": 1,
+      "uncertain_out": 1
+     },
+     "stagnation": {
+      "in_zone_total": 1,
+      "N_stag": 0,
+      "growth_basis": "ok"
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "out_disappearance": 1,
+      "out_gap": 1,
+      "in_gap": 1,
+      "uncertain_in": 1,
+      "uncertain_out": 2
+     },
+     "stagnation": {
+      "in_zone_total": 2,
+      "N_stag": 0
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "flow": {
+      "out_disappearance": 1,
+      "uncertain_out": 1,
+      "window_duration_s": 0.9
+     },
+     "stagnation": {
+      "in_zone_total": 1,
+      "N_stag": 0
+     }
+    }
+   }
+  }
+ ]
+}
