@@ -193,3 +193,32 @@ E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，
 见 [code/README.md](code/README.md) 与 [docs/实验产物清单.md](docs/实验产物清单.md)。
 E0：训练 `scripts/train_e0.py`；评测 `scripts/official_ap_eval.py` +
 `configs/config_eval_e0_{coco,crowdhuman}.yaml`。
+
+## 八、RQ3 二阶段最终收尾整改完成（2026-11-27，PR #9）
+
+按 2026-11-27《RQ3 第二阶段最终收尾：ACCEPT WITH SCOPE》四项整改全部执行完毕：
+
+1. **PT 参照修正**：rect=False + 实际输入 shape 记录（(1,3,1280,1280)）+
+   同张量 PT/ONNX 原始输出对照。重跑 32 张（`compare32_E4a_1280_final_report.json`）：
+   PT↔ONNX 配对率 1.0（663/663）、conf diff max 0.00149、坐标 max 0.109px；
+   PT↔RKNN 663/663 全配对、conf diff max 0.0608。RKNN 剩 2 个真实差异对
+   （9.40px / 12.47px，IoU 0.899），严格等价判据未完全通过，按审查口径
+   表述"一致性较高"。同张量对照曾现 1274px 假差异，已定位为
+   ultralytics 8.4.150 NMS 原地改写共享 numpy 缓冲（`nms_and_scale` 已
+   加 `.clone()`，根因与证据见三端对照记录 8.2）。
+2. **视频评价 v2**：dets/tracks 拆分（tracks 仅有效身份、RQ2 v1 字段）、
+   双 count_curve、frame_status（11 帧 missing）、视频 SHA-256 指纹、
+   权重白名单核验；三模型全量跑完（B0 4272 / E0 14436 / E4a 10551 dets），
+   旧 v1 产物归档标注"track 返回框统计"。10 时点人工计数仍待人工回填。
+3. **RQ3↔RQ2 接口联调**：以黄 zone_metrics_v1 实际接口为准，硬性检查
+   （无负 ID/无重复对/timestamp_s 非全零/元数据整列一致）全 PASS；合成
+   用例 + 真实轨迹前 300 帧切片实际跑通 compute()，quality 全零。
+   RQ3 v2 轨迹输出与 RQ2 v1 兼容（详见 records/rq3_video_eval_v2_联调记录.md）。
+4. **工程收尾**：交付分支重建为单次 commit（无 .pyc）；报告绑定清单/权重/
+   ONNX/NPZ SHA-256 指纹；制品状态"可部署"→"获准上板验证"（INT8 唯一
+   例外保持"不可部署"）；模型加载入口白名单+SHA-256 核验已内置
+   （`WEIGHT_WHITELIST`，INT8/960 禁自动加载）。
+
+待办（交接）：PR #9 合并后从最新 main 建 `rq3/board-integration` 分支
+（板端集成，待板子到位）；与夏/黄确认视频及轨迹产物授权共享范围；
+陈侧采购检查点 2026-12-05 前需下单。
