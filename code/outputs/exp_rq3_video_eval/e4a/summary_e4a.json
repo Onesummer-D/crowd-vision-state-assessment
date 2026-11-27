@@ -1,0 +1,33 @@
+{
+ "model": "E4a",
+ "weights": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_e4a_formal_yolov8n_sgd_b8_mix\\weights\\best.pt",
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "n_frames": 1313,
+ "fps": 30.00738186164609,
+ "imgsz": 1280,
+ "conf": 0.25,
+ "nms_iou": 0.7,
+ "max_det": 300,
+ "classes_filter": null,
+ "total_dets": 10551,
+ "mean_dets_per_frame": 8.036,
+ "n_tracks": 425,
+ "n_short_lived_tracks_lt15": 205,
+ "track_break_gaps_gt1": 2054,
+ "id_switch_candidates": [
+  {
+   "old_track": 869,
+   "old_last_frame": 801,
+   "new_track": 1601,
+   "new_first_frame": 803
+  },
+  {
+   "old_track": 2559,
+   "old_last_frame": 1104,
+   "new_track": 2597,
+   "new_first_frame": 1106
+  }
+ ],
+ "infer_ms_per_frame_mean": 38.32,
+ "disclaimer": "无轨迹真值：上述轨迹数/断裂/疑似ID切换均为启发式候选，不构成标准 MOT 指标评价；计数曲线对人工时点比较用。"
+}

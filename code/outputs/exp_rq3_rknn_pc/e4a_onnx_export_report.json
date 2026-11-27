@@ -1,0 +1,19 @@
+{
+ "model": "E4a",
+ "source_pt": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_e4a_formal_yolov8n_sgd_b8_mix\\weights\\best.pt",
+ "source_pt_sha256": "5340c3a92709417aee548d0d683fe054c9cd091efebe765e9e64f6813f2075af",
+ "onnx": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\outputs\\exp_rq3_rknn_pc\\e4a_best_1280.onnx",
+ "onnx_sha256": "365b6ac62412b2532cadf75909c6e1711f73e4ac2941b3029e0631e9f7e7804f",
+ "export": {
+  "imgsz": 1280,
+  "opset": 17,
+  "simplify": true,
+  "dynamic": false
+ },
+ "consistency": {
+  "mean_abs": 2.3028376008191234e-05,
+  "max_abs": 0.0010986328125,
+  "max_rel": 0.0617892933323802,
+  "passed": true
+ }
+}

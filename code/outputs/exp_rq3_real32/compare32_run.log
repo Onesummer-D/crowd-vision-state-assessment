@@ -1,0 +1,51 @@
+清单硬校验通过：32 张
+[1/32] 1000 pt=11 onnx=11/12 rknn=11/12
+[2/32] 9590 pt=8 onnx=7/9 rknn=7/9
+[3/32] 9891 pt=1 onnx=1/1 rknn=1/1
+[4/32] 12280 pt=1 onnx=1/1 rknn=1/1
+[5/32] 16451 pt=1 onnx=1/1 rknn=1/1
+[6/32] 17627 pt=3 onnx=3/3 rknn=3/3
+[7/32] 19924 pt=3 onnx=2/3 rknn=3/4
+[8/32] 25393 pt=3 onnx=3/3 rknn=3/3
+[9/32] 273271,135a5000d155754b pt=3 onnx=3/3 rknn=3/3
+[10/32] 284193,5da70006d97dd6b pt=13 onnx=12/13 rknn=12/13
+[11/32] 273275,1226d2000a659ea2f pt=7 onnx=7/7 rknn=7/7
+[12/32] 273275,b922100060dd45b7 pt=14 onnx=14/15 rknn=14/15
+[13/32] 283081,14743000074b63e8 pt=11 onnx=10/12 rknn=10/12
+[14/32] 273278,12f26e000855247b5 pt=12 onnx=12/12 rknn=12/12
+[15/32] 283554,325aa0002082efff pt=11 onnx=11/11 rknn=11/11
+[16/32] 273278,3c4490000721c7e9 pt=13 onnx=13/13 rknn=13/13
+[17/32] 273278,119a8c00081dee15f pt=16 onnx=16/16 rknn=16/16
+[18/32] 283991,194e4000d5dd8ea1 pt=27 onnx=25/27 rknn=25/27
+[19/32] 273275,b9240004476889b pt=29 onnx=27/27 rknn=27/27
+[20/32] 283991,1b975000add88ce2 pt=23 onnx=23/23 rknn=23/23
+[21/32] 273275,103ab10002ef83676 pt=31 onnx=31/31 rknn=31/31
+[22/32] 273275,574200069ffdea6 pt=36 onnx=35/36 rknn=36/37
+[23/32] 273275,3d30500034be6903 pt=44 onnx=44/44 rknn=44/45
+[24/32] 282555,982b2000cedee6f0 pt=172 onnx=172/173 rknn=172/173
+[25/32] 283081,494700059ff7793 pt=23 onnx=22/22 rknn=22/22
+[26/32] 283554,23c700000f7db4cb pt=9 onnx=9/10 rknn=9/10
+[27/32] 283081,383a000242080f0 pt=13 onnx=12/12 rknn=12/12
+[28/32] 283081,147d3000719e6457 pt=17 onnx=16/18 rknn=16/18
+[29/32] 273278,80a2100012bd0ffa pt=11 onnx=10/12 rknn=10/12
+[30/32] 282555,131b6000bca4e3fb pt=25 onnx=22/23 rknn=22/23
+[31/32] 284193,3c100073c78e31 pt=24 onnx=24/24 rknn=24/24
+[32/32] 283647,59d3000fea34ec3 pt=48 onnx=43/46 rknn=43/46
+Traceback (most recent call last):
+  File "D:\Onesummer_D\Learning\Competitons\DaChuang\code\scripts\rq3_ref_compare32.py", line 215, in <module>
+    main()
+    ~~~~^^
+  File "D:\Onesummer_D\Learning\Competitons\DaChuang\code\scripts\rq3_ref_compare32.py", line 208, in main
+    rp.write_text(json.dumps(report, ensure_ascii=False, indent=1),
+                  ~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\Deng\AppData\Local\Python\pythoncore-3.13-64\Lib\json\__init__.py", line 242, in dumps
+    **kw).encode(obj)
+          ~~~~~~^^^^^
+  File "C:\Users\Deng\AppData\Local\Python\pythoncore-3.13-64\Lib\json\encoder.py", line 202, in encode
+    chunks = self.iterencode(o, _one_shot=True)
+  File "C:\Users\Deng\AppData\Local\Python\pythoncore-3.13-64\Lib\json\encoder.py", line 263, in iterencode
+    return _iterencode(o, 0)
+  File "C:\Users\Deng\AppData\Local\Python\pythoncore-3.13-64\Lib\json\encoder.py", line 182, in default
+    raise TypeError(f'Object of type {o.__class__.__name__} '
+                    f'is not JSON serializable')
+TypeError: Object of type float32 is not JSON serializable
