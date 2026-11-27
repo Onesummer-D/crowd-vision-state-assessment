@@ -1,0 +1,85 @@
+{
+ "version": "v1-synth-20261125",
+ "source": "synthetic",
+ "camera_id": "cam_synth_01",
+ "image_size": {
+  "width": 200,
+  "height": 100
+ },
+ "coordinate_system": "image_px_top_left_y_down",
+ "gcp": [
+  {
+   "image": [
+    0,
+    0
+   ],
+   "ground": [
+    -5.0,
+    0.0
+   ]
+  },
+  {
+   "image": [
+    200,
+    0
+   ],
+   "ground": [
+    5.0,
+    0.0
+   ]
+  },
+  {
+   "image": [
+    200,
+    100
+   ],
+   "ground": [
+    5.0,
+    5.0
+   ]
+  },
+  {
+   "image": [
+    0,
+    100
+   ],
+   "ground": [
+    -5.0,
+    5.0
+   ]
+  }
+ ],
+ "homography": [
+  [
+   0.05,
+   0.0,
+   -5.0
+  ],
+  [
+   0.0,
+   0.05,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   0.0
+  ]
+ ],
+ "homography_direction": "image_to_ground",
+ "verification": [
+  {
+   "image": [
+    100,
+    50
+   ],
+   "ground": [
+    0.0,
+    2.5
+   ],
+   "error_m": 0.0
+  }
+ ],
+ "valid": true,
+ "invalid_reason": null
+}

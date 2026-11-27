@@ -1,0 +1,45 @@
+{
+ "zones": [
+  "A"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "max_occupancy": 1,
+   "mean_occupancy_valid_frames": 1.0,
+   "area_px2": 400.0,
+   "area_m2": null,
+   "peak_density_per_m2": null,
+   "frames_valid": 2
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 2,
+   "dwell_s": 0.2,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 1,
+   "enter_class": "appearance",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "calibration_valid": true,
+  "calibration_binding_mismatch": true,
+  "calibration_binding_mismatch_reasons": [
+   "数据未声明 camera_id（轨迹列或区域文件），绑定无法验证",
+   "轨迹未声明 image_width/image_height，分辨率绑定无法验证",
+   "数据未声明 coordinate_system，坐标系绑定无法验证"
+  ]
+ }
+}

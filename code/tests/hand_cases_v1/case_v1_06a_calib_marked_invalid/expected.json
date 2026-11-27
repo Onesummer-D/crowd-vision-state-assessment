@@ -1,0 +1,47 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1,
+   1
+  ],
+  "B": [
+   0,
+   0,
+   0
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "max_occupancy": 1,
+   "mean_occupancy_valid_frames": 1.0,
+   "area_m2": null,
+   "peak_density_per_m2": null
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 3,
+   "dwell_s": 0.3,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 2,
+   "enter_class": "appearance",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "calibration_valid": false,
+  "calibration_invalid_reason": "重投影误差超标（合成示例）"
+ }
+}

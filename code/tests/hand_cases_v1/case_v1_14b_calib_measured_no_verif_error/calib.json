@@ -1,0 +1,41 @@
+{
+ "version": "v1-measured-x",
+ "source": "measured",
+ "valid": true,
+ "camera_id": "cam01",
+ "image_size": {
+  "width": 200,
+  "height": 100
+ },
+ "coordinate_system": "image_px_top_left_y_down",
+ "homography": [
+  [
+   0.05,
+   0.0,
+   -5.0
+  ],
+  [
+   0.0,
+   0.05,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   1.0
+  ]
+ ],
+ "homography_direction": "image_to_ground",
+ "verification": [
+  {
+   "image": [
+    100,
+    50
+   ],
+   "ground": [
+    0.0,
+    2.5
+   ]
+  }
+ ]
+}

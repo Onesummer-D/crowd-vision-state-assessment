@@ -1,0 +1,44 @@
+{
+ "version": "v1-synth-sign",
+ "source": "synthetic",
+ "camera_id": "cam_synth_01",
+ "image_size": {
+  "width": 200,
+  "height": 100
+ },
+ "coordinate_system": "image_px_top_left_y_down",
+ "gcp": [],
+ "homography": [
+  [
+   1.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.0,
+   1.0,
+   0.0
+  ],
+  [
+   1.0,
+   0.0,
+   -100.0
+  ]
+ ],
+ "homography_direction": "image_to_ground",
+ "verification": [
+  {
+   "image": [
+    150,
+    50
+   ],
+   "ground": [
+    3.0,
+    0.5
+   ],
+   "error_m": 0.0
+  }
+ ],
+ "valid": true,
+ "invalid_reason": null
+}

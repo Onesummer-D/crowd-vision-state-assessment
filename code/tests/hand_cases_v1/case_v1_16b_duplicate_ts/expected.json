@@ -1,0 +1,44 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1,
+   1
+  ],
+  "B": [
+   0,
+   0,
+   0
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "max_occupancy": 1
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 3,
+   "dwell_s": 0.2,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 2,
+   "enter_class": "appearance",
+   "exit_class": "disappearance",
+   "dwell_status": "estimated"
+  }
+ ],
+ "quality": {
+  "observations_duplicate_ts": 1,
+  "dwell_fallback_fps_segments": 0
+ }
+}

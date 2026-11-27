@@ -1,0 +1,44 @@
+{
+ "version": "v1-synth-scale",
+ "source": "synthetic",
+ "camera_id": "cam_synth_01",
+ "image_size": {
+  "width": 200,
+  "height": 100
+ },
+ "coordinate_system": "image_px_top_left_y_down",
+ "gcp": [],
+ "homography": [
+  [
+   1e-08,
+   0.0,
+   2e-08
+  ],
+  [
+   0.0,
+   1e-08,
+   0.0
+  ],
+  [
+   1e-08,
+   0.0,
+   1e-08
+  ]
+ ],
+ "homography_direction": "image_to_ground",
+ "verification": [
+  {
+   "image": [
+    10,
+    10
+   ],
+   "ground": [
+    1.0909090909090908,
+    0.9090909090909091
+   ],
+   "error_m": 0.0
+  }
+ ],
+ "valid": true,
+ "invalid_reason": null
+}

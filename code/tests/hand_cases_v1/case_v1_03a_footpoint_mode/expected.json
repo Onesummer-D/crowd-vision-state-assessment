@@ -1,0 +1,62 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "B": [
+   1,
+   1,
+   1,
+   1
+  ]
+ },
+ "zone_summary": {
+  "B": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "enter_appearance": 1,
+   "exit_disappearance": 1,
+   "area_m2": 25.0,
+   "peak_density_per_m2": 0.04,
+   "area_px2": 10000.0,
+   "max_occupancy": 1
+  },
+  "A": {
+   "area_m2": 25.0,
+   "peak_density_per_m2": 0.0
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "B",
+   "frames_in_zone": 4,
+   "dwell_s": 0.4,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 3,
+   "enter_class": "appearance",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "position_mode": "footpoint",
+  "truncated_box_observations": 1,
+  "calibration_valid": true,
+  "calibration_invalid_reason": null,
+  "zones_mode": "formal",
+  "overlapped_zones_debug": [],
+  "segments_total": 1,
+  "enter_appearance": 1,
+  "exit_disappearance": 1
+ }
+}

@@ -1,0 +1,70 @@
+{
+ "zones": [
+  "A",
+  "B"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1,
+   1,
+   1,
+   0
+  ],
+  "B": [
+   0,
+   0,
+   0,
+   1
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "enter_appearance": 1,
+   "exit_confirmed": 1
+  },
+  "B": {
+   "enter_events": 1,
+   "exit_events": 1,
+   "enter_confirmed": 1,
+   "exit_disappearance": 1
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 3,
+   "dwell_s": 0.3,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 2,
+   "enter_class": "appearance",
+   "exit_class": "confirmed",
+   "dwell_status": "lower_bound"
+  },
+  {
+   "track_id": 1,
+   "zone": "B",
+   "frames_in_zone": 1,
+   "dwell_s": 0.1,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 3,
+   "seg_end_frame": 3,
+   "enter_class": "confirmed",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "position_mode": "center",
+  "truncated_box_observations": 0,
+  "calibration_valid": false,
+  "calibration_invalid_reason": "no_calibration",
+  "zones_mode": "formal"
+ },
+ "position_mode": "center"
+}
