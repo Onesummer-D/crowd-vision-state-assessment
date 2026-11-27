@@ -575,11 +575,24 @@ def load_calibration(path):
 def load_tracks(path):
     """tracks CSV 必需列：frame_id, timestamp_s, track_id, x1..y2, conf。
     可选绑定元数据列（正式实测标定绑定校验用）：camera_id, image_width,
-    image_height, coordinate_system——**逐行校验整列一致**，不一致显式拒绝。"""
+    image_height, coordinate_system——**逐行校验整列一致**，不一致显式拒绝。
+
+    接口契约硬校验（docs/RQ2_RQ3轨迹数据接口契约.md，RQ2-RQ3 联调整改）：
+    - `timestamp_s` 列必须存在——RQ3 生产端旧字段名 `ts` 与本接口不兼容，
+      缺列静默置 0 会导致全部时间戳重复/失真（速度、停留不可评估）；
+    - track_id 必须为非负整数：ByteTrack 未分配身份的哨兵值 -1 禁止写入轨迹
+      （否则全部 -1 观测跨帧拼成伪轨迹，污染停留与事件）；
+    - frame_id 必须为非负整数。"""
     rows = []
     meta = {}
     with open(path, encoding="utf-8") as f:
-        for i, r in enumerate(csv.DictReader(f)):
+        reader = csv.DictReader(f)
+        if reader.fieldnames is None or "timestamp_s" not in reader.fieldnames:
+            raise ValueError(
+                "轨迹 CSV 缺少必需列 timestamp_s（生产端字段 ts 不兼容；"
+                "缺列曾导致全部时间戳被静默置 0）。"
+                "见 docs/RQ2_RQ3轨迹数据接口契约.md")
+        for i, r in enumerate(reader):
             for k in ("camera_id", "image_width", "image_height",
                       "coordinate_system"):
                 v = r.get(k)
@@ -591,10 +604,19 @@ def load_tracks(path):
                     raise ValueError(
                         f"轨迹绑定元数据列 {k} 整列不一致: 首行={meta[k]!r} "
                         f"第{i + 1}行={v!r}（禁止以首行掩盖冲突）")
+            tid = int(r["track_id"])
+            fi = int(r["frame_id"])
+            if tid < 0:
+                raise ValueError(
+                    f"轨迹 CSV 第{i + 1}行: 非法 track_id {tid}"
+                    f"（ByteTrack 未分配身份哨兵 -1 不得写入轨迹文件；"
+                    f"未确认身份的检出应丢弃或修正跟踪后输出）")
+            if fi < 0:
+                raise ValueError(f"轨迹 CSV 第{i + 1}行: 非法 frame_id {fi}")
             rows.append({
-                "frame_id": int(r["frame_id"]),
-                "timestamp_s": float(r.get("timestamp_s", 0)),
-                "track_id": int(r["track_id"]),
+                "frame_id": fi,
+                "timestamp_s": float(r["timestamp_s"]),
+                "track_id": tid,
                 "x1": float(r["x1"]), "y1": float(r["y1"]),
                 "x2": float(r["x2"]), "y2": float(r["y2"]),
                 "conf": float(r.get("conf", 0)),

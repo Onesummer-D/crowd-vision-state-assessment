@@ -1,0 +1,296 @@
+# -*- coding: utf-8 -*-
+"""RQ2-RQ3 轨迹数据接口契约测试（消费端联调，2026-11-27）。
+
+背景：RQ3 生产端（code/scripts/rq3_video_eval.py，PR #9）输出轨迹 CSV 字段为
+frame_id, track_id, x1, y1, x2, y2, conf, ts, quality_status；
+RQ2 消费端（zone_metrics_v1.load_tracks）要求 frame_id, timestamp_s, track_id,
+x1..y2, conf（+可选绑定元数据列 camera_id/image_width/image_height/
+coordinate_system）。差异详情见 docs/RQ2_RQ3轨迹数据接口契约.md。
+
+覆盖（接口联调任务 §三）：
+1. 生产端旧字段名 ts 被拒绝（修复前会静默置 0，全部时间戳失真）；
+2. 缺 timestamp_s 列被拒绝；
+3. ByteTrack 未分配身份哨兵 track_id=-1 被拒绝（否则会拼成跨帧伪轨迹）；
+4. 负 frame_id 被拒绝；
+5. 正常连续运动轨迹的消费（区域归属/占用/停留/物理指标）；
+6. 区域跨界 → confirmed 进出事件分类；
+7. 重复/倒序时间戳 → 质量计数与 dwell_status 降级；
+8. 同帧重复身份 → 保留首条并计数；
+9. 有效空场与缺失帧 → 真实零值与 None 区分；
+10. 分辨率/坐标绑定不匹配 → 物理指标 None、计数不受影响。
+
+纯标准库，CPU 可跑。用法（仓库根目录）：
+    python code/tests/test_rq2_rq3_contract.py
+"""
+import csv
+import io
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "scripts"))
+import zone_metrics_v1 as zm  # noqa: E402
+
+FPS = 10.0
+
+# RQ3 生产端整改后应声明的绑定元数据（cam01，200×100，y-down 图像坐标系）
+BIND = {"camera_id": "cam01", "image_width": "200", "image_height": "100",
+        "coordinate_system": "image_px_top_left_y_down"}
+
+ZONES_AB = [
+    {"name": "A", "x1": 0, "y1": 0, "x2": 100, "y2": 100},
+    {"name": "B", "x1": 100, "y1": 0, "x2": 200, "y2": 100},
+]
+
+CALIB_OK = {
+    "version": "v1-synthetic-rq3-contract", "source": "synthetic",
+    "valid": True, "camera_id": "cam01",
+    "image_size": {"width": 200, "height": 100},
+    "coordinate_system": "image_px_top_left_y_down",
+    "gcp": [{"image": [0, 0], "ground": [-5.0, 0.0]},
+            {"image": [200, 0], "ground": [5.0, 0.0]},
+            {"image": [200, 100], "ground": [5.0, 5.0]},
+            {"image": [0, 100], "ground": [-5.0, 5.0]}],
+    "homography": [[0.05, 0.0, -5.0], [0.0, 0.05, 0.0], [0.0, 0.0, 1.0]],
+    "homography_direction": "image_to_ground",
+    "verification": [{"image": [100, 50], "ground": [0.0, 2.5],
+                      "error_m": 0.08}],
+    "invalid_reason": None,
+}
+
+
+def _write_case(d, tracks_csv, zones=ZONES_AB, calib=CALIB_OK,
+                frame_status=None):
+    (d / "tracks.csv").write_text(tracks_csv, encoding="utf-8")
+    (d / "zones.json").write_text(json.dumps(zones, ensure_ascii=False),
+                                  encoding="utf-8")
+    if calib is not None:
+        (d / "calib.json").write_text(json.dumps(calib, ensure_ascii=False,
+                                                 indent=1), encoding="utf-8")
+    if frame_status is not None:
+        (d / "frame_status.csv").write_text(frame_status, encoding="utf-8")
+    return d
+
+
+def _tracks_csv(rows, header=("frame_id", "timestamp_s", "track_id",
+                              "x1", "y1", "x2", "y2", "conf"),
+                bind=True):
+    buf = io.StringIO()
+    cols = list(header) + (list(BIND) if bind else [])
+    w = csv.writer(buf)
+    w.writerow(cols)
+    for r in rows:
+        w.writerow(list(r) + list(BIND.values()) if bind else r)
+    return buf.getvalue()
+
+
+def _consume(d, fps=FPS):
+    zones, zones_meta = zm.load_zones_v1(d / "zones.json")
+    tracks, track_meta = zm.load_tracks(d / "tracks.csv")
+    frame_status = zm.load_frame_status(d / "frame_status.csv"
+                                        if (d / "frame_status.csv").exists()
+                                        else None)
+    calib = zm.load_calibration(d / "calib.json") \
+        if (d / "calib.json").exists() else None
+    return zm.compute(tracks, zones, fps, frame_status=frame_status,
+                      calibration=calib, zones_meta=zones_meta,
+                      track_meta=track_meta)
+
+
+def _summary_of(summary_rows, zone):
+    for r in summary_rows:
+        if r[0] == zone:
+            return r
+    raise AssertionError(f"汇总缺少区域 {zone}")
+
+
+PASS = []
+FAIL = []
+
+
+def check(name, fn):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        FAIL.append(f"{name}: {type(e).__name__}: {e}")
+        print(f"[FAIL] {name}: {e}")
+    else:
+        PASS.append(name)
+        print(f"[PASS] {name}")
+
+
+# ---------- 1. 生产端旧字段名 ts 被拒绝 ----------
+def test_legacy_ts_header_rejected():
+    d = Path(tempfile.mkdtemp())
+    csv_text = ("frame_id,track_id,x1,y1,x2,y2,conf,ts,quality_status\n"
+                "0,1,40,30,60,50,0.9,0.0,ok\n")
+    _write_case(d, csv_text)
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError as e:
+        assert "timestamp_s" in str(e), f"错误信息未指明 timestamp_s: {e}"
+    else:
+        raise AssertionError("旧字段名 ts 未被拒绝（静默置 0 缺陷回归）")
+
+
+# ---------- 2. 缺 timestamp_s 列被拒绝 ----------
+def test_missing_ts_column_rejected():
+    d = Path(tempfile.mkdtemp())
+    csv_text = ("frame_id,track_id,x1,y1,x2,y2,conf\n"
+                "0,1,40,30,60,50,0.9\n")
+    _write_case(d, csv_text)
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("缺 timestamp_s 列未被拒绝")
+
+
+# ---------- 3. ByteTrack 哨兵 track_id=-1 被拒绝 ----------
+def test_negative_track_id_rejected():
+    d = Path(tempfile.mkdtemp())
+    rows = [(0, 0.0, -1, 40, 30, 60, 50, 0.9),
+            (1, 0.1, -1, 41, 30, 61, 50, 0.9)]
+    _write_case(d, _tracks_csv(rows))
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError as e:
+        assert "-1" in str(e), f"错误信息未指明哨兵值: {e}"
+    else:
+        raise AssertionError("track_id=-1 未被拒绝（会拼成跨帧伪轨迹）")
+
+
+# ---------- 4. 负 frame_id 被拒绝 ----------
+def test_negative_frame_id_rejected():
+    d = Path(tempfile.mkdtemp())
+    rows = [(-1, 0.0, 1, 40, 30, 60, 50, 0.9)]
+    _write_case(d, _tracks_csv(rows))
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("负 frame_id 未被拒绝")
+
+
+# ---------- 5. 正常连续运动轨迹消费 ----------
+def test_normal_motion_consumption():
+    d = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40 + f, 30, 60 + f, 50, 0.9) for f in range(10)]
+    _write_case(d, _tracks_csv(rows))
+    frame_rows, track_rows, summary_rows, zone_names, quality, _ = _consume(d)
+    s = _summary_of(summary_rows, "A")
+    assert s[13] == 1 and s[14] == 1.0, f"A 区占用异常: {s}"
+    assert s[17] == 25.0, f"A 区物理面积异常: {s[17]}"   # 100×100 px × 0.05² = 25 m²
+    assert s[18] == 0.04, f"A 区物理密度异常: {s[18]}"  # 1 人 / 25 m²
+    tr = track_rows[0]
+    assert tr[1] == "A" and tr[8] == "appearance" and tr[9] == "disappearance"
+    assert tr[10] == "lower_bound" and abs(tr[3] - 1.0) < 1e-9, f"停留: {tr}"
+    assert quality["calibration_binding_mismatch"] is False
+    assert quality["dropped_duplicate_rows"] == 0
+
+
+# ---------- 6. 区域跨界 → confirmed 事件 ----------
+def test_zone_crossing_confirmed():
+    d = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40 + 6 * f, 30, 60 + 6 * f, 50, 0.9)
+            for f in range(20)]     # 帧 9→10 底边中心 x=100 跨界 A→B（边界包容归 A）
+    _write_case(d, _tracks_csv(rows))
+    _, track_rows, summary_rows, _, quality, _ = _consume(d)
+    sa = _summary_of(summary_rows, "A")
+    sb = _summary_of(summary_rows, "B")
+    assert sa[9] == 1, f"A 区 exit_confirmed: {sa}"      # 索引 9 = exit_confirmed
+    assert sb[5] == 1, f"B 区 enter_confirmed: {sb}"     # 索引 5 = enter_confirmed
+    assert sb[6] == 0, f"B 区不应有 appearance 进入: {sb}"
+    assert sa[6] == 1, "A 区段首 appearance（轨迹起点在 A）"
+    assert quality["exit_confirmed"] == 1
+    assert quality["enter_confirmed"] == 1
+
+
+# ---------- 7. 重复/倒序时间戳 → 质量计数与降级 ----------
+def test_anomalous_timestamps():
+    d = Path(tempfile.mkdtemp())
+    ts = [0.0, 0.1, 0.1, 0.2, 0.15, 0.4, 0.5, 0.6, 0.7, 0.8]  # dup@2, 倒序@4
+    rows = [(f, ts[f], 1, 40, 30, 60, 50, 0.9) for f in range(10)]
+    _write_case(d, _tracks_csv(rows))
+    _, track_rows, _, _, quality, _ = _consume(d)
+    assert quality["observations_duplicate_ts"] == 1, quality
+    assert quality["observations_out_of_order_ts"] == 1, quality
+    # 段含异常 ts 帧 → dwell_status 降级 estimated
+    assert track_rows[0][10] == "estimated", track_rows[0]
+
+
+# ---------- 8. 同帧重复身份 → 保留首条并计数 ----------
+def test_same_frame_duplicate_identity():
+    d = Path(tempfile.mkdtemp())
+    rows = [(0, 0.0, 1, 40, 30, 60, 50, 0.9),
+            (0, 0.0, 1, 45, 30, 65, 50, 0.8),   # 同 (tid, frame) 重复
+            (1, 0.1, 1, 42, 30, 62, 50, 0.9)]
+    _write_case(d, _tracks_csv(rows))
+    _, _, summary_rows, _, quality, _ = _consume(d)
+    assert quality["dropped_duplicate_rows"] == 1, quality
+    assert _summary_of(summary_rows, "A")[13] == 1, "重复身份不得重复计数"
+
+
+# ---------- 9. 有效空场与缺失帧 ----------
+def test_empty_scene_and_missing_frames():
+    d = Path(tempfile.mkdtemp())
+    fs = "frame_id,status\n" + "\n".join(
+        ["0,valid", "1,missing", "2,invalid"] +
+        [f"{i},valid" for i in range(3, 20)]) + "\n"
+    _write_case(d, _tracks_csv([], bind=False), frame_status=fs)
+    frame_rows, _, summary_rows, _, quality, _ = _consume(d)
+    sa = _summary_of(summary_rows, "A")
+    assert sa[13] == 0 and sa[14] == 0.0, f"真实空场应为真实零值: {sa}"
+    assert sa[18] == 0.0, "真实空场物理密度应为 0.0（非 None）"
+    assert sa[19] == 18 and sa[20] == 1 and sa[21] == 1, f"帧统计: {sa}"
+    # 全窗口无效 → None（与真实零值区分）
+    d2 = Path(tempfile.mkdtemp())
+    fs2 = "frame_id,status\n" + "\n".join(f"{i},invalid" for i in range(20)) + "\n"
+    _write_case(d2, _tracks_csv([], bind=False), frame_status=fs2)
+    _, _, s2, _, _, _ = _consume(d2)
+    sa2 = _summary_of(s2, "A")
+    assert sa2[13] is None and sa2[14] is None and sa2[18] is None, \
+        f"全无效应输出 None: {sa2}"
+
+
+# ---------- 10. 分辨率绑定不匹配 → 物理 None、计数不受影响 ----------
+def test_binding_resolution_mismatch():
+    d = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40, 30, 60, 50, 0.9) for f in range(10)]
+    # 轨迹声明 400×100，与实测标定 200×100 不一致，且无缩放声明
+    bad_bind = dict(BIND, image_width="400")
+    calib_measured = dict(CALIB_OK, source="measured",
+                          version="v1-measured-rq3-contract")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["frame_id", "timestamp_s", "track_id", "x1", "y1", "x2", "y2",
+                "conf"] + list(bad_bind))
+    for r in rows:
+        w.writerow(list(r) + list(bad_bind.values()))
+    _write_case(d, buf.getvalue(), calib=calib_measured)
+    _, _, summary_rows, _, quality, _ = _consume(d)
+    sa = _summary_of(summary_rows, "A")
+    assert sa[13] == 1, "人数计数不受影响"
+    assert sa[17] is None and sa[18] is None, \
+        f"绑定不匹配物理指标应为 None: area={sa[17]} dens={sa[18]}"
+    assert quality["calibration_binding_mismatch"] is True
+
+
+def main():
+    tests = [v for k, v in sorted(globals().items())
+             if k.startswith("test_") and callable(v)]
+    for t in tests:
+        check(t.__name__, t)
+    print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
+    if FAIL:
+        sys.exit(1)
+    print("ALL PASS")
+
+
+if __name__ == "__main__":
+    main()
