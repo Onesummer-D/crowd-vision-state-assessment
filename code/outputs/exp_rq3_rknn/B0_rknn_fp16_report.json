@@ -1,0 +1,186 @@
+{
+ "model": "B0",
+ "onnx": "outputs/exp_rq3_rknn_pc/b0_1280.onnx",
+ "contract": {
+  "imgsz": 1280,
+  "color": "BGR(NHWC uint8)",
+  "normalize": "mean=0 std=255",
+  "letterbox_fill": 114,
+  "output_layout": "(1,84,8400)->(8400,84)",
+  "conf": 0.25,
+  "iou_nms": 0.45
+ },
+ "runtime": "simulator(非真实NPU)",
+ "steps": [
+  {
+   "step": "config",
+   "ok": true,
+   "mean": 0,
+   "std": 255,
+   "platform": "rk3588"
+  },
+  {
+   "step": "load_onnx",
+   "ok": true
+  },
+  {
+   "step": "build_fp16",
+   "ok": true,
+   "quantization": false
+  },
+  {
+   "step": "export",
+   "ok": true,
+   "path": "/mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code/outputs/exp_rq3_rknn/B0_fp16.rknn",
+   "bytes": 10234617
+  },
+  {
+   "step": "init_runtime",
+   "ok": true,
+   "note": "x86 模拟器，不代表真实 NPU 精度/速度"
+  },
+  {
+   "step": "consistency",
+   "ok": true,
+   "passed": true,
+   "box_rel_mean": 0.001885,
+   "cls_max_abs": 0.02108,
+   "flips": 0,
+   "count_match": 8,
+   "pairs_all_matched": true
+  }
+ ],
+ "consistency": {
+  "per_image": [
+   {
+    "mean_abs": 0.008251895026415755,
+    "max_abs": 4.1207275390625,
+    "box_rel_mean": 0.0018310408104475573,
+    "cls_max_abs(score≥0.1区)": 0.007724285125732422,
+    "cls_max_abs(全锚点,仅记录)": 0.007724285125732422,
+    "decision_flips@0.25": 0,
+    "det_pairs": 12,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0007542967796325684
+   },
+   {
+    "mean_abs": 0.008720974073018837,
+    "max_abs": 6.2781982421875,
+    "box_rel_mean": 0.0017762477881217602,
+    "cls_max_abs(score≥0.1区)": 0.004232555627822876,
+    "cls_max_abs(全锚点,仅记录)": 0.0062705278396606445,
+    "decision_flips@0.25": 0,
+    "det_pairs": 5,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0005066394805908203
+   },
+   {
+    "mean_abs": 0.008630891580614019,
+    "max_abs": 10.08843994140625,
+    "box_rel_mean": 0.0016751120502865775,
+    "cls_max_abs(score≥0.1区)": 0.021082282066345215,
+    "cls_max_abs(全锚点,仅记录)": 0.021082282066345215,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00014990568161010742
+   },
+   {
+    "mean_abs": 0.009106857184734609,
+    "max_abs": 7.531951904296875,
+    "box_rel_mean": 0.0019869555324216535,
+    "cls_max_abs(score≥0.1区)": 0.0016488432884216309,
+    "cls_max_abs(全锚点,仅记录)": 0.0034657716751098633,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.000171661376953125
+   },
+   {
+    "mean_abs": 0.008299038159785594,
+    "max_abs": 5.10369873046875,
+    "box_rel_mean": 0.002297452475652262,
+    "cls_max_abs(score≥0.1区)": 0.0033612847328186035,
+    "cls_max_abs(全锚点,仅记录)": 0.0035014748573303223,
+    "decision_flips@0.25": 0,
+    "det_pairs": 1,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 2.2232532501220703e-05
+   },
+   {
+    "mean_abs": 0.008371890306265818,
+    "max_abs": 5.64715576171875,
+    "box_rel_mean": 0.0020630820426944026,
+    "cls_max_abs(score≥0.1区)": 0.0010073184967041016,
+    "cls_max_abs(全锚点,仅记录)": 0.002956092357635498,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.0002377033233642578
+   },
+   {
+    "mean_abs": 0.008897614347655538,
+    "max_abs": 8.192047119140625,
+    "box_rel_mean": 0.001616677232946763,
+    "cls_max_abs(score≥0.1区)": 0.0053122639656066895,
+    "cls_max_abs(全锚点,仅记录)": 0.0053122639656066895,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00026023387908935547
+   },
+   {
+    "mean_abs": 0.008339993632968744,
+    "max_abs": 5.241363525390625,
+    "box_rel_mean": 0.001830491600318274,
+    "cls_max_abs(score≥0.1区)": 0.013754993677139282,
+    "cls_max_abs(全锚点,仅记录)": 0.013754993677139282,
+    "decision_flips@0.25": 0,
+    "det_pairs": 2,
+    "unmatched_rknn": 0,
+    "unmatched_onnx": 0,
+    "pair_score_diff_max": 0.00017601251602172852
+   }
+  ],
+  "output_channels": 84,
+  "box_rel_mean(平均)": 0.0018846324416111563,
+  "cls_max_abs(score≥0.1区)": 0.021082282066345215,
+  "cls_max_abs(全锚点,仅记录)": 0.021082282066345215,
+  "decision_flips@0.25(合计,仅记录)": 0,
+  "det_count_match": "8/8",
+  "det_pairs_all_matched": true,
+  "pair_score_diff_max": 0.0007542967796325684,
+  "passed": true,
+  "tolerance": "FP16模拟器口径（主判据=最终检出等价）：NMS后检出数一致 且 IoU≥0.5贪心配对全部成功 且 配对分数差<0.01 且 框回归相对mean<1e-2；cls分数区/全锚点max与原始锚点翻转均为记录项（B0仅统计person通道；E0个案证实阈下重复锚点的分数噪声不影响最终检出）"
+ },
+ "det_counts": {
+  "rknn": [
+   12,
+   5,
+   2,
+   1,
+   1,
+   2,
+   2,
+   2
+  ],
+  "onnx": [
+   12,
+   5,
+   2,
+   1,
+   1,
+   2,
+   2,
+   2
+  ]
+ },
+ "status": "PASS"
+}

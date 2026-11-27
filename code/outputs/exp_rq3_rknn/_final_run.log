@@ -1,0 +1,4 @@
+usage: rq3_rknn_convert.py [-h] --onnx ONNX --model-name MODEL_NAME
+                           [--img-root IMG_ROOT]
+                           [--person-channel PERSON_CHANNEL]
+rq3_rknn_convert.py: error: argument --onnx: expected one argument

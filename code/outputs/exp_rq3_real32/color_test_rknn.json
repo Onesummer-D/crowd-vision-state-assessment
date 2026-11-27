@@ -1,0 +1,19 @@
+{
+ "leg": "rknn",
+ "image": "/mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code/outputs/exp_rq3_real32/asymmetric_color.png",
+ "imgsz": 1280,
+ "correct": {
+  "rknn_top1_cls_max": 0.004024505615234375,
+  "onnx_top1_cls_max": 0.004086703062057495,
+  "rknn_dets": [],
+  "onnx_dets": [],
+  "raw_cosine": 0.9999965252229721
+ },
+ "wrong": {
+  "rknn_top1_cls_max": 0.0028228759765625,
+  "onnx_top1_cls_max": 0.0027957558631896973,
+  "rknn_dets": [],
+  "onnx_dets": [],
+  "raw_cosine": 0.9999972846903347
+ }
+}

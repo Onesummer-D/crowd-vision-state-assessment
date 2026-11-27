@@ -66,5 +66,19 @@ jobs:
         run: python code/tests/test_e2_execution_cycle.py
       - name: RQ3 ONNX 契约合成测试（6 例：checker/契约字段/shape/有限性硬校验）
         run: python code/tests/test_rq3_onnx_contract.py
+      - name: RQ3 统一预处理合成回归（12 例：非对称颜色恰好一次/letterbox/清单与输出硬校验，PR #9 新增）
+        run: python code/tests/test_rq3_preprocess.py
       - name: E4-a 数据准备合成回归测试（19 例：转换边界/裁剪/隔离集合逻辑/确定性抽样）
         run: python code/tests/test_e4a_prep.py
+
+  rq3-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装 numpy/opencv-headless + ultralytics（8.4.150 parity 对象）
+        run: pip install numpy opencv-python-headless "ultralytics==8.4.150"
+      - name: RQ3 预处理与 ultralytics 8.4.150 letterbox parity（PR #9 新增）
+        run: python code/tests/test_rq3_preprocess.py
