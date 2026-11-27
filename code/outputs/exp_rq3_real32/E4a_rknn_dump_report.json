@@ -1,0 +1,53 @@
+{
+ "model": "E4a",
+ "onnx": "outputs/exp_rq3_rknn_pc/e4a_best_1280.onnx",
+ "contract": {
+  "imgsz": 1280,
+  "color": "RGB（唯一一次 BGR→RGB，rq3_preprocess）",
+  "normalize": "ONNX: /255 NCHW f32; RKNN: config mean=0 std=255",
+  "letterbox_fill": 114,
+  "output_layout": "(1,4+C,A)->(A,4+C)；E4a@1280=(1,5,33600)",
+  "conf": 0.25,
+  "iou_nms": 0.7,
+  "max_det": 300
+ },
+ "runtime": "simulator(非真实NPU)",
+ "steps": [
+  {
+   "step": "config",
+   "ok": true,
+   "mean": 0,
+   "std": 255,
+   "platform": "rk3588"
+  },
+  {
+   "step": "load_onnx",
+   "ok": true
+  },
+  {
+   "step": "build",
+   "ok": true,
+   "quantization": false,
+   "dataset": null
+  },
+  {
+   "step": "export",
+   "ok": true,
+   "path": "/mnt/d/Onesummer_D/Learning/Competitons/DaChuang/code/outputs/exp_rq3_rknn/E4a_fp16.rknn",
+   "bytes": 9926200
+  },
+  {
+   "step": "init_runtime",
+   "ok": true,
+   "note": "x86 模拟器，不代表真实 NPU 精度/速度"
+  },
+  {
+   "step": "dump",
+   "ok": true,
+   "path": "outputs/exp_rq3_real32/rknn_raw_32.npz",
+   "n_images": 32,
+   "bytes": 7953001
+  }
+ ],
+ "status": "DUMPED"
+}

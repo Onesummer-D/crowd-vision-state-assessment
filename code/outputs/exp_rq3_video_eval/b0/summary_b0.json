@@ -1,0 +1,22 @@
+{
+ "model": "B0",
+ "weights": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\code\\weights\\yolov8n.pt",
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "n_frames": 1313,
+ "fps": 30.00738186164609,
+ "imgsz": 1280,
+ "conf": 0.25,
+ "nms_iou": 0.7,
+ "max_det": 300,
+ "classes_filter": [
+  0
+ ],
+ "total_dets": 4272,
+ "mean_dets_per_frame": 3.254,
+ "n_tracks": 246,
+ "n_short_lived_tracks_lt15": 140,
+ "track_break_gaps_gt1": 931,
+ "id_switch_candidates": [],
+ "infer_ms_per_frame_mean": 38.05,
+ "disclaimer": "无轨迹真值：上述轨迹数/断裂/疑似ID切换均为启发式候选，不构成标准 MOT 指标评价；计数曲线对人工时点比较用。"
+}

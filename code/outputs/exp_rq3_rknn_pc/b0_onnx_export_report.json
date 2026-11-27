@@ -1,0 +1,20 @@
+{
+ "model": "B0",
+ "source_pt": "weights/yolov8n.pt",
+ "source_pt_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+ "onnx": "outputs\\exp_rq3_rknn_pc\\b0_1280.onnx",
+ "onnx_sha256": "5b379f84e2d402317f79e0e9bacf36395b1f1a436dbadb098a3d03af6c18d96a",
+ "export": {
+  "imgsz": 1280,
+  "opset": 17,
+  "simplify": true,
+  "dynamic": false
+ },
+ "consistency": {
+  "mean_abs": 1.5920771246363305e-06,
+  "max_abs": 0.00177001953125,
+  "max_rel": 0.1588265609883536,
+  "passed": true
+ },
+ "note": "80类输出头 (1,84,33600)，person=COCO类索引0"
+}

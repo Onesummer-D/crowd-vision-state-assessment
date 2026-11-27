@@ -1,0 +1,43 @@
+{
+ "model": "E0",
+ "onnx": "outputs/exp_rq3_rknn_pc/e0_best_1280.onnx",
+ "contract": {
+  "imgsz": 1280,
+  "color": "BGR(NHWC uint8)",
+  "normalize": "mean=0 std=255",
+  "letterbox_fill": 114,
+  "output_layout": "(1,84,8400)->(8400,84)",
+  "conf": 0.25,
+  "iou_nms": 0.45
+ },
+ "runtime": "simulator(非真实NPU)",
+ "steps": [
+  {
+   "step": "config",
+   "ok": true,
+   "mean": 0,
+   "std": 255,
+   "platform": "rk3588"
+  },
+  {
+   "step": "load_onnx",
+   "ok": true
+  },
+  {
+   "step": "build_fp16",
+   "ok": false
+  }
+ ],
+ "failed_stage": "build_fp16",
+ "error": "IndexError: list index out of range @ rknn.api.rules.conv._p_seperate_conv_rs_split (graph_optimizer.fuse_ops, rknn_base.build)，toolkit 以 ValueError 形式抛出",
+ "environment": {
+  "os": "WSL2 Ubuntu 26.04.1",
+  "python": "3.12.16",
+  "rknn-toolkit2": "2.5.0",
+  "torch": "2.2.0+cpu"
+ },
+ "analysis": "rknn-toolkit2 2.5.0 图优化器在 YOLOv8n@1280 导出图（opset17, simplify）的 separate-conv 规则上触发内部 IndexError，非模型/配置问题；处置：按兼容版本实查结果降级 2.3.2 重试（环境 rknn232），并给 build 加异常捕获落盘失败日志",
+ "status": "FAIL",
+ "upstream_issue": "airockchip/rknn-toolkit2#581：2.5.0 在 YOLOv8/YOLO11 全部目标平台(rk3562-rk3588)触发同一 IndexError；同一 ONNX 在 2.3.2 构建通过；与 simplify/config 无关；Ultralytics 官方 RKNN 导出亦钉住 rknn-toolkit2>=2.3.2,<2.5",
+ "resolution": "降级 rknn-toolkit2==2.3.2（WSL 环境 rknn232）重试；2.3.2 已知 Resize FP16 输出缺陷以上游为准，三端一致性对照将实测把关"
+}
