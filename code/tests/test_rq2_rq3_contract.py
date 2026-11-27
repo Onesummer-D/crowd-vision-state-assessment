@@ -17,7 +17,13 @@ coordinate_system）。差异详情见 docs/RQ2_RQ3轨迹数据接口契约.md�
 7. 重复/倒序时间戳 → 质量计数与 dwell_status 降级；
 8. 同帧重复身份 → 保留首条并计数；
 9. 有效空场与缺失帧 → 真实零值与 None 区分；
-10. 分辨率/坐标绑定不匹配 → 物理指标 None、计数不受影响。
+10. 分辨率/坐标绑定不匹配 → 物理指标 None、计数不受影响；
+11. track_id=0（保留值）被拒绝（复审 §三 场景，与 -1 哨兵同批整改）；
+12. load_run_metadata 入口：正常解析 / 缺 fps / 负 n_frames /
+    非整数 detected_persons（契约 §三.2/三.4）；
+13. 标定 JSON session_id 透传到 quality["calibration_session"]（契约 §三.4）；
+14. detected_persons ≠ tracked_persons 元数据保留（关联覆盖率口径待与邓
+    共同确认，RQ2 占用只含有效身份，密度可能系统性低估，须随报告标注）。
 
 纯标准库，CPU 可跑。用法（仓库根目录）：
     python code/tests/test_rq2_rq3_contract.py
@@ -279,6 +285,112 @@ def test_binding_resolution_mismatch():
     assert sa[17] is None and sa[18] is None, \
         f"绑定不匹配物理指标应为 None: area={sa[17]} dens={sa[18]}"
     assert quality["calibration_binding_mismatch"] is True
+
+
+# ---------- 11. track_id=0（保留值）被拒绝 ----------
+def test_zero_track_id_rejected():
+    d = Path(tempfile.mkdtemp())
+    rows = [(0, 0.0, 0, 40, 30, 60, 50, 0.9),
+            (1, 0.1, 0, 41, 30, 61, 50, 0.9)]
+    _write_case(d, _tracks_csv(rows))
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError as e:
+        assert "track_id" in str(e), f"错误信息未指明 track_id: {e}"
+    else:
+        raise AssertionError("track_id=0 未被拒绝（保留值，与 -1 哨兵同批拒绝）")
+
+
+# ---------- 12. load_run_metadata 入口 ----------
+def _write_meta(d, obj):
+    p = d / "run_summary.json"
+    p.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    return p
+
+
+def test_run_metadata_entry():
+    d = Path(tempfile.mkdtemp())
+    # 正常解析（全字段）
+    p = _write_meta(d, {"fps": 10.0, "n_frames": 1200, "video": "a.mp4",
+                        "session_id": "sess-20261127-01",
+                        "detected_persons": 10, "tracked_persons": 6})
+    m = zm.load_run_metadata(p)
+    assert m["fps"] == 10.0 and m["n_frames"] == 1200
+    assert m["session_id"] == "sess-20261127-01"
+    assert m["detected_persons"] == 10 and m["tracked_persons"] == 6
+    assert m["video"] == "a.mp4"
+    # 可选字段缺失为 None；n_frames=0（有效空场）合法
+    p = _write_meta(d, {"fps": "25", "n_frames": 0})
+    m = zm.load_run_metadata(p)
+    assert m["fps"] == 25.0 and m["n_frames"] == 0
+    assert m["session_id"] is None and m["detected_persons"] is None
+    # 缺必需字段
+    p = _write_meta(d, {"n_frames": 100})
+    try:
+        zm.load_run_metadata(p)
+    except ValueError as e:
+        assert "fps" in str(e), f"错误信息未指明 fps: {e}"
+    else:
+        raise AssertionError("缺 fps 的 run 元数据未被拒绝")
+    # 负 n_frames
+    p = _write_meta(d, {"fps": 10.0, "n_frames": -3})
+    try:
+        zm.load_run_metadata(p)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("负 n_frames 未被拒绝")
+    # 非整数 detected_persons
+    p = _write_meta(d, {"fps": 10.0, "n_frames": 100, "detected_persons": 3.5})
+    try:
+        zm.load_run_metadata(p)
+    except ValueError as e:
+        assert "detected_persons" in str(e), f"错误信息未指明字段: {e}"
+    else:
+        raise AssertionError("非整数 detected_persons 未被拒绝")
+    # fps 非正
+    p = _write_meta(d, {"fps": 0.0, "n_frames": 100})
+    try:
+        zm.load_run_metadata(p)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("fps=0 未被拒绝")
+
+
+# ---------- 13. 标定 session_id 透传到质量输出 ----------
+def test_calibration_session_passthrough():
+    d = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40, 30, 60, 50, 0.9) for f in range(10)]
+    calib = dict(CALIB_OK, session_id="sess-20261127-01")
+    _write_case(d, _tracks_csv(rows), calib=calib)
+    _, _, _, _, quality, _ = _consume(d)
+    assert quality["calibration_session"] == "sess-20261127-01", quality
+    # 无 session_id → None
+    d2 = Path(tempfile.mkdtemp())
+    _write_case(d2, _tracks_csv(rows))
+    _, _, _, _, q2, _ = _consume(d2)
+    assert q2["calibration_session"] is None, q2
+
+
+# ---------- 14. detected ≠ tracked：关联覆盖率口径标注 ----------
+def test_detected_tracked_coverage_semantics():
+    """关联覆盖率 = tracked/detected 的口径待与生产端共同确认（契约 §四.6，
+    未实现指标）。当前可验证：元数据完整保留，且 RQ2 占用只含有效身份——
+    未分配身份的检出（detected - tracked）不计入占用，物理密度因此可能
+    系统性低估，报告必须随附标注。"""
+    d = Path(tempfile.mkdtemp())
+    p = _write_meta(d, {"fps": 10.0, "n_frames": 20,
+                        "detected_persons": 10, "tracked_persons": 6})
+    m = zm.load_run_metadata(p)
+    assert m["detected_persons"] == 10 and m["tracked_persons"] == 6
+    coverage = m["tracked_persons"] / m["detected_persons"]
+    assert abs(coverage - 0.6) < 1e-9
+    # RQ2 占用只统计有效身份轨迹（track_id ≥ 1 且通过校验的观测）
+    rows = [(f, f / 10.0, 1, 40, 30, 60, 50, 0.9) for f in range(10)]
+    _write_case(d, _tracks_csv(rows))
+    _, _, summary_rows, _, _, _ = _consume(d)
+    assert _summary_of(summary_rows, "A")[13] == 1, "占用只含有效身份轨迹"
 
 
 def main():

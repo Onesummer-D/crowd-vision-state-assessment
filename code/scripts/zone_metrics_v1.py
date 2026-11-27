@@ -378,11 +378,13 @@ def assign_zone_v1(px, py, zones):
 class Calibration:
     __slots__ = ("version", "camera_id", "source", "image_size", "homography",
                  "direction", "coordinate_system", "gcp", "verification",
-                 "valid", "invalid_reason")
+                 "valid", "invalid_reason", "session")
 
     def __init__(self, version, camera_id, source, image_size, homography,
                  direction, gcp, verification, valid, invalid_reason,
-                 coordinate_system=None):
+                 coordinate_system=None, session=None):
+        self.version = version
+        self.session = session              # 采集会话标识（可选，契约 §三.4）
         self.version = version
         self.camera_id = camera_id
         self.source = source
@@ -567,10 +569,62 @@ def load_calibration(path):
                                coordinate_system=d.get("coordinate_system"))
     return Calibration(version, camera_id, source, image_size, homography,
                        "image_to_ground", gcp, verification, True, None,
-                       coordinate_system=d.get("coordinate_system"))
+                       coordinate_system=d.get("coordinate_system"),
+                       session=d.get("session_id"))
 
 
 # ---------------------------------------------------------------- 输入加载
+
+def load_run_metadata(path):
+    """读取生产端 run/summary JSON（RQ2-RQ3 契约 §三.2/三.4 消费端入口）。
+
+    返回 {"fps": float, "n_frames": int, "video": str|None,
+          "session_id": str|None, "detected_persons": int|None,
+          "tracked_persons": int|None}：
+    - fps / n_frames 必需（fps 为视频实际帧率全精度；n_frames 供空轨迹场景
+      提供帧范围，消费端 compute(n_frames=...) 使用）；
+    - session_id 采集会话标识（可选，与标定 JSON session_id 对应）；
+    - detected_persons / tracked_persons：全片检出总数与有效身份轨迹观测总数
+      （可选；关联覆盖率 = tracked/detected，口径待与生产端共同确认，
+      见 docs/RQ2_RQ3轨迹数据接口契约.md §四.6）。缺失键为 None。"""
+    with open(path, encoding="utf-8") as f:
+        d = json.load(f)
+
+    def _opt_int(key):
+        v = d.get(key)
+        if v is None:
+            return None
+        if isinstance(v, bool):
+            raise ValueError(f"run 元数据 {key} 非整数: {d.get(key)!r}")
+        if isinstance(v, float):
+            if not math.isfinite(v) or not v.is_integer():
+                raise ValueError(f"run 元数据 {key} 非整数: {d.get(key)!r}")
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            raise ValueError(f"run 元数据 {key} 非整数: {d.get(key)!r}")
+        if v < 0:
+            raise ValueError(f"run 元数据 {key} 为负: {v}")
+        return v
+
+    fps = d.get("fps")
+    n_frames = d.get("n_frames")
+    if fps is None or n_frames is None:
+        raise ValueError("run 元数据缺少必需字段 fps / n_frames")
+    fps = float(fps)
+    n_frames = int(n_frames)
+    if not math.isfinite(fps) or fps <= 0:
+        raise ValueError(f"run 元数据 fps 必须为正有限值: {fps}")
+    if n_frames < 0:
+        raise ValueError(f"run 元数据 n_frames 必须 ≥ 0: {n_frames}")
+    return {
+        "fps": fps, "n_frames": n_frames,
+        "video": d.get("video"),
+        "session_id": d.get("session_id"),
+        "detected_persons": _opt_int("detected_persons"),
+        "tracked_persons": _opt_int("tracked_persons"),
+    }
+
 
 def load_tracks(path):
     """tracks CSV 必需列：frame_id, timestamp_s, track_id, x1..y2, conf。
@@ -580,8 +634,8 @@ def load_tracks(path):
     接口契约硬校验（docs/RQ2_RQ3轨迹数据接口契约.md，RQ2-RQ3 联调整改）：
     - `timestamp_s` 列必须存在——RQ3 生产端旧字段名 `ts` 与本接口不兼容，
       缺列静默置 0 会导致全部时间戳重复/失真（速度、停留不可评估）；
-    - track_id 必须为非负整数：ByteTrack 未分配身份的哨兵值 -1 禁止写入轨迹
-      （否则全部 -1 观测跨帧拼成伪轨迹，污染停留与事件）；
+    - track_id 必须为正整数（≥1；ByteTrack 未分配身份的哨兵值 -1 与保留值 0
+      禁止写入轨迹，否则全部同 id 观测跨帧拼成伪轨迹，污染停留与事件）；
     - frame_id 必须为非负整数。"""
     rows = []
     meta = {}
@@ -606,11 +660,11 @@ def load_tracks(path):
                         f"第{i + 1}行={v!r}（禁止以首行掩盖冲突）")
             tid = int(r["track_id"])
             fi = int(r["frame_id"])
-            if tid < 0:
+            if tid < 1:
                 raise ValueError(
                     f"轨迹 CSV 第{i + 1}行: 非法 track_id {tid}"
-                    f"（ByteTrack 未分配身份哨兵 -1 不得写入轨迹文件；"
-                    f"未确认身份的检出应丢弃或修正跟踪后输出）")
+                    f"（合法范围 ≥1；-1 为 ByteTrack 未分配身份哨兵、0 为保留值，"
+                    f"均不得写入轨迹文件；未确认身份的检出应丢弃或修正跟踪后输出）")
             if fi < 0:
                 raise ValueError(f"轨迹 CSV 第{i + 1}行: 非法 frame_id {fi}")
             rows.append({
@@ -752,6 +806,7 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
         "calibration_invalid_reason": calib.invalid_reason if calib else "no_calibration",
         "calibration_source": calib.source if calib else None,
         "calibration_version": calib.version if calib else None,
+        "calibration_session": calib.session if calib else None,
         "calibration_binding_mismatch": bool(binding_reasons),
         "calibration_binding_mismatch_reasons": list(binding_reasons),
         "zones_total": len(zones),
