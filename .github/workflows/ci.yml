@@ -16,6 +16,8 @@ jobs:
           python-version: "3.11"
       - name: 区域指标手算用例（stdlib only）
         run: python code/tests/run_hand_cases.py
+      - name: compare32 最终对照证据链回归（stdlib only：源码 rect/clone 修复 + 报告自洽）
+        run: python code/tests/test_rq3_compare32_report.py
 
   hand-cases-v1:
     runs-on: ubuntu-latest

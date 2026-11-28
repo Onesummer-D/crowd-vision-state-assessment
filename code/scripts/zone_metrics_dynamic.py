@@ -259,11 +259,14 @@ def _flow_for_window(segs_by_track, fs, fe, cfg, n_frames):
 
     可用时刻（复审 P0.2，不得早于确认该事件的观测，禁未来数据）：
     - 进入事件（所有类型）：段首帧（首帧观测即确认进入）；
-    - 退出事件（有后继段）：后继段首帧（跨界/再入的确认观测）；
-    - 退出事件（无后继）：不得用"轨迹终止"这一未来知识在缺席首帧即表达
-      （否则同一前缀在不同未来/截断下历史窗口输出不同）。消失仅在可知时刻
-      表达：超时失活时刻（末次观测 + timeout_frames）；若输入在失活前终止
-      （截断/视频结束），则永远无法区分"消失"与"输入截断"，不得表达
+    - 退出事件（有后继段，后继首帧 ≤ 失活可知时刻 end+timeout）：后继段首帧
+      （跨界/再入的确认观测）；
+    - 退出事件（无后继，或后继段首帧 > 失活可知时刻）：不得用"轨迹终止"
+      或"未来后继段"的知识推迟/改写失活表达（验收边界 2：未来窗口才重新
+      出现的人员，其失活事件已在 end+timeout 可知，必须按该时刻以
+      disappearance 表达，后继段仅作为新的进入事件）。消失仅在可知时刻
+      表达：超时失活时刻（末次观测 + timeout_frames）；若输入在失活前
+      终止（截断/视频结束），则永远无法区分"消失"与"输入截断"，不得表达
       （不虚构离场）。超时失活不等价确认离开，故以 disappearance
       （非 confirmed）分类表达。
     超时失活的在线状态处理（移出在区集合）见 _online_in_zone；
@@ -274,12 +277,18 @@ def _flow_for_window(segs_by_track, fs, fe, cfg, n_frames):
         for i, s in enumerate(segs):
             if fs <= s["start"] <= fe:
                 cnt[(s["zone"], f"in_{s['ecls']}")] += 1
-            if i + 1 < len(segs):
+            deact = s["end"] + cfg.timeout_frames    # 失活可知时刻
+            if i + 1 < len(segs) and segs[i + 1]["start"] <= deact:
+                # 后继段在失活前/失活时刻出现：退出由后继段首帧确认
                 avail = segs[i + 1]["start"]
+                xcls = s["xcls"]
             else:
-                avail = s["end"] + cfg.timeout_frames
+                # 无后继或后继段晚于失活可知时刻：失活不得被未来知识推迟，
+                # 按 deact 以 disappearance 表达（输入先终止则不表达）。
+                avail = deact
+                xcls = "disappearance"
             if fs <= avail <= fe:
-                cnt[(s["zone"], f"out_{s['xcls']}")] += 1
+                cnt[(s["zone"], f"out_{xcls}")] += 1
     return cnt
 
 
@@ -322,11 +331,13 @@ def _online_in_zone(segs_by_track, by_track, ts_of_frame, frame_end, cfg):
             state = "inactive"
             continue    # 超时失活：移出，不生成退出事件
         state = "observed" if lost <= cfg.lost_frames else "lost"
-        # 在线停留质量（复审 P0.1 收尾）：只由 ≤ frame_end 的实际观测推导，
-        # 历史身份暂存（lost）一律按 estimated 推断质量处理——未观测的时间
-        # 不得累计为可靠停留下界，estimated 不得进入可靠 N_stag；超时失活
-        # 在上面已移出，不等价确认离开。降级条件：短时丢失、段内小缺口、
-        # 跨缺口进入（gap/cross_gap）、异常时间戳、重复时间戳、时间基回退。
+        # 在线停留质量（复审 P0.1 收尾）：只由 ≤ frame_end 的实际观测推导。
+        # 历史身份暂存一律按 estimated 推断质量——包括 state 仍为 observed
+        # 但末次观测早于窗口末（丢失 1..lost_frames 帧）的情形：未经实际
+        # 观测的时间不得计作可靠停留下界（验收边界 1）；estimated 不得进入
+        # 可靠 N_stag；超时失活在上面已移出，不等价确认离开。降级条件：
+        # 末次观测早于窗口末（含 lost）、段内小缺口、跨缺口进入（gap/
+        # cross_gap）、异常时间戳、重复时间戳、时间基回退。
         seg_hi = min(cur["end"], frame_end)
         seg_obs = [r for r in obs if cur["start"] <= r[0] <= seg_hi]
         frames_in = sorted(r[0] for r in seg_obs)
@@ -338,13 +349,14 @@ def _online_in_zone(segs_by_track, by_track, ts_of_frame, frame_end, cfg):
         fallback = enter_t is None
         if fallback:
             enter_t = cur["start"] / cfg.fps
-        if state == "lost" or anomalous or fallback or internal_gap \
+        if lost > 0 or anomalous or fallback or internal_gap \
                 or dup_ts or cross_gap_enter:
             basis = "estimated"
         else:
-            basis = "lower_bound"     # 连续有效观测、时间基可靠：≥ 当前累计值
-        # 累计停留上界口径：观测中人员算到窗口末；短时丢失只算到最后观测
-        t_exit = t_end if state == "observed" else (last_obs + 1) / cfg.fps
+            basis = "lower_bound"     # 连续有效观测到窗口末、时间基可靠
+        # 累计停留口径：实际观测到窗口末（lost==0）才算到窗口末；任何身份
+        # 暂存（丢失 ≥1 帧）只算到最后实际观测，未观测时间不计入。
+        t_exit = t_end if lost == 0 else (last_obs + 1) / cfg.fps
         dwell = max(0.0, t_exit - enter_t)
         in_zone[tid] = {"zone": cur["zone"], "state": state,
                         "dwell_s": dwell, "basis": basis}
