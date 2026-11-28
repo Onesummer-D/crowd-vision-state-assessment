@@ -1,0 +1,17 @@
+{
+ "version": 1,
+ "maintained_by": "RQ3 生产端（邓）",
+ "policy": "完整 SHA-256 逐条登记；未登记来源一律拒绝运行。历史固定视频与后续受控采集视频均在登记后使用；授权范围以 authorization 字段为准。",
+ "sources": [
+  {
+   "sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+   "source_id": "src_sample04_firefestival",
+   "description": "baseline_video_sample04.mp4：项目组自采（2026-09-13 火把节场景），3840x2160 @ 30.00738186164609fps，1313 帧；历史固定视频（评审基线）",
+   "captured": "2026-09-13",
+   "collection": "火把节场景",
+   "session_hint": "sess_sample04_20260913",
+   "authorization": "已获授权；仅限本地推理，不得提交任何外部 AI 服务（授权红线）。轨迹衍生数据经负责人确认允许团队仓库共享（2026-11-28 裁定）。",
+   "note": "P0 人工计数已正式取消（GT=UNAVAILABLE，MAE=N/A，2026-11-28 统筹复审）；后续定量评价采用受控采集数据，新来源登记时须同步登记采集会话与相机绑定。"
+  }
+ ]
+}

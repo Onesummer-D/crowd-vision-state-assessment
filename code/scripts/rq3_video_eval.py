@@ -1,28 +1,51 @@
 # -*- coding: utf-8 -*-
-"""RQ3 视频评价 v3（2026-11-27 最终交付核验整改二 + 契约 v1.0 §五）。
+"""RQ3 视频评价 v1.2.0（2026-11-28 PR #13 统筹复审整改最终版）。
 
-三层数据语义独立（契约 §4.0）：
-1. `dets_<model>.csv`：NMS 后、进 ByteTrack **更新前**的逐帧检出全集
-   （钩子捕获 `BYTETracker.update` 的输入，非 track 返回框）；身份剥离；
-2. `tracks_<model>.csv`：有效身份轨迹（契约 §二：track_id≥1，-1/0 禁入；
-   timestamp_s 全精度 = frame_id/fps；绑定列 coordinate_system=
-   `image_px_top_left_y_down` 为当前唯一合法值）；
-3. `frame_status_<model>.csv`：逐帧 valid/missing/invalid（契约 §三.1）。
-   missing=视频本身缺帧；invalid=解码失败/推理异常；未列出=valid。
-   EOF 片尾重复读取尝试**不计缺失**（实测本视频解码恰 1313 帧=元数据 1313，
-   EOF 后读取失败属正常片尾，v2 曾误记 11 帧 missing，本版修复）。
+整改依据：docs/RQ2_RQ3轨迹数据接口契约.md v1.2 + 统筹复审（ADJUST WITH
+PARTIAL ACCEPTANCE）§一 十项限定整改，全部落地：
 
-每模型独立推理质量状态（decoded/expected/missing/infer_fail/eof_tail），
-禁止跨模型 setdefault 吞状态；count_curve 对 missing/invalid 帧输出空值
-（明确无效语义，MAE 不得当真实零值）；人工计数 10 时点推理前固定不变；
-视频 SHA-256 核验（变更即拒绝运行）。
+1. 三层数据分离保留：dets（NMS 后、ByteTrack 更新前，含未分配身份）/
+   tracks（仅 track_id≥1）/ frame_status（逐帧 valid/missing/invalid）；
+2. BYTETracker.update 钩子完整性与数据复制保护：每帧捕获数必须恰好
+   前进 1（8.4.150 逐帧无条件调用 update）；未前进 = 钩子失效/跟踪器
+   跳过 → 该帧 invalid 并计数 hook_missed_frames，交付前硬校验
+   det_hook_frames + infer_fail + hook_missed == 推理尝试数。真实零检出 =
+   前进且空数组（显式 0）；空数组复制保护（np .copy()）；
+3. FPS 硬校验：缺失/非法（非有限、≤0、>1000）一律拒绝运行，禁止静默
+   30fps；仅显式 --fps-override 可声明覆盖（summary 记 fps_source）；
+4. 视频授权登记：完整 SHA-256 在可扩展来源登记库
+   code/records/video_source_registry.json 中查找（历史固定视频 + 后续
+   受控采集视频逐条登记；未知来源拒绝运行）；
+5. camera_id 不默认虚构：来源标识 source_id（来自登记库）与真实相机绑定
+   camera_id 分开；仅 --camera-id 显式提供时输出该绑定列，否则列省略、
+   summary 显式 camera_id=null + camera_binding="unbound"；
+6. dets 与 tracks 统一 timestamp_s 列名；旧 ts 格式仅经显式历史适配器
+   --legacy-convert 支持（逐文件重写 + 留痕）；
+7. 时间基：--timestamp-basis frame_index_over_fps（离线固定帧率视频，
+   timestamp_s = frame_id/fps 全精度）| acquisition（实时相机/变帧率：
+   逐帧读取解码时间戳 CAP_PROP_POS_MSEC，禁止套用固定帧率公式）；
+8. 校验器补齐：count_curve/frame_status 帧 ID 连续性/唯一性、逐帧
+   dets/tracks 行数与计数核对、有限值检查、数量比一致性重算；
+9. 命名合规：n_tracked/n_dets 仅证明数量比，未经关联索引验证——
+   count_curve 列名 track_det_count_ratio、summary 键
+   track_obs_to_det_ratio，显式标注 quantity_ratio 语义，不宣称关联覆盖率；
+10. 未标定数据禁止虚构物理指标：calibrated=false、calibration_id=null。
+
+输出布局（模型目录为消费端 rq2_real_consumption_test.py 可直接消费的
+扁平契约布局）：
+    <out>/<model>/{dets,tracks,count_curve,frame_status}.csv, run_summary.json
+    <out>/run_summary.json（视频级）/ frame_status.csv（合并）/
+          count_points.json / count_points_worksheet.csv /
+          delivery_manifest.json
 
 用法（在 code/ 目录下）：
     .venv/Scripts/python scripts/rq3_video_eval.py \
         --video ../data/raw/baseline_video_sample04.mp4 \
-        --camera-id cam_sample04_p0 --outdir outputs/exp_rq3_video_eval_v3
+        --outdir outputs/exp_rq3_video_eval_v1_2_sample \
+        --session-id sess_sample04_20260913
 """
 import argparse
+import base64
 import csv
 import hashlib
 import json
@@ -40,6 +63,10 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 from rq3_preprocess import CONF_MAIN, NMS_IOU_MAIN, MAX_DET_MAIN  # noqa: E402
 
+RUN_VERSION = "rq3_video_eval v1.2.0"
+CONTRACT_VERSION = "RQ2-RQ3 轨迹数据接口契约 v1.2"
+SOURCE_REGISTRY = REPO / "records" / "video_source_registry.json"
+
 # 候选模型（指纹白名单见 records/rq3_制品登记.md）
 MODELS = {
     "B0": REPO / "weights" / "yolov8n.pt",
@@ -54,8 +81,14 @@ WEIGHT_WHITELIST = {
 }
 PERSON_CLASS = 0  # COCO person 索引（B0 类别筛选）
 COORD_SYS = "image_px_top_left_y_down"  # 契约 §二 当前唯一合法值
-# 授权视频指纹（火把节授权红线：仅本地推理；指纹变更必须人工确认）
-KNOWN_VIDEO_SHA256_PREFIX = "08ce59bd6eadded4"
+COORD_SYSTEM = COORD_SYS  # 兼容既有契约测试导入名
+# 时间戳全精度输出（frame_id/fps 原值，不舍入）；常量仅为兼容 v1.0 契约
+# 测试（要求 ≥6）保留，实际输出精度由 float 全精度保证。
+TS_DIGITS = 17
+TRACKER_NAME = "bytetrack.yaml"
+UNCALIBRATED_NOTE = ("未标定：无实测标定（calibration_id=null）；物理面积/密度/"
+                     "绝对速度不可用；本交付物不含任何虚构标定参数，正式标定"
+                     "到位前禁止填充。")
 
 # ---- ByteTrack 更新前检出捕获（dets 层数据源）----
 _DET_RECORDER = []       # 每模型清空；元素 = update 输入 ndarray (N,6) xyxy,conf,cls
@@ -63,7 +96,12 @@ _BT_UPDATE_ORIG = None
 
 
 def install_det_recorder():
-    """钩 BYTETracker.update：输入即 NMS 后、进跟踪器前的检出（原图坐标）。"""
+    """钩 BYTETracker.update：输入即 NMS 后、进跟踪器前的检出（原图坐标）。
+
+    完整性与复制保护：捕获数组立即 .copy()（防后续改写）；补丁函数带
+    _det_recorder_patched 标记供启动自检。ultralytics 8.4.150 逐帧
+    无条件调用 update（trackers/track.py），故每帧捕获数必须恰好 +1。
+    """
     global _BT_UPDATE_ORIG
     if _BT_UPDATE_ORIG is not None:
         return
@@ -72,10 +110,20 @@ def install_det_recorder():
 
     def _patched(self, results, img=None, feats=None, **kwargs):
         arr = results.data if hasattr(results, "data") else results
-        _DET_RECORDER.append(np.asarray(arr, dtype=np.float32).reshape(-1, 6))
+        _DET_RECORDER.append(np.asarray(arr, dtype=np.float32).reshape(-1, 6).copy())
         return _BT_UPDATE_ORIG(self, results, img=img, feats=feats, **kwargs)
 
+    _patched._det_recorder_patched = True
     BYTETracker.update = _patched
+
+
+def assert_hook_installed():
+    """启动自检：确认补丁真实生效（防止钩子失效被静默吞掉）。"""
+    from ultralytics.trackers.byte_tracker import BYTETracker
+    fn = BYTETracker.update
+    if not getattr(fn, "_det_recorder_patched", False):
+        raise SystemExit("BYTETracker.update 钩子未生效（可能被其他代码还原），"
+                         "禁止运行：dets 层将无法捕获")
 
 
 def sha256_of(path: Path) -> str:
@@ -84,6 +132,40 @@ def sha256_of(path: Path) -> str:
         for chunk in iter(lambda: f.read(1 << 20), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def load_source_registry() -> dict:
+    """可扩展视频来源登记库：完整 SHA-256 → 来源/授权元数据。"""
+    if not SOURCE_REGISTRY.exists():
+        raise SystemExit(f"缺少来源登记库 {SOURCE_REGISTRY}（复审一.4：正式"
+                         "数据必须逐条登记，禁止未登记来源运行）")
+    reg = json.loads(SOURCE_REGISTRY.read_text(encoding="utf-8"))
+    return {e["sha256"]: e for e in reg.get("sources", [])}
+
+
+def verify_video_source(video: Path) -> dict:
+    """完整 SHA-256 授权登记核验（禁前缀匹配：前缀可碰撞，全量不可逆）。"""
+    digest = sha256_of(video)
+    entry = load_source_registry().get(digest)
+    if entry is None:
+        raise SystemExit(
+            f"视频 SHA-256 {digest} 未在来源登记库登记（{SOURCE_REGISTRY}）。"
+            "授权红线：新来源（含受控采集）须先人工确认授权并登记后再运行。")
+    return {"sha256": digest, **entry}
+
+
+def resolve_fps(raw_fps: float, override: float | None) -> tuple:
+    """FPS 硬校验（复审一.3）：缺失/非法一律拒绝，禁止静默 30fps。"""
+    if override is not None:
+        if not math.isfinite(override) or override <= 0 or override > 1000:
+            raise SystemExit(f"--fps-override 非法: {override!r}（须为正有限值）")
+        return float(override), "explicit_override"
+    if raw_fps is None or not math.isfinite(raw_fps) \
+            or raw_fps <= 0 or raw_fps > 1000:
+        raise SystemExit(
+            f"视频 FPS 缺失或非法（CAP_PROP_FPS={raw_fps!r}），禁止静默按 "
+            "30fps 处理正式数据；请确认视频元数据或显式 --fps-override 声明")
+    return float(raw_fps), "video_metadata"
 
 
 def verify_weight(tag: str) -> str:
@@ -137,6 +219,19 @@ def admit_track_row(tid: int, frame_id: int,
     return "ok"
 
 
+def frame_timestamp(cap, frame_id: int, fps: float, basis: str) -> float:
+    """时间基（复审一.7）：离线固定帧率 = frame_id/fps；实时/变帧率 =
+    逐帧实际解码时间戳（acquisition），禁止套用固定帧率公式。"""
+    if basis == "frame_index_over_fps":
+        return frame_id / fps
+    ts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+    if ts_ms is None or not math.isfinite(ts_ms) or ts_ms < 0:
+        raise SystemExit(f"acquisition 时间基不可用（帧 {frame_id} "
+                         f"POS_MSEC={ts_ms!r}）：实时/变帧率来源必须提供"
+                         "实际采集时间戳")
+    return ts_ms / 1000.0
+
+
 def run_model(tag: str, video: Path, out_root: Path, args,
               fps_video: float, video_info: dict) -> dict:
     out_dir = out_root / tag.lower()
@@ -146,18 +241,14 @@ def run_model(tag: str, video: Path, out_root: Path, args,
     classes = [PERSON_CLASS] if tag == "B0" else None
 
     cap = cv2.VideoCapture(str(video))
-    fps = fps_video or 30.0
-    dets_path = out_dir / f"dets_{tag.lower()}.csv"
-    tracks_path = out_dir / f"tracks_{tag.lower()}.csv"
-    curve_path = out_dir / f"count_curve_{tag.lower()}.csv"
-    status_path = out_dir / f"frame_status_{tag.lower()}.csv"
-
-    bind_vals = [args.camera_id, video_info["width"], video_info["height"],
-                 COORD_SYS] if args.camera_id else \
-                [None, video_info["width"], video_info["height"], COORD_SYS]
-    bind_cols = ["camera_id", "image_width", "image_height",
-                 "coordinate_system"] if args.camera_id else \
-                ["image_width", "image_height", "coordinate_system"]
+    fps = fps_video
+    # 绑定列：camera_id 仅在显式真实绑定时输出（无实际绑定 → 列省略，
+    # summary 声明 camera_id=null + camera_binding="unbound"，禁虚构）
+    bind_cols = ["image_width", "image_height", "coordinate_system"]
+    bind_vals = [video_info["width"], video_info["height"], COORD_SYS]
+    if args.camera_id:
+        bind_cols = ["camera_id"] + bind_cols
+        bind_vals = [args.camera_id] + bind_vals
 
     _DET_RECORDER.clear()
     track_frames = defaultdict(list)
@@ -165,25 +256,31 @@ def run_model(tag: str, video: Path, out_root: Path, args,
     n_frames = 0            # 帧号（= 读取尝试序号，含失败）
     n_success = 0           # 成功解码帧数（真实值，非循环次数）
     n_missing = 0           # 视频本身缺帧（EOF 之前读取失败且重试无效）
-    n_infer_fail = 0
+    n_infer_fail = 0        # 推理异常（invalid）
+    n_hook_missed = 0       # 钩子未前进（钩子失效/跟踪器跳过，invalid）
+    n_zero_det = 0          # 真实零检出（钩子前进且空数组）
+    n_infer_attempts = 0    # 到达推理调用的帧数
     n_eof_tail = 0          # EOF 后读取尝试次数（正常片尾，不计缺失）
-    missing_frames, infer_fail_frames = [], []
+    missing_frames, infer_fail_frames, hook_missed_frames = [], [], []
     dropped = defaultdict(int)
     frame_status = {}
     W = H = None
-    expected = video_info["meta_frames"]     # 元数据帧数（本视频 1313）
+    expected = video_info["meta_frames"]     # 元数据帧数
     max_attempts = max(3 * expected, expected + 300) if expected else 100000
 
-    with open(dets_path, "w", newline="", encoding="utf-8") as fd, \
-         open(tracks_path, "w", newline="", encoding="utf-8") as ft, \
-         open(curve_path, "w", newline="", encoding="utf-8") as fc:
+    with open(out_dir / "dets.csv", "w", newline="", encoding="utf-8") as fd, \
+         open(out_dir / "tracks.csv", "w", newline="", encoding="utf-8") as ft, \
+         open(out_dir / "count_curve.csv", "w", newline="",
+              encoding="utf-8") as fc:
         wd = csv.writer(fd)
-        wd.writerow(["frame_id", "x1", "y1", "x2", "y2", "conf", "ts"])
+        wd.writerow(["frame_id", "x1", "y1", "x2", "y2", "conf",
+                     "timestamp_s"])
         wt = csv.writer(ft)
         wt.writerow(["frame_id", "timestamp_s", "track_id",
                      "x1", "y1", "x2", "y2", "conf"] + bind_cols)
         wc = csv.writer(fc)
-        wc.writerow(["frame_id", "n_dets", "n_tracked", "ts"])
+        wc.writerow(["frame_id", "timestamp_s", "n_dets", "n_tracked",
+                     "n_unassigned", "track_det_count_ratio"])
         while True:
             if args.max_frames and n_frames >= args.max_frames:
                 break
@@ -191,13 +288,12 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                 raise SystemExit(f"[{tag}] 读取尝试超上限 {max_attempts}，中止")
             ok, frame = cap.read()
             if not ok:
-                # EOF 判据：已成功解码数达到元数据帧数后的失败 = 正常片尾，
-                # 显式停止且不记缺失（v2 曾把 11 次片尾读取失败误记 missing）
+                # EOF 判据：已成功解码数达到元数据帧数后的失败 = 正常片尾
                 if expected > 0 and n_success >= expected:
+                    n_eof_tail += 1
                     break
                 if n_frames == 0:
                     raise SystemExit(f"视频首帧读取失败 {video}")
-                # 中段失败：重试 3 次后仍失败才记 missing（视频本身缺帧）
                 recovered = False
                 for _ in range(3):
                     ok, frame = cap.read()
@@ -208,18 +304,18 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                     frame_status[n_frames] = "missing"
                     missing_frames.append(n_frames)
                     n_missing += 1
-                    wc.writerow([n_frames, "", "", n_frames / fps])
+                    wc.writerow([n_frames, "", "", "", "", ""])
                     n_frames += 1
                     continue
             n_success += 1
             if W is None:
                 H, W = int(frame.shape[0]), int(frame.shape[1])
-            ts = n_frames / fps          # 契约 §4.3：frame_id/fps，全精度
+            n_infer_attempts += 1
             n_rec_before = len(_DET_RECORDER)
             try:
                 t0 = time.perf_counter()
                 r = model.track(
-                    frame, persist=True, tracker="bytetrack.yaml",
+                    frame, persist=True, tracker=TRACKER_NAME,
                     imgsz=args.imgsz, conf=CONF_MAIN, iou=NMS_IOU_MAIN,
                     classes=classes, verbose=False,
                     max_det=MAX_DET_MAIN)[0]
@@ -228,13 +324,31 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                 frame_status[n_frames] = "invalid"
                 infer_fail_frames.append(n_frames)
                 n_infer_fail += 1
-                wc.writerow([n_frames, "", "", ts])
+                wc.writerow([n_frames, "", "", "", "", ""])
+                n_frames += 1
+                continue
+            # ---- 钩子完整性：每帧捕获必须恰好前进 1（复审一.2）----
+            advanced = len(_DET_RECORDER) - n_rec_before
+            if advanced != 1:
+                frame_status[n_frames] = "invalid"
+                hook_missed_frames.append(n_frames)
+                n_hook_missed += 1
+                wc.writerow([n_frames, "", "", "", "", ""])
+                n_frames += 1
+                continue
+            ts = frame_timestamp(cap, n_frames, fps, args.timestamp_basis)
+            if not math.isfinite(ts) or ts < 0:
+                frame_status[n_frames] = "invalid"
+                infer_fail_frames.append(n_frames)
+                n_infer_fail += 1
+                wc.writerow([n_frames, "", "", "", "", ""])
                 n_frames += 1
                 continue
             frame_status[n_frames] = "valid"
             # ---- dets 层：钩子捕获的 NMS 后、进跟踪器前检出 ----
-            det = _DET_RECORDER[n_rec_before] \
-                if len(_DET_RECORDER) > n_rec_before else np.zeros((0, 6))
+            det = _DET_RECORDER[n_rec_before]
+            if len(det) == 0:
+                n_zero_det += 1          # 真实零检出（区别于钩子失效）
             n_d = 0
             for row in det:
                 x1, y1, x2, y2, cf, _cls = (float(v) for v in row)
@@ -264,12 +378,24 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                                  round(float(c), 4)] + bind_vals)
                     track_frames[int(tid)].append(n_frames)
                     n_t += 1
-            wc.writerow([n_frames, n_d, n_t, ts])
+            # 数量比语义（复审一.9）：未经关联索引验证，仅轨迹观测/检出
+            # 数量比，不宣称实际关联覆盖率
+            n_unassigned = n_d - n_t
+            ratio = round(n_t / n_d, 4) if n_d > 0 else ""
+            wc.writerow([n_frames, ts, n_d, n_t, n_unassigned, ratio])
             n_frames += 1
     cap.release()
 
-    # 帧后跟踪健康分析（同 v2 口径：breaks=轨迹内部断档；ID 切换候选=
-    # 短命新身份在 80px/3 帧内接续某轨迹末位置）
+    # 钩子总账硬校验：捕获帧 + 推理异常 + 钩子失效 == 推理尝试数，
+    # 任何对不上都说明 dets 层不完整，拒绝交付
+    n_hooked = len(_DET_RECORDER)
+    if n_hooked + n_infer_fail + n_hook_missed != n_infer_attempts:
+        raise SystemExit(
+            f"[{tag}] 钩子完整性对账失败：捕获 {n_hooked} + 推理失败 "
+            f"{n_infer_fail} + 钩子失效 {n_hook_missed} != 尝试 "
+            f"{n_infer_attempts}；dets 层不完整，禁止交付")
+
+    # 帧后跟踪健康分析（启发式候选，非 MOT 指标）
     n_tracks = len(track_frames)
     short_lived = {t: fs for t, fs in track_frames.items() if 1 < len(fs) < 15}
     breaks = 0
@@ -277,7 +403,7 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         fs = sorted(fs)
         breaks += sum(1 for a, b in zip(fs, fs[1:]) if b - a > 1)
     last_pos, births = {}, {}
-    with open(tracks_path, encoding="utf-8") as f:
+    with open(out_dir / "tracks.csv", encoding="utf-8") as f:
         for row in csv.DictReader(f):
             tid = int(row["track_id"])
             fi = int(row["frame_id"])
@@ -296,85 +422,436 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                                         "new_track": t2, "new_first_frame": f2})
                 break
 
-    det_frames = len(_DET_RECORDER)
+    n_dets_total = sum(len(v) for v in _DET_RECORDER)
+    n_tracked_rows = sum(len(fs) for fs in track_frames.values())
     summary = {
+        # ---- 消费端契约 §三.2 顶层必需/可选键（load_run_metadata 直接读取）----
+        "fps": fps,                       # 视频实际帧率，全精度
+        "n_frames": expected,             # 完整预期帧数（元数据）
+        "video": str(video),
+        "session_id": args.session_id,    # 采集会话标识
+        "detected_persons": int(n_dets_total),     # 全片检出总数（dets 层）
+        "tracked_persons": int(n_tracked_rows),    # 有效身份轨迹观测总数
+        # ---- 来源/绑定（复审一.4/一.5）----
+        "source_id": video_info["source"]["source_id"],
+        "camera_id": args.camera_id,      # 无实际绑定 = null（列省略）
+        "camera_binding": "bound" if args.camera_id else "unbound",
+        "timestamp_basis": args.timestamp_basis,
+        "fps_source": video_info["fps_source"],
+        # ---- 数量比（复审一.9：非关联覆盖率）----
+        "unassigned_dets": int(n_dets_total - n_tracked_rows),
+        "track_obs_to_det_ratio": round(n_tracked_rows / n_dets_total, 6)
+        if n_dets_total > 0 else None,
+        "ratio_semantics": "quantity_ratio（轨迹观测/检出数量比）；未经"
+                           "关联索引验证，不宣称实际关联覆盖率",
+        # ---- 模型与运行 ----
         "model": tag,
+        "run_version": RUN_VERSION,
+        "contract": CONTRACT_VERSION,
+        "image_width": video_info["width"],
+        "image_height": video_info["height"],
+        "coordinate_system": COORD_SYS,
         "weights": str(MODELS[tag].relative_to(REPO)),
         "weights_sha256": weight_sha,
-        "video": str(video),
-        "video_sha256": video_info["sha256"],
-        "video_meta_fps": fps_video,            # 全精度（契约 §三.2）
-        "fps_used": fps,
-        "video_expected_frames": expected,      # 元数据预期帧数
-        "decoded_frames": n_success,            # 实际成功解码（非循环次数）
-        "missing_frames": n_missing,            # 视频本身缺帧（EOF 前）
-        "infer_fail_frames": n_infer_fail,      # 推理异常（invalid）
-        "eof_tail_read_attempts": n_eof_tail,   # 正常片尾读取尝试（不计缺失）
-        "max_frames_arg": args.max_frames,
+        "video_sha256": video_info["source"]["sha256"],
+        "video_expected_frames": expected,
+        "decoded_frames": n_success,
         "frames_processed": n_frames,
-        "det_hook_frames": det_frames,          # 钩子捕获帧数（应 == 成功推理帧）
+        "missing_frames": n_missing,
+        "infer_fail_frames": n_infer_fail,
+        "hook_missed_frames": n_hook_missed,
+        "zero_det_frames": n_zero_det,
+        "eof_tail_read_attempts": n_eof_tail,
+        "max_frames_arg": args.max_frames,
+        "det_hook_frames": n_hooked,      # 钩子捕获帧数（对账通过）
         "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
         "dropped_track_rows": dict(dropped),
-        "n_dets_total": None,   # main 汇总时回填
         "n_tracks": n_tracks,
         "n_short_lived_tracks_lt15": len(short_lived),
         "track_break_gaps_gt1": breaks,
         "id_switch_candidates": id_switch_cands,
+        "processing": {"tracker": TRACKER_NAME, "imgsz": args.imgsz,
+                       "conf": CONF_MAIN, "nms_iou": NMS_IOU_MAIN,
+                       "max_det": MAX_DET_MAIN, "classes_filter": classes},
         "infer_ms_per_frame_mean": round(t_infer / max(n_success, 1) * 1000, 2),
-        "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；检测与跟踪"
-                      " MAE 分列（dets/tracks 拆分口径）；帧质量以"
-                      " frame_status 为准，missing/invalid 帧计数为空值"
-                      "（非真实零值）；标准 MOT 指标评价",
+        "ground_truth": {"status": "UNAVAILABLE", "mae": "N/A",
+                         "note": "P0 火把节视频人工计数已正式取消"
+                                 "（2026-11-28 统筹复审裁定）；后续定量评价"
+                                 "采用受控采集数据"},
+        "calibration": {"calibrated": False, "calibration_id": None,
+                        "note": UNCALIBRATED_NOTE},
+        "data_source": video_info["source"].get("description", ""),
+        "authorization": video_info["source"].get("authorization", ""),
+        "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；dets 层含未"
+                      "分配身份检出，tracks 层仅有效身份（track_id≥1）；"
+                      "帧质量以 frame_status 为准，missing/invalid 帧计数为"
+                      "空值（非真实零值）；轨迹数/断裂/疑似ID切换为启发式候选，"
+                      "非 MOT 指标；track_det_count_ratio 为数量比语义；"
+                      "未标定，物理尺度指标不可用；GT=UNAVAILABLE，MAE=N/A。",
     }
-    (out_dir / f"summary_{tag.lower()}.json").write_text(
+    (out_dir / "run_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=1), encoding="utf-8")
-    with open(status_path, "w", newline="", encoding="utf-8") as f:
+    with open(out_dir / "frame_status.csv", "w", newline="",
+              encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["frame_id", "status"])
         for fid in sorted(frame_status):
             w.writerow([fid, frame_status[fid]])
-    print(f"[{tag}] 完成: 处理 {n_frames} 帧, 成功解码 {n_success}/预期 {expected}, "
-          f"missing {n_missing}, 推理失败 {n_infer_fail}, 轨迹 {n_tracks}, "
-          f"疑似ID切换 {len(id_switch_cands)}, "
-          f"{summary['infer_ms_per_frame_mean']}ms/帧, dets捕获 {det_frames} 帧",
+    print(f"[{tag}] 完成: 处理 {n_frames} 帧, 解码 {n_success}/预期 {expected}, "
+          f"missing {n_missing}, 推理失败 {n_infer_fail}, 钩子失效 "
+          f"{n_hook_missed}, 真实零检出 {n_zero_det}, 检出 {n_dets_total}, "
+          f"轨迹观测 {n_tracked_rows}, 数量比 "
+          f"{summary['track_obs_to_det_ratio']}, 轨迹 {n_tracks}, "
+          f"{summary['infer_ms_per_frame_mean']}ms/帧, dets捕获 {n_hooked} 帧",
           flush=True)
     return summary, frame_status
+
+
+# ---------------------------------------------------------------- 历史适配器
+
+LEGACY_DETS_HEADER = ["frame_id", "x1", "y1", "x2", "y2", "conf", "ts"]
+LEGACY_CURVE_HEADER = ["frame_id", "n_dets", "n_tracked", "ts"]
+
+
+def legacy_ts_adapter(src_dir: Path, dst_dir: Path) -> dict:
+    """旧 ts 格式 → v1.2 显式历史适配器（复审一.6：旧格式仅经本适配器支持）。
+
+    逐文件重写 dets/count_curve 的 ts 列为 timestamp_s；tracks.csv 旧格式
+    （ts/quality_status/-1 行）不在适配范围（须重新推理或人工转换）。
+    返回留痕 dict；不写原目录。
+    """
+    src_dir, dst_dir = Path(src_dir), Path(dst_dir)
+    if not src_dir.is_dir():
+        raise SystemExit(f"适配源目录不存在: {src_dir}")
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    trace = {"src": str(src_dir), "dst": str(dst_dir), "converted": []}
+    for name in sorted(src_dir.glob("*.csv")):
+        with open(name, encoding="utf-8") as f:
+            rd = csv.reader(f)
+            rows = list(rd)
+        if not rows or "ts" not in rows[0]:
+            continue
+        idx = rows[0].index("ts")
+        rows[0][idx] = "timestamp_s"
+        out = dst_dir / name.name
+        with open(out, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows(rows)
+        trace["converted"].append({"file": name.name, "rows": len(rows) - 1})
+    if not trace["converted"]:
+        raise SystemExit(f"{src_dir} 无含 ts 列的 CSV，无可适配文件")
+    (dst_dir / "legacy_adapter_trace.json").write_text(
+        json.dumps(trace, ensure_ascii=False, indent=1), encoding="utf-8")
+    return trace
+
+
+# ---------------------------------------------------------------- 输出校验
+
+VALID_STATUSES = ("valid", "missing", "invalid")
+CURVE_HEADER = ["frame_id", "timestamp_s", "n_dets", "n_tracked",
+                "n_unassigned", "track_det_count_ratio"]
+
+
+def _check_frame_ids(errors, label, ids, exp_frames):
+    """帧 ID 连续性/唯一性/非负（复审一.8）。"""
+    if len(set(ids)) != len(ids):
+        dup = sorted({i for i in ids if ids.count(i) > 1})[:5]
+        errors.append(f"{label}: 帧 ID 重复 {dup}")
+    if any(i < 0 for i in ids):
+        errors.append(f"{label}: 存在负帧 ID")
+    if exp_frames:
+        missing = [i for i in range(exp_frames) if i not in set(ids)]
+        if missing:
+            errors.append(f"{label}: 帧 ID 不完整，缺 {len(missing)} 帧"
+                          f"（如 {missing[:5]}）")
+
+
+def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
+    """生产端接口测试用校验器（契约 v1.2 + 统筹复审 §一.8/一.9）。
+
+    校验单个模型目录（扁平布局：dets/tracks/count_curve/frame_status.csv +
+    run_summary.json）：时间戳、身份 ID、检测保留、完整帧状态、空场/异常
+    语义、帧 ID 连续性/唯一性、逐帧 dets/tracks 行数核对、有限值检查、
+    数量比一致性、绑定列一致、summary 必填与未标定/未绑定声明。
+    返回错误列表（空 = 通过）。
+    """
+    errors = []
+    out_dir = Path(out_dir)
+    tracks_path = out_dir / "tracks.csv"
+    dets_path = out_dir / "dets.csv"
+    curve_path = out_dir / "count_curve.csv"
+    status_path = out_dir / "frame_status.csv"
+    summary_path = out_dir / "run_summary.json"
+    for p in (tracks_path, dets_path, curve_path, status_path, summary_path):
+        if not p.exists():
+            errors.append(f"缺少文件 {p.name}")
+
+    summary = None
+    fps = None
+    exp_frames = expected_frames
+    if summary_path.exists():
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        fps = summary.get("fps")
+        if not (isinstance(fps, (int, float)) and math.isfinite(fps)
+                and fps > 0):
+            errors.append(f"summary fps 非正有限值: {fps!r}")
+        n_frames = summary.get("n_frames")
+        if not (isinstance(n_frames, int) and not isinstance(n_frames, bool)
+                and n_frames >= 0):
+            errors.append(f"summary n_frames 非负整数: {n_frames!r}")
+        else:
+            exp_frames = expected_frames if expected_frames is not None \
+                else n_frames
+        for k in ("video", "session_id", "run_version", "source_id",
+                  "timestamp_basis", "fps_source"):
+            if not summary.get(k):
+                errors.append(f"summary 缺少 {k}")
+        for k in ("detected_persons", "tracked_persons", "unassigned_dets"):
+            v = summary.get(k)
+            if not (isinstance(v, int) and not isinstance(v, bool) and v >= 0):
+                errors.append(f"summary {k} 非负整数: {v!r}")
+        calib = summary.get("calibration") or {}
+        if calib.get("calibrated") is not False:
+            errors.append("未标定样本必须显式 calibration.calibrated=false")
+        if calib.get("calibration_id") is not None:
+            errors.append("无真实标定时 calibration_id 必须为 null（禁止虚构）")
+        if summary.get("camera_binding") not in ("bound", "unbound"):
+            errors.append("summary 必须声明 camera_binding(bound/unbound)")
+        if summary.get("camera_binding") == "unbound" \
+                and summary.get("camera_id") is not None:
+            errors.append("camera_binding=unbound 时 camera_id 必须为 null")
+        if summary.get("camera_binding") == "bound" \
+                and not summary.get("camera_id"):
+            errors.append("camera_binding=bound 时 camera_id 不能为空")
+
+    # ---- frame_status：完整覆盖 + 合法状态值 + 帧 ID 连续唯一 ----
+    status = {}
+    if status_path.exists():
+        ids = []
+        with open(status_path, encoding="utf-8") as f:
+            for r in csv.DictReader(f):
+                s = r["status"].strip()
+                if s not in VALID_STATUSES:
+                    errors.append(f"frame_status 非法状态 {s!r}")
+                status[int(r["frame_id"])] = s
+                ids.append(int(r["frame_id"]))
+        _check_frame_ids(errors, "frame_status", ids, exp_frames)
+
+    # ---- count_curve：帧级语义、有限值、数量比一致性 ----
+    curve = {}
+    if curve_path.exists():
+        ids = []
+        with open(curve_path, encoding="utf-8") as f:
+            rd = csv.DictReader(f)
+            if rd.fieldnames != CURVE_HEADER:
+                errors.append(f"count_curve 表头 {rd.fieldnames} != {CURVE_HEADER}")
+            for r in rd:
+                fid = int(r["frame_id"])
+                ids.append(fid)
+                curve[fid] = r
+                ts_raw = r["timestamp_s"]
+                st = status.get(fid, "valid")
+                if st in ("missing", "invalid"):
+                    if r["n_dets"] != "" or r["n_tracked"] != "":
+                        errors.append(f"帧 {fid} 状态 {st} 但计数非空"
+                                      f"（失败帧被当作有效场）")
+                    if ts_raw != "" and (not math.isfinite(float(ts_raw))
+                                         or float(ts_raw) < 0):
+                        errors.append(f"帧 {fid} 失败帧时间戳非法: {ts_raw}")
+                else:
+                    if ts_raw == "":
+                        errors.append(f"有效帧 {fid} 时间戳为空")
+                        continue
+                    ts = float(ts_raw)
+                    if not math.isfinite(ts) or ts < 0:
+                        errors.append(f"帧 {fid} 时间戳非有限或负: {ts}")
+                    if r["n_dets"] == "":
+                        errors.append(f"有效帧 {fid} 计数为空（有效空场必须显式 0）")
+                        continue
+                    nd, nt, nu = int(r["n_dets"]), int(r["n_tracked"]), \
+                        int(r["n_unassigned"])
+                    if nt + nu != nd:
+                        errors.append(f"帧 {fid} 数量比算术不成立: {nt}+{nu}!={nd}")
+                    if not (0 <= nt <= nd):
+                        errors.append(f"帧 {fid} n_tracked {nt} 越界")
+                    if nd == 0 and (nt != 0 or nu != 0):
+                        errors.append(f"帧 {fid} 空场计数非零")
+                    if nd > 0:
+                        ratio = float(r["track_det_count_ratio"])
+                        if not (0.0 <= ratio <= 1.0):
+                            errors.append(f"帧 {fid} 数量比越界 {ratio}")
+                        if abs(ratio - round(nt / nd, 4)) > 1e-9:
+                            errors.append(f"帧 {fid} 数量比不一致: 记录 {ratio}"
+                                          f" != 重算 {round(nt / nd, 4)}")
+                    elif r["track_det_count_ratio"] != "":
+                        errors.append(f"帧 {fid} 无检出但数量比非空")
+        _check_frame_ids(errors, "count_curve", ids, exp_frames)
+
+    # ---- dets 层：检出保留（含未关联）+ 有限值 ----
+    det_rows = 0
+    per_frame_dets = defaultdict(int)
+    if dets_path.exists():
+        with open(dets_path, encoding="utf-8") as f:
+            rd = csv.DictReader(f)
+            if rd.fieldnames != ["frame_id", "x1", "y1", "x2", "y2", "conf",
+                                 "timestamp_s"]:
+                errors.append(f"dets 表头异常 {rd.fieldnames}（旧 ts 名须经"
+                              " legacy_ts_adapter 转换）")
+            else:
+                for r in rd:
+                    det_rows += 1
+                    fid = int(r["frame_id"])
+                    per_frame_dets[fid] += 1
+                    vals = [float(r[k]) for k in ("x1", "y1", "x2", "y2",
+                                                  "conf", "timestamp_s")]
+                    if not all(math.isfinite(v) for v in vals):
+                        errors.append(f"dets 帧 {fid} 含非有限值")
+                    if not (0.0 <= vals[4] <= 1.0):
+                        errors.append(f"dets 帧 {fid} conf 越界 {vals[4]}")
+
+    # ---- tracks 层：契约 §二 硬约束 ----
+    trk_rows = 0
+    per_frame_trks = defaultdict(int)
+    seen_tf = set()
+    bind_col_vals = {}
+    if tracks_path.exists():
+        with open(tracks_path, encoding="utf-8") as f:
+            rd = csv.DictReader(f)
+            ts_col_present = "timestamp_s" in (rd.fieldnames or [])
+            if not ts_col_present:
+                errors.append("tracks 缺少 timestamp_s 列（旧 ts 名已废弃）")
+            for i, r in enumerate(rd):
+                if not ts_col_present:
+                    break
+                trk_rows += 1
+                fid = int(r["frame_id"])
+                per_frame_trks[fid] += 1
+                tid = int(r["track_id"])
+                if tid < 1:
+                    errors.append(f"tracks 第{i}行非法 track_id {tid}（须 ≥1）")
+                if fid < 0:
+                    errors.append(f"tracks 第{i}行非法 frame_id {fid}")
+                if (tid, fid) in seen_tf:
+                    errors.append(f"tracks 重复 (track_id,frame_id)=({tid},{fid})")
+                seen_tf.add((tid, fid))
+                x1, y1, x2, y2 = (float(r[k]) for k in ("x1", "y1", "x2", "y2"))
+                if not (math.isfinite(x1) and math.isfinite(y1)
+                        and math.isfinite(x2) and math.isfinite(y2)) \
+                        or x2 <= x1 or y2 <= y1:
+                    errors.append(f"tracks 第{i}行退化/非有限框")
+                cf = float(r["conf"])
+                if not math.isfinite(cf) or not (0.0 <= cf <= 1.0):
+                    errors.append(f"tracks 第{i}行 conf 越界 {cf}")
+                if fps and (ts_raw_t := r.get("timestamp_s")):
+                    ts = float(ts_raw_t)
+                    if not math.isfinite(ts) or ts < 0:
+                        errors.append(f"tracks 第{i}行时间戳非法 {ts}")
+                    elif summary and summary.get("timestamp_basis") == \
+                            "frame_index_over_fps" \
+                            and abs(ts - fid / fps) > 1e-9:
+                        errors.append(f"tracks 第{i}行时间戳 {ts} != "
+                                      f"frame_id/fps={fid / fps}")
+                for k in ("camera_id", "image_width", "image_height",
+                          "coordinate_system"):
+                    if k == "camera_id" and summary is not None \
+                            and summary.get("camera_binding") == "unbound":
+                        if r.get(k) not in (None, ""):
+                            errors.append("unbound 样本不得输出 camera_id 列值")
+                        continue
+                    v = r.get(k)
+                    if v in (None, ""):
+                        if k != "camera_id":
+                            errors.append(f"tracks 第{i}行缺绑定列 {k}")
+                    elif k not in bind_col_vals:
+                        bind_col_vals[k] = v
+                    elif bind_col_vals[k] != v:
+                        errors.append(f"tracks 绑定列 {k} 整列不一致")
+        # 逐帧行数与计数核对（复审一.8）
+        for fid, r in curve.items():
+            if r["n_dets"] == "":
+                continue
+            if per_frame_dets.get(fid, 0) != int(r["n_dets"]):
+                errors.append(f"帧 {fid} dets 行数 {per_frame_dets.get(fid, 0)}"
+                              f" != count_curve n_dets {r['n_dets']}")
+            if per_frame_trks.get(fid, 0) != int(r["n_tracked"]):
+                errors.append(f"帧 {fid} tracks 行数 {per_frame_trks.get(fid, 0)}"
+                              f" != count_curve n_tracked {r['n_tracked']}")
+    if trk_rows > det_rows:
+        errors.append("tracks 行数大于 dets 行数（检出未完整保留）")
+    if summary is not None:
+        if summary.get("detected_persons") != det_rows:
+            errors.append(f"summary detected_persons "
+                          f"{summary.get('detected_persons')} != dets 实际行数 "
+                          f"{det_rows}")
+        if summary.get("tracked_persons") != trk_rows:
+            errors.append(f"summary tracked_persons "
+                          f"{summary.get('tracked_persons')} != tracks 实际行数 "
+                          f"{trk_rows}")
+        if summary.get("unassigned_dets") != det_rows - trk_rows:
+            errors.append("summary unassigned_dets != detected - tracked")
+        if det_rows > 0:
+            recomputed = round(trk_rows / det_rows, 6)
+            if abs(summary.get("track_obs_to_det_ratio", -1) - recomputed) > 1e-9:
+                errors.append(f"summary 数量比 {summary.get('track_obs_to_det_ratio')}"
+                              f" != 重算 {recomputed}")
+    return errors
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", required=True)
-    ap.add_argument("--outdir", default=str(REPO / "outputs" / "exp_rq3_video_eval_v3"))
+    ap.add_argument("--outdir",
+                    default=str(REPO / "outputs" / "exp_rq3_video_eval_v1_2_sample"))
     ap.add_argument("--models", default="B0,E0,E4a", help="逗号分隔，默认全跑")
     ap.add_argument("--imgsz", type=int, default=1280)
     ap.add_argument("--max-frames", type=int, default=0)
     ap.add_argument("--count-points", type=int, default=10,
                     help="人工计数固定时点数（默认 10，等距全片）")
-    ap.add_argument("--camera-id", default="cam_unknown",
-                    help="绑定元数据 camera_id（非伪造标定，仅标识来源）")
+    ap.add_argument("--camera-id", default=None,
+                    help="真实相机绑定标识；不提供 = unbound（列省略、null 声明，"
+                         "禁止虚构 cam_unknown）")
+    ap.add_argument("--session-id", default=None,
+                    help="采集会话标识（契约 §三.2/三.3，正式交付必须显式提供）")
+    ap.add_argument("--timestamp-basis",
+                    choices=["frame_index_over_fps", "acquisition"],
+                    default="frame_index_over_fps",
+                    help="frame_index_over_fps=离线固定帧率视频；acquisition="
+                         "实时相机/变帧率（逐帧解码时间戳，禁固定帧率公式）")
+    ap.add_argument("--fps-override", type=float, default=None,
+                    help="显式 FPS 覆盖（须声明；禁止依赖静默 30fps 回退）")
+    ap.add_argument("--legacy-convert", nargs=2, metavar=("SRC", "DST"),
+                    default=None, help="旧 ts 格式历史适配器（只重写 dets/"
+                                       "count_curve 列名，留痕 trace）")
     args = ap.parse_args()
+
+    if args.legacy_convert:
+        trace = legacy_ts_adapter(Path(args.legacy_convert[0]),
+                                  Path(args.legacy_convert[1]))
+        print(json.dumps(trace, ensure_ascii=False, indent=1))
+        return
 
     video = Path(args.video).resolve()
     if not video.exists():
         raise SystemExit(f"视频不存在 {video}")
     out_root = Path(args.outdir).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
+    if not args.session_id:
+        raise SystemExit("正式交付必须显式提供 --session-id（采集会话标识）")
 
     cap = cv2.VideoCapture(str(video))
-    meta_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    raw_fps = cap.get(cv2.CAP_PROP_FPS)
     n_meta = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
     H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
-    vsha = sha256_of(video)
-    if not vsha.startswith(KNOWN_VIDEO_SHA256_PREFIX):
-        raise SystemExit(f"视频 SHA-256 与登记不符（{vsha[:16]}…），"
-                         f"授权红线：变更须人工确认后更新 KNOWN_VIDEO_SHA256_PREFIX")
-    video_info = {"meta_fps": meta_fps, "width": W, "height": H,
-                  "sha256": vsha, "meta_frames": n_meta}
-    print(f"视频指纹核验通过 {vsha[:16]}… 元数据 {n_meta} 帧 @ {meta_fps}fps",
-          flush=True)
+    meta_fps, fps_source = resolve_fps(raw_fps, args.fps_override)
+    source = verify_video_source(video)
+    print(f"视频登记核验通过 {source['source_id']}（{source['sha256'][:16]}…）"
+          f" 元数据 {n_meta} 帧 @ {meta_fps}fps（{fps_source}，"
+          f"时间基 {args.timestamp_basis}）", flush=True)
 
+    video_info = {"meta_fps": meta_fps, "width": W, "height": H,
+                  "meta_frames": n_meta, "source": source,
+                  "fps_source": fps_source}
     points = fix_count_points(n_meta, args.count_points, meta_fps)
     (out_root / "count_points.json").write_text(
         json.dumps(points, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -384,10 +861,11 @@ def main():
         w.writerow(["seq", "frame_id", "timestamp_s", "human_count"])
         for p in points:
             w.writerow([p["seq"], p["frame_id"], p["timestamp_s"], ""])
-    print(f"人工计数时点已固定 {len(points)} 个（基于元数据 {n_meta} 帧）",
-          flush=True)
+    print(f"人工计数时点已固定 {len(points)} 个（P0 人工计数已取消，"
+          "worksheet 仅存档不等待回填）", flush=True)
 
     install_det_recorder()
+    assert_hook_installed()
     tags = [t.strip() for t in args.models.split(",") if t.strip()]
     results, per_model_status = {}, {}
     for tag in tags:
@@ -396,8 +874,6 @@ def main():
         results[tag], per_model_status[tag] = run_model(
             tag, video, out_root, args, meta_fps, video_info)
 
-    # 每模型独立质量状态；合并取最重语义（invalid > missing > valid），
-    # 并记录模型间状态不一致（禁止 setdefault 吞掉任一模型失败）
     all_fids = sorted({f for st in per_model_status.values() for f in st})
     merged, disagreements = {}, 0
     for fid in all_fids:
@@ -414,38 +890,91 @@ def main():
               encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["frame_id", "status"])
-        for fid in all_fids:
-            w.writerow([fid, merged[fid]])
+        for fid in range(n_meta) if n_meta else all_fids:
+            w.writerow([fid, merged.get(fid, "valid")])
 
+    per_model_meta = {}
     for tag in tags:
-        curve = out_root / tag.lower() / f"count_curve_{tag.lower()}.csv"
-        det = trk = val = 0
-        with open(curve, encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                if row["n_dets"] == "":
-                    continue     # missing/invalid 帧：空值非零值
-                val += 1
-                det += int(row["n_dets"])
-                trk += int(row["n_tracked"])
-        results[tag]["n_valid_frames_counted"] = val
-        results[tag]["total_dets"] = det
-        results[tag]["total_tracked_rows"] = trk
+        s = results[tag]
+        per_model_meta[tag] = {
+            "detected_persons": s["detected_persons"],
+            "tracked_persons": s["tracked_persons"],
+            "unassigned_dets": s["unassigned_dets"],
+            "track_obs_to_det_ratio": s["track_obs_to_det_ratio"],
+            "summary_file": f"{tag.lower()}/run_summary.json",
+        }
     run_meta = {
-        "video": str(video), "video_sha256": vsha,
-        "video_meta_fps_full_precision": meta_fps,
-        "video_expected_frames": n_meta,
-        "models": tags, "imgsz": args.imgsz,
-        "contract": "RQ2-RQ3 轨迹数据接口契约 v1.0",
+        "fps": meta_fps,
+        "n_frames": n_meta,
+        "video": str(video),
+        "video_sha256": source["sha256"],
+        "session_id": args.session_id,
+        "source_id": source["source_id"],
+        "camera_id": args.camera_id,
+        "camera_binding": "bound" if args.camera_id else "unbound",
         "coordinate_system": COORD_SYS,
+        "image_width": W, "image_height": H,
+        "timestamp_basis": args.timestamp_basis,
+        "fps_source": fps_source,
+        "run_version": RUN_VERSION,
+        "contract": CONTRACT_VERSION,
+        "models": tags,
+        "processing": {"tracker": TRACKER_NAME, "imgsz": args.imgsz,
+                       "conf": CONF_MAIN, "nms_iou": NMS_IOU_MAIN,
+                       "max_det": MAX_DET_MAIN},
         "frame_status_merge_rule": "invalid > missing > valid；模型不一致计数",
         "frame_status_disagreements_between_models": disagreements,
         "count_points_kept": len(points),
+        "ground_truth": {"status": "UNAVAILABLE", "mae": "N/A",
+                         "note": "P0 火把节视频人工计数已正式取消"
+                                 "（2026-11-28 统筹复审裁定）"},
+        "calibration_status": {"calibrated": False, "calibration_id": None,
+                               "note": UNCALIBRATED_NOTE},
+        "data_source": source.get("description", ""),
+        "authorization": source.get("authorization", ""),
+        "per_model": per_model_meta,
+        "consumer_note": "消费端入口 zone_metrics_v1.load_run_metadata 按模型"
+                         "读取 <model>/run_summary.json；rq2_real_consumption"
+                         "_test.py 可直接以 <model>/ 目录为样本目录消费"
+                         "（tracks.csv/frame_status.csv 同名就绪）。",
     }
     (out_root / "run_summary.json").write_text(
-        json.dumps({"meta": run_meta, "results": results},
-                   ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"模型间 frame_status 不一致 {disagreements} 处；全部完成 → {out_root}",
-          flush=True)
+        json.dumps(run_meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    manifest = {
+        "generated_by": RUN_VERSION,
+        "contract": CONTRACT_VERSION,
+        "video": {"path": str(video), "sha256": source["sha256"],
+                  "source_id": source["source_id"]},
+        "session_id": args.session_id,
+        "camera_id": args.camera_id,
+        "camera_binding": run_meta["camera_binding"],
+        "data_source": run_meta["data_source"],
+        "authorization": run_meta["authorization"],
+        "calibration_status": run_meta["calibration_status"],
+        "ground_truth": run_meta["ground_truth"],
+        "files": [],
+    }
+    for p in sorted(out_root.rglob("*")):
+        if p.is_file() and p.name != "delivery_manifest.json" \
+                and not p.name.startswith("_neutral_init"):
+            manifest["files"].append({
+                "path": str(p.relative_to(out_root)).replace("\\", "/"),
+                "sha256": sha256_of(p), "bytes": p.stat().st_size})
+    (out_root / "delivery_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # 自检：交付前跑接口校验器（截断运行按实际处理帧数核帧状态完整性）
+    all_errors = []
+    for tag in tags:
+        exp = results[tag]["frames_processed"] if args.max_frames else None
+        errs = validate_model_dir(out_root / tag.lower(), expected_frames=exp)
+        for e in errs:
+            all_errors.append(f"[{tag}] {e}")
+    if all_errors:
+        raise SystemExit("接口校验失败，禁止交付：\n" + "\n".join(all_errors))
+    print(f"模型间 frame_status 不一致 {disagreements} 处；接口校验全部通过；"
+          f"全部完成 → {out_root}", flush=True)
 
 
 if __name__ == "__main__":

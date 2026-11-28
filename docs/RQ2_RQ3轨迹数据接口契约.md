@@ -4,9 +4,15 @@
 生成）与 RQ2 消费端（黄，`code/scripts/zone_metrics_v1.py` 及其动态/CSI 下游）。
 本文档是双方轨迹数据传递的唯一契约；字段变更须双方确认并同步修改本文档。
 
-状态：**契约 v1.1**（2026-11-27 第二批B复审整改同步）。消费端硬校验与合成联调
-测试已实现（`code/tests/test_rq2_rq3_contract.py`，14 例全绿）；生产端整改项见 §五，
-整改后样本到位前，真实轨迹消费测试状态为"等待生产端交付"。
+状态：**契约 v1.2**（2026-11-28 PR #13 统筹复审 ADJUST WITH PARTIAL
+ACCEPTANCE 生产端收敛同步；v1.1 → v1.2 变更见文末）。消费端硬校验与合成联调
+测试已实现（`code/tests/test_rq2_rq3_contract.py`，16 例全绿）；生产端整改
+**全部完成**（`rq3_video_eval v1.2.0`，PR #13，分支
+`rq3/video-eval-contract-v1.1`，base = PR #10 HEAD `1d54ffca`（含复审裁定基线
+`3fe1965f`））；整改后真实样本已交付（`code/outputs/exp_rq3_video_eval_v1_2_sample/`，
+三模型全片 + 逐文件 SHA-256 manifest，可直接被
+`code/scripts/rq2_real_consumption_test.py` 按模型目录消费）。
+真实轨迹消费测试状态：**v1.1 样本已由黄完成（§七）；v1.2 样本等待黄执行并回填**（§七）。
 
 v1.0 → v1.1 变更（全部随 PR #10 交付，见 §八）：
 
@@ -18,9 +24,37 @@ v1.0 → v1.1 变更（全部随 PR #10 交付，见 §八）：
   指标未实现）；
 - §八 交付计划按裁定更新：不再拆独立接口 PR，全部随第二批B PR #10。
 
+v1.1 → v1.2 变更（2026-11-28，随 PR #13 生产端整改交付，增补模式：
+不覆盖黄已完成的消费端整改；黄在 v1.1 后的 §4.6.1/§4.7.1 实测回填原文保留）：
+
+- **§五 生产端整改项全部完成**（P0×3 + P1×2 + P2），并落实统筹复审 §一
+  十项限定整改：dets/tracks 三层分离保留（含钩子捕获完整性与复制保护，
+  真实零检出/空检测跳过/钩子失效三态区分）、FPS 硬校验禁静默 30fps、
+  完整 SHA-256 可扩展来源登记（`code/records/video_source_registry.json`）、
+  camera_id 不虚构（unbound 显式声明 + 列省略）、dets/tracks 统一
+  `timestamp_s`（旧 ts 仅经 `legacy_ts_adapter`）、时间基
+  `frame_index_over_fps | acquisition`、帧 ID 连续性/逐帧行数核对/有限值/
+  数量比一致性校验测试补齐、**数量比命名**（`track_det_count_ratio` /
+  `track_obs_to_det_ratio`，quantity_ratio 语义，不宣称实际关联覆盖率，
+  复审一.9）、未标定禁虚构物理指标；
+- **§4.6/§4.7 口径确认**：双数据源口径按统筹复审确认——检测框（dets 层）
+  用于区域人数及物理密度（§4.7 建议口径）；有效身份轨迹（tracks 层）
+  用于速度、方向、流量、停留；两套人数分别保留
+  （`detected_persons`/`tracked_persons` + 逐帧 `n_dets`/`n_tracked`）；
+  数量比按检测与轨迹的实际对应关系计算，**CSI 最终输入口径与质量阈值
+  尚未冻结，不宣布双数据源实际消费完成**；
+- run/summary schema 补充（§三.2）：按模型读取 `<model>/run_summary.json`
+  （顶层 `fps`/`n_frames`/`video` 必需 + `session_id`/`detected_persons`/
+  `tracked_persons` 可选全部提供）；新增 `source_id`、`camera_id`（null=
+  unbound）/`camera_binding`、`timestamp_basis`、`fps_source`、
+  `track_obs_to_det_ratio`、`ground_truth`（GT=UNAVAILABLE，MAE=N/A）；
+- 样本目录为消费端扁平布局：`<model>/{tracks,dets,count_curve,
+  frame_status}.csv + run_summary.json`，`rq2_real_consumption_test.py
+  <model_dir>` 可直接消费。
+
 ## 一、生产端与消费端字段差异表（源码核查结论）
 
-生产端基线：PR #9 `rq3_video_eval.py` + `code/outputs/exp_rq3_video_eval/`；
+生产端基线：下表为最初核查基线（PR #9 `rq3_video_eval.py`）留档；**整改后现状 = `rq3_video_eval v1.2.0`（§五 逐项状态）**，新样本 `exp_rq3_video_eval_v1_2_sample/`；
 消费端基线：PR #3 `zone_metrics_v1.load_tracks` + `docs/区域指标v1空间尺度接口.md`。
 
 | # | 项 | 生产端现状 | 消费端要求 | 差异处理 |
@@ -145,9 +179,11 @@ x1..y2 一律为**原图**像素坐标（左上角原点、y 向下）。生产�
 **标定像素 = 系数 × 轨迹像素**）；不一致或无法验证 → 物理指标一律 None，
 计数指标不受影响。合成标定跳过绑定校验，仅用于开发/测试/展示。
 
-## 4.6 检测/轨迹/关联覆盖率口径（v1.1 新增，待双方共同确认）
+## 4.6 检测/轨迹/数量比口径（v1.1 新增；v1.2 已确认并更名）
 
-**状态：口径待与邓共同确认；关联覆盖率指标消费端未实现。**
+**状态：口径 2026-11-28 双方确认；按统筹复审一.9 更名数量比语义——
+`n_tracked/n_dets` 仅证明轨迹观测/检出数量比，未经关联索引验证，
+禁止宣称实际关联覆盖率（消费端比率指标接入仍待样本对比证据）。**
 
 三层数据（§4.0）对应三种覆盖率，语义不得混用：
 
@@ -182,7 +218,7 @@ x1..y2 一律为**原图**像素坐标（左上角原点、y 向下）。生产�
   （比值 0.67–0.81），系统性低估幅度不能只用全片单一比率近似，区域级报告
   应分列。
 
-## 4.7 双数据源口径建议（复审 §四，待与邓共同确认）
+## 4.7 双数据源口径（复审 §四；v1.2 邓方确认采纳，CSI 输入口径未冻结）
 
 **建议口径（后续采用；2026-11-28 起消费端已实现对照脚本
 `rq2_dual_source_compare.py`，实测结果见 §4.7.1）**：
@@ -252,12 +288,12 @@ CSI 区域）。两套人数同一落脚点口径（框底边中点，position_m
 
 | 优先级 | 项 | 对应差异表 # |
 |---|---|---|
-| P0 | `ts` → `timestamp_s` 列名迁移 | 1 |
-| P0 | track_id=-1 行不得写入轨迹 CSV | 3 |
-| P0 | 输出 frame_status.csv（解码/推理失败显式标 invalid，禁止静默 break） | 10 |
-| P1 | 追加绑定列 camera_id / image_width / image_height / coordinate_system | 6–8 |
-| P1 | summary JSON 保留全精度 fps（已具备，确认不取整） | 2、11 |
-| P2 | quality_status 实现真实语义或删除 | 9 |
+| P0 | `ts` → `timestamp_s` 列名迁移（dets 同步统一，旧 ts 仅经 legacy_ts_adapter） | 1 | ✅ v1.2.0 |
+| P0 | track_id=-1 行不得写入轨迹 CSV（未关联检出保留 dets 层） | 3 | ✅ v1.2.0 |
+| P0 | 输出 frame_status.csv（解码/推理失败显式标 invalid，禁止静默 break） | 10 | ✅ v1.2.0 |
+| P1 | 追加绑定列 camera_id / image_width / image_height / coordinate_system | 6–8 | ✅ v1.2.0（camera_id 无真实绑定=unbound 列省略，禁虚构） |
+| P1 | summary JSON 保留全精度 fps（已具备，确认不取整） | 2、11 | ✅ v1.2.0（FPS 硬校验，禁静默 30fps） |
+| P2 | quality_status 实现真实语义或删除 | 9 | ✅ v1.2.0（已删除） |
 
 ## 六、消费端整改项（黄，已完成）
 
@@ -282,11 +318,24 @@ CSI 区域）。两套人数同一落脚点口径（框底边中点，position_m
       整数参数禁静默截断）
 - [x] 三层数据语义区分（§4.0：原始检测 / 有效身份轨迹 / 逐帧质量状态；
       缺失帧 / 推理失败 / 有效空场 / 跟踪未确认四态独立）
-- [ ] §4.6 覆盖率口径双方共同确认（关联覆盖率指标未实现）
-- [ ] §4.7 双数据源口径双方共同确认（检测数统计人数/密度为建议口径，
-      当前轨迹人数保留为对照，未实现检测层消费）
-- [ ] quality_status 真实语义（生产端 P2 整改项，消费端不依赖）
-- [ ] 生产端整改完成（等待邓的 Agent，见 §五）
+- [x] §4.6 口径双方确认（2026-11-28：数量比语义，关联覆盖率指标待证据）
+- [x] §4.7 双数据源口径双方确认（2026-11-28：检测框→区域人数/物理密度，
+      轨迹→速度/方向/流量/停留；两套人数分列保留；**CSI 最终输入口径与
+      质量阈值未冻结，不宣布双数据源实际消费完成**）
+- [x] quality_status 真实语义（生产端 P2：已删除该列，消费端不依赖）
+- [x] 生产端整改完成（`rq3_video_eval v1.2.0`，PR #13，统筹复审 §一
+      十项全部落地；接口测试 `test_rq3_video_eval_v11.py` 11 组全绿 +
+      缺陷注入 31 项全部检出 + PR #11 校验器/格式测试迁移 12 例全绿）
+- [x] 整改后真实视频轨迹样本交付（三模型全片 1313 帧，
+      `code/outputs/exp_rq3_video_eval_v1_2_sample/`，逐文件 SHA-256
+      manifest + 来源/授权/未标定/GT=UNAVAILABLE 声明；历史产物保留未动）
+- [ ] **整改后真实样本消费端验证（等待黄执行**：按模型目录运行
+      `python code/scripts/rq2_real_consumption_test.py
+      code/outputs/exp_rq3_video_eval_v1_2_sample/<model>`（zones.json 已附
+      验证用途区域），核对检测层与轨迹层区域人数、速度、方向、流量、
+      停留与质量门控，产出双数据源对比证据；E0/E4a 大文件请本地核验
+      完整 SHA-256（delivery_manifest.json）；结果回填本文档与 PR 评论；
+      **未通过前不得宣布接口联调完成**）
 - [x] 整改后真实视频轨迹样本消费测试（2026-11-28 完成，PR #13 样本
       exp_rq3_video_eval_v1_1_sample：三模型契约硬校验通过、质量零异常、
       未标定物理指标全 None；区域级双数据源对照见 §4.7.1。联合验收冻结
@@ -309,6 +358,24 @@ v1.0 → v1.1 变更范围与上下游兼容性：
 | §4.6 覆盖率口径 | 文档新增，指标未实现 | 待共同确认 | 不影响现有数据流 |
 | 动态指标遵守本契约（复审 §4.5） | 约束性 | 无 | — |
 
-确认状态：本文档 v1.1 消费端改动为黄单方实施（复审 §四.2 裁定范围）；
-§4.6 口径与 quality_status 语义**尚待与邓共同确认**；真实消费测试等待
-生产端整改后样本。
+### v1.2 交付记录（2026-11-28 统筹复审）
+
+- PR #13 为最终视频生产端收敛方向（分支 `rq3/video-eval-contract-v1.1`）。
+  **Base 显式确认**：`rq2/zone-metrics-v1-dynamic` @ `1d54ffca`（PR #10
+  当前 HEAD，包含复审裁定基线 `3fe1965f`；**非自动重定基假设**；PR #10
+  合并 main 后须再次显式确认 PR #13 的 base/HEAD/Tree/diff 并人工 rebase）；
+  PR #11 停止独立合并，其校验器与格式测试有效部分已迁移入 PR #13
+  （`rq3_track_contract_check.py` v1.2 + `test_rq3_track_contract_format.py`
+  12 例）。
+- CI：保留 PR #10/#12/#13 全部有效测试（含新增 `rq3-video-contract-v11`
+  job 与迁移的 `rq3-track-contract` job）。
+- 授权：轨迹衍生数据经负责人确认允许团队仓库共享（2026-11-28 裁定，
+  公开仓库保留样本）；视频本体不入库。
+- GT=UNAVAILABLE / MAE=N/A：P0 火把节视频人工计数正式取消；后续定量
+  评价采用受控采集数据（新来源先登记
+  `code/records/video_source_registry.json` 再运行）。
+
+确认状态：本文档 v1.2 消费端部分为黄的实施（v1.1 + 1d54ffca 的
+§4.6.1/§4.7.1 实测回填，本 PR 未改动消费端代码）；§4.6/§4.7 口径
+2026-11-28 双方确认；v1.1 样本消费测试黄已完成，v1.2 样本真实消费测试
+等待黄执行后回填。
