@@ -1,0 +1,27 @@
+{
+ "zones": {
+  "B": {
+   "det_persons": 2,
+   "occupancy": {
+    "mean_per_frame_valid": 1.0,
+    "peak": 1
+   },
+   "density": {
+    "physical_ok": true,
+    "area_m2": 25.0,
+    "mean_per_m2": 0.04,
+    "peak_per_m2": 0.04,
+    "excluded_from_numerator": 0,
+    "exclusion_reasons": {}
+   }
+  }
+ },
+ "quality": {
+  "truncated_box_observations": 1,
+  "calibration_resolution_mismatch_observations": 0,
+  "roi_projection_singular": []
+ },
+ "global": {
+  "reconciles": true
+ }
+}

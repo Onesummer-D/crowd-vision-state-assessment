@@ -1,0 +1,9 @@
+{
+ "zones": {"A": {"det_persons": 0,
+                   "occupancy": {"mean_per_frame_valid": null, "peak": null,
+                                  "valid_frame_coverage": 0.0,
+                                  "frames_valid": 0, "frames_missing": 1,
+                                  "frames_invalid": 1}}},
+ "global": {"det_persons": 0, "zone_sum": 0, "reconciles": true},
+ "valid_frame_coverage": 0.0
+}

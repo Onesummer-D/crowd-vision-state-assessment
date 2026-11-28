@@ -1,0 +1,2 @@
+{"camera_id": "cam_01", "coordinate_system": "image_px_top_left_y_down",
+ "zones": [{"name": "B", "x1": 100, "y1": 0, "x2": 200, "y2": 100}]}
