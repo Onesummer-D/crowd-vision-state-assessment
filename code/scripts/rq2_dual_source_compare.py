@@ -100,17 +100,17 @@ def main():
 
     run_summary = json.loads((d / "run_summary.json").read_text(
         encoding="utf-8"))
-    # 区域定义：优先样本交付的 zones.json（v1.2，双数据源与 zm.compute 同
-    # ROI）；否则用命令行第二参数（v1.1 消费端自建，报告中声明）。
+    # 区域定义：命令行显式提供时优先（修正版/对照版）；否则用样本交付的
+    # zones.json（v1.2，双数据源与 zm.compute 同 ROI）；皆无则报错。
     delivered_zones = d / "zones.json"
-    if delivered_zones.exists():
+    if args.zones_json is not None:
+        zones_path = args.zones_json
+        zones_provenance = "命令行显式提供（消费端区域定义）；样本自带 " \
+                           "zones.json 存在但被显式参数覆盖"
+    elif delivered_zones.exists():
         zones_path = delivered_zones
         zones_provenance = "样本交付（生产端 zones.json，双数据源与 " \
                            "zm.compute 使用同一 ROI）"
-    elif args.zones_json is not None:
-        zones_path = args.zones_json
-        zones_provenance = "消费端自建（样本不含区域文件），仅供双数据源" \
-                           "对照，非经核验的正式 CSI 区域"
     else:
         raise SystemExit("样本无 zones.json，请提供消费端区域文件参数")
     zones, zones_meta = zm.load_zones_v1(zones_path)

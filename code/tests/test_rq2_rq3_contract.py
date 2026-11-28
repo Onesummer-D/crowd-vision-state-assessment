@@ -460,6 +460,104 @@ def test_integer_params_no_silent_truncation():
         raise AssertionError("DynamicConfig 未拒绝布尔整数参数")
 
 
+def test_roi_continuous_full_frame_boundary():
+    """验收 §二：连续坐标全幅 ROI [0,W]×[0,H] 的边界语义（3840×2160 夹具）。
+
+    覆盖：四条图像外边中点、四角、共享边界及其两侧、真正区外点；
+    共享边界唯一归属规则 = 先声明先赢（确定性，两次调用结果一致）。
+    边界包容语义（point_in_polygon：点在边上含顶点属于该区域）保证
+    贴边落脚点（y2 可达 2160.0 的连续浮点坐标）不再漏出 ROI。"""
+    W, H, HALF = 3840, 2160, 1920
+    zones_path = Path(tempfile.mkdtemp()) / "zones_full_frame.json"
+    zones_path.write_text(json.dumps({
+        "mode": "formal",
+        "coordinate_system": "image_px_top_left_y_down",
+        "zones": [
+            {"name": "west_open", "type": "open", "polygon":
+                [[0, 0], [HALF, 0], [HALF, H], [0, H]]},
+            {"name": "east_corridor", "type": "corridor", "bottleneck": True,
+             "polygon": [[HALF, 0], [W, 0], [W, H], [HALF, H]]},
+        ]}, ensure_ascii=False), encoding="utf-8")
+    zones, meta = zm.load_zones_v1(zones_path)
+    assert meta["mode"] == "formal" and len(zones) == 2
+
+    outside = zm.OUTSIDE
+    cases = [
+        # 四条图像外边中点（边界包容 → 属于 ROI）
+        (0.0, H / 2, "west_open"), (W, H / 2, "east_corridor"),
+        (HALF, 0.0, "west_open"), (HALF, H, "west_open"),
+        # 四角（顶点属于多边形）
+        (0.0, 0.0, "west_open"), (W, 0.0, "east_corridor"),
+        (0.0, H, "west_open"), (W, H, "east_corridor"),
+        # 共享边界及其两侧（恰在边界 → 先声明先赢，唯一且确定）
+        (HALF, 500.0, "west_open"),
+        (HALF - 1e-4, 500.0, "west_open"),
+        (HALF + 1e-4, 500.0, "east_corridor"),
+        # 合法连续坐标贴近边界（浮点落脚点落在像素间，不得漏出）
+        (W - 1e-4, H - 1e-4, "east_corridor"),
+        # 真正区外（检测坐标理论可略微越图，须显式留痕为区外）
+        (-0.5, 100.0, outside), (W + 0.5, 100.0, outside),
+        (100.0, -0.5, outside), (100.0, H + 0.5, outside),
+    ]
+    for px, py, exp in cases:
+        name, _hits = zm.assign_zone_v1(px, py, zones)
+        assert name == exp, \
+            f"落脚点 ({px},{py}) 期望 {exp} 实际 {name}"
+    # 共享边界归属的确定性（重复调用结果一致，先声明先赢）
+    for _ in range(3):
+        name, hits = zm.assign_zone_v1(HALF, 700.0, zones)
+        assert name == "west_open" and hits == 2, \
+            f"共享边界应两区命中且先声明先赢: name={name} hits={hits}"
+
+
+def test_truncated_vs_legitimate_footpoint():
+    """区分合法连续坐标与截断落脚点的物理可靠性（验收 §二）。
+
+    标定绑定时：贴图边框（x1<=0 / y1<=0 / x2>=W / y2>=H）记 truncated
+    （人员可能被画面截断，落脚点物理可靠性降级）；框在图内（含连续
+    坐标贴近边界）不记。未标定时不得推断截断（保持 None 语义）。"""
+    d = Path(tempfile.mkdtemp())
+    (d / "zones.json").write_text(json.dumps(
+        {"zones": [{"name": "A", "x1": 0, "y1": 0, "x2": 200, "y2": 100}]}),
+        encoding="utf-8")
+    rows = [
+        # 合法连续坐标：框贴底边但未越界（y2=99.6 < 100）→ 不截断
+        [0, 0.0, 1, 10, 20, 60, 99.6, 0.9],
+        # 截断：框达图边界（y2=100.0 >= H）→ truncated
+        [0, 0.0, 2, 150, 50, 190, 100.0, 0.9],
+        # 截断：框越界（x2=200.4 > W）→ truncated
+        [0, 0.0, 3, 150, 10, 200.4, 60, 0.9],
+    ]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["frame_id", "timestamp_s", "track_id", "x1", "y1",
+                "x2", "y2", "conf"])
+    w.writerows(rows)
+    (d / "tracks.csv").write_text(buf.getvalue(), encoding="utf-8")
+
+    zones, zmeta = zm.load_zones_v1(d / "zones.json")
+    tracks, tmeta = zm.load_tracks(d / "tracks.csv")
+    # —— 未标定：不推断截断 ——
+    out = zm.compute(tracks, zones, FPS, n_frames=1, calibration=None,
+                     zones_meta=zmeta, track_meta=tmeta)
+    assert out[4]["truncated_box_observations"] == 0, \
+        "未标定时不得推断截断"
+    # —— 合成标定绑定（200×100，合法分辨率一致）——
+    calib_path = d / "calib.json"
+    calib_path.write_text(json.dumps(CALIB_OK, ensure_ascii=False),
+                          encoding="utf-8")
+    calib = zm.load_calibration(calib_path)
+    out = zm.compute(tracks, zones, FPS, n_frames=1, calibration=calib,
+                     zones_meta=zmeta, track_meta=tmeta)
+    q = out[4]
+    assert q["truncated_box_observations"] == 2, \
+        f"贴边/越界两框应记截断: {q['truncated_box_observations']}"
+    assert q["calibration_resolution_mismatch_observations"] == 1, \
+        "越图框（x2>W+eps）按既有 v1 语义同时记分辨率不匹配观测；贴边不越界不记"
+    # 落脚点区域归属不受截断影响（三框落脚点均在 A 内 → 占用 3）
+    assert out[0][0][1] == 3, f"帧 0 占用应含三框: {out[0][0]}"
+
+
 def main():
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]
