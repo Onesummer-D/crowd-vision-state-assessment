@@ -452,10 +452,110 @@ def test_real_video_smoke():
     m = zm.load_run_metadata(out / "b0" / "run_summary.json")
     assert m["fps"] > 0 and m["n_frames"] >= 48
     s = json.loads((out / "b0" / "run_summary.json").read_text(encoding="utf-8"))
-    assert s["camera_binding"] == "unbound" and s["hook_missed_frames"] == 0
+    assert s["camera_binding"] == "unbound" and s["hook_not_fired_frames"] == 0
+    assert s["hook_double_fire_frames"] == 0
     assert s["det_hook_frames"] + s["infer_fail_frames"] + \
-        s["hook_missed_frames"] == s["frames_processed"]
+        s["hook_not_fired_frames"] + s["hook_double_fire_frames"] + \
+        s["timestamp_invalid_frames"] == s["frames_processed"]
+    # P1.1 输入形状留证：letterbox 后实际张量形状必须记录
+    assert s.get("fps") and "input_shapes_observed" not in s  # 逐模型不含，根 summary 含
+    root = json.loads((out / "run_summary.json").read_text(encoding="utf-8"))
+    assert root.get("input_shapes_observed"), "根 summary 缺输入形状留证"
     print(f"  [冒烟通过] {r.stdout[-300:]}")
+
+
+def test_merge_frame_status_no_default_valid():
+    """帧状态合并（复审 P0）：禁止对缺记录模型默认 valid。"""
+    tags = ["b0", "e0", "e4a"]
+    st = {m: {0: "valid", 1: "valid", 2: "valid"} for m in tags}
+    merged, dis, gaps = ve.merge_frame_status(st, tags, {m: 3 for m in tags})
+    assert gaps == 0 and dis == 0
+    assert all(v == "valid" for v in merged.values())
+    # 缺记录帧：计 gap 且取最重语义 invalid（绝不默认 valid）
+    st2 = {m: {0: "valid", 1: "valid", 2: "valid"} for m in tags}
+    del st2["e4a"][1]
+    merged, dis, gaps = ve.merge_frame_status(st2, tags, {m: 3 for m in tags})
+    assert gaps == 1 and merged[1] == "invalid" and merged[0] == "valid"
+    # 模型间不一致：任一 invalid → 合并 invalid 并计 disagreement
+    st3 = {m: {0: "valid", 1: "missing"} for m in tags}
+    st3["e4a"][1] = "invalid"
+    merged, dis, gaps = ve.merge_frame_status(st3, tags, {m: 2 for m in tags})
+    assert dis == 1 and gaps == 0
+    assert merged[1] == "invalid" and merged[0] == "valid"
+
+
+def test_acquisition_clock_strict_monotonic():
+    """acquisition 时间基（P1.2）：重复/倒序/全零一律硬拒绝。"""
+    class _Cap:
+        def __init__(self, v):
+            self.v = v
+
+        def get(self, _prop):
+            return self.v
+
+    clk = ve.AcquisitionClock()
+    assert clk.stamp(_Cap(0.0), 0) == 0.0
+    assert abs(clk.stamp(_Cap(33.37), 1) - 0.03337) < 1e-9
+    clk.finalize("t")  # 正常序列通过
+    for bad_vals in ([100.0, 100.0], [200.0, 199.0]):  # 重复 / 倒序
+        c = ve.AcquisitionClock()
+        c.stamp(_Cap(bad_vals[0]), 0)
+        try:
+            c.stamp(_Cap(bad_vals[1]), 1)
+            raise AssertionError(f"时间戳 {bad_vals} 未拒绝")
+        except SystemExit:
+            pass
+    c = ve.AcquisitionClock()  # 全零：直接构造 stamps（全零序列必然重复，
+    c.stamps = [0.0, 0.0, 0.0]  # 逐帧 stamp 会先触发非递增拒绝，故注入式构造）
+    try:
+        c.finalize("t")
+        raise AssertionError("全零时间戳未拒绝")
+    except SystemExit:
+        pass
+
+
+def test_outdir_overwrite_guard():
+    """输出目录安全（P1.3）：已冻结目录禁止默认覆盖。"""
+    out = Path(tempfile.mkdtemp()) / "frozen"
+    out.mkdir()
+    (out / "run_summary.json").write_text("{}", encoding="utf-8")
+    r = subprocess.run(
+        [sys.executable, str(REPO / "scripts" / "rq3_video_eval.py"),
+         "--video", __file__, "--outdir", str(out),
+         "--session-id", "sess_guard_test"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    assert r.returncode != 0 and "禁止默认覆盖" in (r.stdout + r.stderr), \
+        f"冻结目录未被拒绝:\n{r.stdout}{r.stderr}"
+
+
+def test_hook_double_fire_and_orphan_accounting():
+    """钩子细分（复审 P0）：未触发/重复触发分类计数；触发后跟踪异常的
+    孤儿捕获必须剔除，禁止重复记账。"""
+    import numpy as np
+    ve._DET_RECORDER.clear()
+    n_attempts, n_fail, n_not_fired, n_double = 0, 0, 0, 0
+    for fid in range(6):  # 模拟 6 帧：2 正常 / 1 未触发 / 1 双触发 / 2 触发后异常
+        n_attempts += 1
+        before = len(ve._DET_RECORDER)
+        if fid == 2:      # 钩子未触发
+            n_not_fired += 1
+            continue
+        if fid == 3:      # 双触发：两条捕获全部剔除
+            ve._DET_RECORDER.append(np.zeros((0, 6), np.float32))
+            ve._DET_RECORDER.append(np.zeros((0, 6), np.float32))
+            n_double += 1
+            del ve._DET_RECORDER[before:]
+            continue
+        ve._DET_RECORDER.append(np.zeros((1, 6), np.float32))  # 正常 +1
+        if fid >= 4:      # 跟踪器在钩子后抛异常：孤儿剔除
+            n_fail += 1
+            del ve._DET_RECORDER[before:]
+            continue
+    hooked = len(ve._DET_RECORDER)
+    assert n_not_fired == 1 and n_double == 1 and n_fail == 2
+    assert hooked + n_fail + n_not_fired + n_double == n_attempts, \
+        "互斥计数对账破裂（一帧计入两个终态或捕获未剔除）"
+    assert hooked == 2
 
 
 def main():

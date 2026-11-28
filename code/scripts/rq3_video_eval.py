@@ -63,7 +63,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 from rq3_preprocess import CONF_MAIN, NMS_IOU_MAIN, MAX_DET_MAIN  # noqa: E402
 
-RUN_VERSION = "rq3_video_eval v1.2.0"
+RUN_VERSION = "rq3_video_eval v1.2.1"
 CONTRACT_VERSION = "RQ2-RQ3 轨迹数据接口契约 v1.2"
 SOURCE_REGISTRY = REPO / "records" / "video_source_registry.json"
 
@@ -93,6 +93,9 @@ UNCALIBRATED_NOTE = ("未标定：无实测标定（calibration_id=null）；物
 # ---- ByteTrack 更新前检出捕获（dets 层数据源）----
 _DET_RECORDER = []       # 每模型清空；元素 = update 输入 ndarray (N,6) xyxy,conf,cls
 _BT_UPDATE_ORIG = None
+# ---- 模型实际输入张量形状记录（P1.1：rect/letterbox 行为留证）----
+_INPUT_SHAPES = []       # (N,C,H,W)，BasePredictor.preprocess 输出
+_SHAPE_RECORDER_INSTALLED = [False]
 
 
 def install_det_recorder():
@@ -117,13 +120,40 @@ def install_det_recorder():
     BYTETracker.update = _patched
 
 
-def assert_hook_installed():
-    """启动自检：确认补丁真实生效（防止钩子失效被静默吞掉）。"""
+def install_input_shape_recorder():
+    """钩 BasePredictor.preprocess：记录 letterbox 后实际输入张量形状。
+
+    P1.1（PR #16 二轮复审）：model.track 的 rect 行为与输入尺寸必须留证；
+    本录制只观察不干预。P0 视频结果不得直接解释为固定 1280 方形板端输入的
+    等价验证（板端等价性待 RK3588 集成线实测）。
+    """
+    if _SHAPE_RECORDER_INSTALLED[0]:
+        return
+    from ultralytics.engine.predictor import BasePredictor
+    orig = BasePredictor.preprocess
+
+    def _wrapped(self, im):
+        out = orig(self, im)
+        try:
+            _INPUT_SHAPES.append(tuple(int(v) for v in out.shape))
+        except Exception:  # noqa: BLE001 录制不得影响主流程
+            pass
+        return out
+
+    _wrapped._shape_recorder_patched = True
+    BasePredictor.preprocess = _wrapped
+    _SHAPE_RECORDER_INSTALLED[0] = True
+
+
+def assert_recorders_installed():
+    """启动自检：dets 钩子与输入形状录制必须真实生效（防静默失效）。"""
     from ultralytics.trackers.byte_tracker import BYTETracker
     fn = BYTETracker.update
     if not getattr(fn, "_det_recorder_patched", False):
         raise SystemExit("BYTETracker.update 钩子未生效（可能被其他代码还原），"
                          "禁止运行：dets 层将无法捕获")
+    if not _SHAPE_RECORDER_INSTALLED[0]:
+        raise SystemExit("输入形状录制未生效，禁止运行：rect/输入尺寸无法留证")
 
 
 def sha256_of(path: Path) -> str:
@@ -219,17 +249,47 @@ def admit_track_row(tid: int, frame_id: int,
     return "ok"
 
 
-def frame_timestamp(cap, frame_id: int, fps: float, basis: str) -> float:
+class AcquisitionClock:
+    """acquisition 时间基逐帧核验（P1.2：重复/倒序/全零禁止静默视为有效）。
+
+    CAP_PROP_POS_MSEC 仅作为**待核验的离线来源时间轴**；真实相机采集
+    时间戳的可靠性由板端集成线实际验证（RK3588 到货后）。
+    """
+
+    def __init__(self):
+        self.stamps = []
+
+    def stamp(self, cap, frame_id: int) -> float:
+        ts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
+        if ts_ms is None or not math.isfinite(ts_ms) or ts_ms < 0:
+            raise SystemExit(f"acquisition 时间基不可用（帧 {frame_id} "
+                             f"POS_MSEC={ts_ms!r}）：实时/变帧率来源必须提供"
+                             "实际采集时间戳")
+        ts = ts_ms / 1000.0
+        if self.stamps and ts <= self.stamps[-1]:
+            raise SystemExit(
+                f"acquisition 时间戳非严格递增（帧 {frame_id}: "
+                f"{self.stamps[-1]} -> {ts}）：重复/倒序时间戳禁止静默视为"
+                "有效（P1.2）")
+        self.stamps.append(ts)
+        return ts
+
+    def finalize(self, tag: str) -> None:
+        if self.stamps and all(s == 0.0 for s in self.stamps):
+            raise SystemExit(
+                f"[{tag}] acquisition 时间戳全零（{len(self.stamps)} 帧）："
+                "POS_MSEC 对本来源不可用，禁止静默视为有效（P1.2）")
+
+
+def frame_timestamp(cap, frame_id: int, fps: float, basis: str,
+                    clock: AcquisitionClock = None) -> float:
     """时间基（复审一.7）：离线固定帧率 = frame_id/fps；实时/变帧率 =
     逐帧实际解码时间戳（acquisition），禁止套用固定帧率公式。"""
     if basis == "frame_index_over_fps":
         return frame_id / fps
-    ts_ms = cap.get(cv2.CAP_PROP_POS_MSEC)
-    if ts_ms is None or not math.isfinite(ts_ms) or ts_ms < 0:
-        raise SystemExit(f"acquisition 时间基不可用（帧 {frame_id} "
-                         f"POS_MSEC={ts_ms!r}）：实时/变帧率来源必须提供"
-                         "实际采集时间戳")
-    return ts_ms / 1000.0
+    if clock is None:
+        raise SystemExit("acquisition 时间基缺少 AcquisitionClock 实例")
+    return clock.stamp(cap, frame_id)
 
 
 def run_model(tag: str, video: Path, out_root: Path, args,
@@ -257,13 +317,18 @@ def run_model(tag: str, video: Path, out_root: Path, args,
     n_success = 0           # 成功解码帧数（真实值，非循环次数）
     n_missing = 0           # 视频本身缺帧（EOF 之前读取失败且重试无效）
     n_infer_fail = 0        # 推理异常（invalid）
-    n_hook_missed = 0       # 钩子未前进（钩子失效/跟踪器跳过，invalid）
+    n_hook_not_fired = 0    # 钩子未前进（跟踪器跳过，invalid）
+    n_hook_double_fire = 0  # 钩子重复前进（重复记账，invalid）
+    n_track_after_hook = 0  # 钩子已触发但跟踪异常（孤儿捕获已剔除）
+    n_ts_invalid = 0        # 时间戳非法（invalid）
     n_zero_det = 0          # 真实零检出（钩子前进且空数组）
     n_infer_attempts = 0    # 到达推理调用的帧数
     n_eof_tail = 0          # EOF 后读取尝试次数（正常片尾，不计缺失）
-    missing_frames, infer_fail_frames, hook_missed_frames = [], [], []
+    missing_frames, infer_fail_frames = [], []
+    hook_not_fired_frames, hook_double_frames = [], []
     dropped = defaultdict(int)
     frame_status = {}
+    clock = AcquisitionClock() if args.timestamp_basis == "acquisition" else None
     W = H = None
     expected = video_info["meta_frames"]     # 元数据帧数
     max_attempts = max(3 * expected, expected + 300) if expected else 100000
@@ -324,6 +389,11 @@ def run_model(tag: str, video: Path, out_root: Path, args,
                 frame_status[n_frames] = "invalid"
                 infer_fail_frames.append(n_frames)
                 n_infer_fail += 1
+                # 钩子已触发后跟踪异常：剔除孤儿捕获，禁止重复记账
+                # （否则该帧既记推理失败又占一条捕获，下一帧对账偏移）
+                if len(_DET_RECORDER) > n_rec_before:
+                    n_track_after_hook += len(_DET_RECORDER) - n_rec_before
+                    del _DET_RECORDER[n_rec_before:]
                 wc.writerow([n_frames, "", "", "", "", ""])
                 n_frames += 1
                 continue
@@ -331,16 +401,23 @@ def run_model(tag: str, video: Path, out_root: Path, args,
             advanced = len(_DET_RECORDER) - n_rec_before
             if advanced != 1:
                 frame_status[n_frames] = "invalid"
-                hook_missed_frames.append(n_frames)
-                n_hook_missed += 1
+                if advanced == 0:
+                    hook_not_fired_frames.append(n_frames)
+                    n_hook_not_fired += 1
+                else:
+                    # 重复记账：该帧捕获全部剔除，禁止污染后续对账
+                    hook_double_frames.append(n_frames)
+                    n_hook_double_fire += 1
+                    del _DET_RECORDER[n_rec_before:]
                 wc.writerow([n_frames, "", "", "", "", ""])
                 n_frames += 1
                 continue
-            ts = frame_timestamp(cap, n_frames, fps, args.timestamp_basis)
+            ts = frame_timestamp(cap, n_frames, fps, args.timestamp_basis,
+                                 clock)
             if not math.isfinite(ts) or ts < 0:
                 frame_status[n_frames] = "invalid"
-                infer_fail_frames.append(n_frames)
-                n_infer_fail += 1
+                n_ts_invalid += 1
+                del _DET_RECORDER[n_rec_before:]  # 时间戳非法：捕获剔除
                 wc.writerow([n_frames, "", "", "", "", ""])
                 n_frames += 1
                 continue
@@ -386,14 +463,19 @@ def run_model(tag: str, video: Path, out_root: Path, args,
             n_frames += 1
     cap.release()
 
-    # 钩子总账硬校验：捕获帧 + 推理异常 + 钩子失效 == 推理尝试数，
-    # 任何对不上都说明 dets 层不完整，拒绝交付
+    # 钩子总账硬校验（互斥计数：每帧恰好计入一个终态，禁止重复记账）：
+    # 捕获帧 + 推理异常 + 钩子未触发 + 钩子重复触发 + 时间戳非法 == 尝试数；
+    # 推理异常中的"钩子触发后跟踪异常"单独计数（其孤儿捕获已剔除）。
     n_hooked = len(_DET_RECORDER)
-    if n_hooked + n_infer_fail + n_hook_missed != n_infer_attempts:
+    if n_hooked + n_infer_fail + n_hook_not_fired + n_hook_double_fire \
+            + n_ts_invalid != n_infer_attempts:
         raise SystemExit(
             f"[{tag}] 钩子完整性对账失败：捕获 {n_hooked} + 推理失败 "
-            f"{n_infer_fail} + 钩子失效 {n_hook_missed} != 尝试 "
+            f"{n_infer_fail} + 未触发 {n_hook_not_fired} + 重复触发 "
+            f"{n_hook_double_fire} + 时间戳非法 {n_ts_invalid} != 尝试 "
             f"{n_infer_attempts}；dets 层不完整，禁止交付")
+    if clock is not None:
+        clock.finalize(tag)
 
     # 帧后跟踪健康分析（启发式候选，非 MOT 指标）
     n_tracks = len(track_frames)
@@ -440,6 +522,10 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         "fps_source": video_info["fps_source"],
         # ---- 数量比（复审一.9：非关联覆盖率）----
         "unassigned_dets": int(n_dets_total - n_tracked_rows),
+        "unassigned_dets_semantics": "算术差 detected_persons - "
+                                     "tracked_persons（逐帧 n_dets - "
+                                     "n_tracked）；不代表逐框身份关联证明"
+                                     "（PR #16 二轮复审 P1.4）",
         "track_obs_to_det_ratio": round(n_tracked_rows / n_dets_total, 6)
         if n_dets_total > 0 else None,
         "ratio_semantics": "quantity_ratio（轨迹观测/检出数量比）；未经"
@@ -459,7 +545,10 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         "frames_processed": n_frames,
         "missing_frames": n_missing,
         "infer_fail_frames": n_infer_fail,
-        "hook_missed_frames": n_hook_missed,
+        "hook_not_fired_frames": n_hook_not_fired,
+        "hook_double_fire_frames": n_hook_double_fire,
+        "track_exception_after_hook": n_track_after_hook,
+        "timestamp_invalid_frames": n_ts_invalid,
         "zero_det_frames": n_zero_det,
         "eof_tail_read_attempts": n_eof_tail,
         "max_frames_arg": args.max_frames,
@@ -498,8 +587,9 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         for fid in sorted(frame_status):
             w.writerow([fid, frame_status[fid]])
     print(f"[{tag}] 完成: 处理 {n_frames} 帧, 解码 {n_success}/预期 {expected}, "
-          f"missing {n_missing}, 推理失败 {n_infer_fail}, 钩子失效 "
-          f"{n_hook_missed}, 真实零检出 {n_zero_det}, 检出 {n_dets_total}, "
+          f"missing {n_missing}, 推理失败 {n_infer_fail}, 钩子未触发 "
+          f"{n_hook_not_fired}, 钩子重复 {n_hook_double_fire}, 真实零检出 "
+          f"{n_zero_det}, 检出 {n_dets_total}, "
           f"轨迹观测 {n_tracked_rows}, 数量比 "
           f"{summary['track_obs_to_det_ratio']}, 轨迹 {n_tracks}, "
           f"{summary['infer_ms_per_frame_mean']}ms/帧, dets捕获 {n_hooked} 帧",
@@ -625,7 +715,9 @@ def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
 
     # ---- frame_status：完整覆盖 + 合法状态值 + 帧 ID 连续唯一 ----
     status = {}
+    status_loaded = False
     if status_path.exists():
+        status_loaded = True
         ids = []
         with open(status_path, encoding="utf-8") as f:
             for r in csv.DictReader(f):
@@ -648,6 +740,9 @@ def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
                 fid = int(r["frame_id"])
                 ids.append(fid)
                 curve[fid] = r
+                if status_loaded and fid not in status:
+                    errors.append(f"帧 {fid} 无帧状态记录（禁止默认 valid）")
+                    continue
                 ts_raw = r["timestamp_s"]
                 st = status.get(fid, "valid")
                 if st in ("missing", "invalid"):
@@ -701,12 +796,28 @@ def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
                     det_rows += 1
                     fid = int(r["frame_id"])
                     per_frame_dets[fid] += 1
+                    if exp_frames is not None and not (0 <= fid < exp_frames):
+                        errors.append(f"dets 帧 {fid} 超出范围 "
+                                      f"[0,{exp_frames})")
+                    if status_loaded:
+                        st = status.get(fid)
+                        if st is None:
+                            errors.append(f"dets 帧 {fid} 无帧状态记录"
+                                          f"（禁止默认 valid）")
+                        elif st != "valid":
+                            errors.append(f"dets 帧 {fid} 状态 {st}，"
+                                          "检出行残留（失败帧必须清空）")
                     vals = [float(r[k]) for k in ("x1", "y1", "x2", "y2",
                                                   "conf", "timestamp_s")]
                     if not all(math.isfinite(v) for v in vals):
                         errors.append(f"dets 帧 {fid} 含非有限值")
                     if not (0.0 <= vals[4] <= 1.0):
                         errors.append(f"dets 帧 {fid} conf 越界 {vals[4]}")
+                    if fps and summary and summary.get("timestamp_basis") \
+                            == "frame_index_over_fps" \
+                            and abs(vals[5] - fid / fps) > 1e-9:
+                        errors.append(f"dets 帧 {fid} 时间戳 {vals[5]} != "
+                                      f"frame_id/fps={fid / fps}")
 
     # ---- tracks 层：契约 §二 硬约束 ----
     trk_rows = 0
@@ -725,6 +836,17 @@ def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
                 trk_rows += 1
                 fid = int(r["frame_id"])
                 per_frame_trks[fid] += 1
+                if exp_frames is not None and not (0 <= fid < exp_frames):
+                    errors.append(f"tracks 第{i}行帧 {fid} 超出范围 "
+                                  f"[0,{exp_frames})")
+                if status_loaded:
+                    st = status.get(fid)
+                    if st is None:
+                        errors.append(f"tracks 第{i}行帧 {fid} 无帧状态记录"
+                                      f"（禁止默认 valid）")
+                    elif st != "valid":
+                        errors.append(f"tracks 第{i}行帧 {fid} 状态 {st}，"
+                                      "轨迹行残留（失败帧必须清空）")
                 tid = int(r["track_id"])
                 if tid < 1:
                     errors.append(f"tracks 第{i}行非法 track_id {tid}（须 ≥1）")
@@ -796,6 +918,34 @@ def validate_model_dir(out_dir: Path, expected_frames: int = None) -> list:
     return errors
 
 
+def merge_frame_status(per_model_status: dict, tags: list,
+                       spans: dict) -> tuple:
+    """合并多模型帧状态（invalid > missing > valid；不一致计数）。
+
+    复审 P0（帧状态与运行完整性）：**禁止对缺少记录的模型默认 valid**——
+    每模型必须完整覆盖 0..spans[m]-1；缺记录帧计入 gaps 并取最重语义
+    invalid，由调用方硬失败。返回 (merged, disagreements, gaps)。
+    """
+    span = spans[tags[0]]
+    merged, disagreements, gaps = {}, 0, 0
+    for fid in range(span):
+        sts = []
+        for m in tags:
+            if fid >= spans[m] or fid not in per_model_status[m]:
+                sts.append("__gap__")
+            else:
+                sts.append(per_model_status[m][fid])
+        if "__gap__" in sts:
+            gaps += 1
+            merged[fid] = "invalid"      # 无法证明有效，取最重语义
+        elif len(set(sts)) > 1:
+            disagreements += 1
+            merged[fid] = "invalid" if "invalid" in sts else "missing"
+        else:
+            merged[fid] = sts[0]
+    return merged, disagreements, gaps
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--video", required=True)
@@ -821,6 +971,9 @@ def main():
     ap.add_argument("--legacy-convert", nargs=2, metavar=("SRC", "DST"),
                     default=None, help="旧 ts 格式历史适配器（只重写 dets/"
                                        "count_curve 列名，留痕 trace）")
+    ap.add_argument("--force", action="store_true",
+                    help="允许覆盖输出目录已有产物（默认禁止：已冻结目录必须"
+                         "另选 --outdir，P1.3 输出目录安全）")
     args = ap.parse_args()
 
     if args.legacy_convert:
@@ -834,6 +987,11 @@ def main():
         raise SystemExit(f"视频不存在 {video}")
     out_root = Path(args.outdir).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
+    if (out_root / "run_summary.json").exists() and not args.force:
+        raise SystemExit(
+            f"输出目录已含已冻结产物（{out_root}/run_summary.json），禁止默认"
+            "覆盖（P1.3）：请另选 --outdir（冒烟/新运行使用独立目录），或显式 "
+            "--force 确认废弃旧产物")
     if not args.session_id:
         raise SystemExit("正式交付必须显式提供 --session-id（采集会话标识）")
 
@@ -865,7 +1023,8 @@ def main():
           "worksheet 仅存档不等待回填）", flush=True)
 
     install_det_recorder()
-    assert_hook_installed()
+    install_input_shape_recorder()
+    assert_recorders_installed()
     tags = [t.strip() for t in args.models.split(",") if t.strip()]
     results, per_model_status = {}, {}
     for tag in tags:
@@ -874,24 +1033,21 @@ def main():
         results[tag], per_model_status[tag] = run_model(
             tag, video, out_root, args, meta_fps, video_info)
 
-    all_fids = sorted({f for st in per_model_status.values() for f in st})
-    merged, disagreements = {}, 0
-    for fid in all_fids:
-        sts = [per_model_status[m].get(fid, "valid") for m in tags]
-        if len(set(sts)) > 1:
-            disagreements += 1
-        if "invalid" in sts:
-            merged[fid] = "invalid"
-        elif "missing" in sts:
-            merged[fid] = "missing"
-        else:
-            merged[fid] = "valid"
+    spans = {m: results[m]["frames_processed"] for m in tags}
+    if len(set(spans.values())) != 1:
+        raise SystemExit(f"各模型处理帧数不一致 {spans}，禁止合并帧状态")
+    merged, disagreements, gaps = merge_frame_status(
+        per_model_status, tags, spans)
+    if gaps:
+        raise SystemExit(f"帧状态覆盖缺口 {gaps} 帧（禁止对缺记录模型默认 "
+                         "valid），禁止交付")
+    span = spans[tags[0]]
     with open(out_root / "frame_status.csv", "w", newline="",
               encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["frame_id", "status"])
-        for fid in range(n_meta) if n_meta else all_fids:
-            w.writerow([fid, merged.get(fid, "valid")])
+        for fid in range(span):
+            w.writerow([fid, merged[fid]])
 
     per_model_meta = {}
     for tag in tags:
@@ -900,9 +1056,21 @@ def main():
             "detected_persons": s["detected_persons"],
             "tracked_persons": s["tracked_persons"],
             "unassigned_dets": s["unassigned_dets"],
+            "unassigned_dets_semantics": "算术差 detected - tracked，"
+                                         "非逐框身份关联证明",
             "track_obs_to_det_ratio": s["track_obs_to_det_ratio"],
+            "frames_processed": s["frames_processed"],
+            "run_mode": "truncated_smoke" if args.max_frames else "full_run",
             "summary_file": f"{tag.lower()}/run_summary.json",
         }
+    # 实际模型输入留证（P1.1）：letterbox 后张量形状 + rect 行为
+    shapes = sorted(set(_INPUT_SHAPES))
+    rect_used = None
+    try:
+        rect_used = bool(model.predictor.args.rect) if hasattr(
+            model, "predictor") else None
+    except Exception:  # noqa: BLE001 留证失败不阻断
+        rect_used = None
     run_meta = {
         "fps": meta_fps,
         "n_frames": n_meta,
@@ -920,9 +1088,20 @@ def main():
         "contract": CONTRACT_VERSION,
         "models": tags,
         "processing": {"tracker": TRACKER_NAME, "imgsz": args.imgsz,
-                       "conf": CONF_MAIN, "nms_iou": NMS_IOU_MAIN,
-                       "max_det": MAX_DET_MAIN},
-        "frame_status_merge_rule": "invalid > missing > valid；模型不一致计数",
+                       "rect": rect_used, "conf": CONF_MAIN,
+                       "nms_iou": NMS_IOU_MAIN, "max_det": MAX_DET_MAIN,
+                       "classes_filter": {t: results[t]["processing"]
+                                          ["classes_filter"] for t in tags}},
+        "input_shapes_observed": [list(s) for s in shapes],
+        "input_shape_frames_recorded": len(_INPUT_SHAPES),
+        "input_shape_note": "input_shapes_observed 为 letterbox 后实际模型"
+                            "输入张量形状（BasePredictor.preprocess 录制）；"
+                            "本结果为 ultralytics track 链路（rect 如上）产物，"
+                            "不得直接解释为固定 1280 方形板端输入的等价验证，"
+                            "板端等价性待 RK3588 集成线实测（P1.1）",
+        "frame_status_merge_rule": "invalid > missing > valid；模型不一致计"
+                                   "数；禁止对缺记录模型默认 valid（覆盖缺口"
+                                   "硬失败）",
         "frame_status_disagreements_between_models": disagreements,
         "count_points_kept": len(points),
         "ground_truth": {"status": "UNAVAILABLE", "mae": "N/A",

@@ -5,9 +5,11 @@
 本文档是双方轨迹数据传递的唯一契约；字段变更须双方确认并同步修改本文档。
 
 状态：**契约 v1.2**（2026-11-28 PR #13 统筹复审 ADJUST WITH PARTIAL
-ACCEPTANCE 生产端收敛同步；v1.1 → v1.2 变更见文末）。消费端硬校验与合成联调
+ACCEPTANCE 生产端收敛同步；v1.1 → v1.2 变更见文末；**二轮复审整改见
+v1.2.1 交付记录**）。消费端硬校验与合成联调
 测试已实现（`code/tests/test_rq2_rq3_contract.py`，16 例全绿）；生产端整改
-**全部完成**（`rq3_video_eval v1.2.0`，PR #13，分支
+**全部完成**（`rq3_video_eval v1.2.1`，PR #16——已合并的旧 PR #13 由
+PR #16 接替，分支
 `rq3/video-eval-contract-v1.1`，base = PR #10 HEAD `1d54ffca`（含复审裁定基线
 `3fe1965f`））；整改后真实样本已交付（`code/outputs/exp_rq3_video_eval_v1_2_sample/`，
 三模型全片 + 逐文件 SHA-256 manifest，可直接被
@@ -323,9 +325,16 @@ CSI 区域）。两套人数同一落脚点口径（框底边中点，position_m
       轨迹→速度/方向/流量/停留；两套人数分列保留；**CSI 最终输入口径与
       质量阈值未冻结，不宣布双数据源实际消费完成**）
 - [x] quality_status 真实语义（生产端 P2：已删除该列，消费端不依赖）
-- [x] 生产端整改完成（`rq3_video_eval v1.2.0`，PR #13，统筹复审 §一
-      十项全部落地；接口测试 `test_rq3_video_eval_v11.py` 11 组全绿 +
-      缺陷注入 31 项全部检出 + PR #11 校验器/格式测试迁移 12 例全绿）
+- [x] 生产端整改完成（`rq3_video_eval v1.2.1`，PR #16，统筹复审 §一
+      十项 + PR #16 二轮复审 P0×3/P1×4 全部落地；接口测试
+      `test_rq3_video_eval_v11.py` 15 组全绿（含真实视频冒烟）+
+      缺陷注入 33 项全部检出 + PR #11 校验器/格式测试迁移
+      `test_rq3_track_contract_format.py` 22 例全绿）
+- [x] 独立校验器 v1.3 与生产端共享异常帧语义（P0）：missing/invalid 帧
+      count_curve 空值合法、dets/tracks 失败帧无残留行；正式模式缺必需
+      文件硬失败，`--legacy-compat` 保留历史 WARN；跨文件对账（帧归属/
+      逐帧行数/三文件时间戳 == frame_id/fps/绑定列与 summary 一致/
+      未标定禁物理指标）全部实现并经缺陷注入验证
 - [x] 整改后真实视频轨迹样本交付（三模型全片 1313 帧，
       `code/outputs/exp_rq3_video_eval_v1_2_sample/`，逐文件 SHA-256
       manifest + 来源/授权/未标定/GT=UNAVAILABLE 声明；历史产物保留未动）
@@ -360,22 +369,52 @@ v1.0 → v1.1 变更范围与上下游兼容性：
 
 ### v1.2 交付记录（2026-11-28 统筹复审）
 
-- PR #13 为最终视频生产端收敛方向（分支 `rq3/video-eval-contract-v1.1`）。
+- PR #13 方向被接受为最终视频生产端收敛方向；因旧 PR #13 已先行合并
+  不可重开，由 **PR #16** 接替（分支 `rq3/video-eval-contract-v1.1`）。
   **Base 显式确认**：`rq2/zone-metrics-v1-dynamic` @ `1d54ffca`（PR #10
   当前 HEAD，包含复审裁定基线 `3fe1965f`；**非自动重定基假设**；PR #10
-  合并 main 后须再次显式确认 PR #13 的 base/HEAD/Tree/diff 并人工 rebase）；
-  PR #11 停止独立合并，其校验器与格式测试有效部分已迁移入 PR #13
+  合并 main 后须再次显式确认 PR #16 的 base/HEAD/Tree/diff 并人工 rebase）；
+  PR #11 停止独立合并，其校验器与格式测试有效部分已迁移入 PR #16
   （`rq3_track_contract_check.py` v1.2 + `test_rq3_track_contract_format.py`
   12 例）。
-- CI：保留 PR #10/#12/#13 全部有效测试（含新增 `rq3-video-contract-v11`
-  job 与迁移的 `rq3-track-contract` job）。
+- CI：保留 PR #10/#12/#13 全部有效测试（8 个既有 job + 新增
+  `rq3-video-contract-v11` 与迁移的 `rq3-track-contract`，**共 10 job**；
+  此前文档/PR 中"11 job"系误记，以此为准）。
 - 授权：轨迹衍生数据经负责人确认允许团队仓库共享（2026-11-28 裁定，
-  公开仓库保留样本）；视频本体不入库。
+  公开仓库保留样本）；视频本体不入库。**公开共享范围**（团队共享 vs
+  公开发布）待负责人及夏、黄确认前，不新增公开真实样本；未来公开版本
+  以 source_id + 文件名 + SHA-256 替代 manifest/summary 中的绝对本地路径。
 - GT=UNAVAILABLE / MAE=N/A：P0 火把节视频人工计数正式取消；后续定量
   评价采用受控采集数据（新来源先登记
   `code/records/video_source_registry.json` 再运行）。
 
+### v1.2.1 二轮整改记录（2026-11-28 PR #16 复审 ADJUST WITH PARTIAL ACCEPTANCE）
+
+- **校验器异常帧语义（P0）**：`rq3_track_contract_check.py` v1.3——
+  missing/invalid 帧 count_curve 空值合法（修复 int("") 误杀）；
+  与生产端 `validate_model_dir` 共享契约语义、保持独立实现。
+- **完整跨文件对账（P0）**：dets/tracks 行必须属于 valid 帧且在
+  n_frames 范围内；逐帧行数与 count_curve 一致；固定帧率时间基三文件
+  时间戳 == frame_id/fps；绑定列与 summary 双向一致；未标定禁物理指标；
+  正式模式缺必需文件硬失败，`--legacy-compat` 为历史兼容模式。
+- **帧状态与运行完整性（P0）**：合并帧状态禁止对缺记录模型默认 valid
+  （覆盖缺口硬失败）；完整运行/冒烟截断/实际失败分别表达（run_mode +
+  互斥计数：捕获 + 推理失败 + 钩子未触发 + 钩子重复触发 + 时间戳非法
+  == 推理尝试数）；钩子重复触发单独计数且捕获剔除；钩子触发后跟踪
+  异常的孤儿捕获剔除，禁止重复记账。
+- **P1**：model.track 的 rect 行为与 letterbox 后实际输入张量形状
+  落 run_summary 留证（input_shapes_observed / processing.rect），
+  **P0 视频结果不得直接解释为固定 1280 方形板端输入的等价验证**；
+  acquisition 时间基（CAP_PROP_POS_MSEC）逐帧严格递增/非全零硬校验，
+  仅作待核验离线来源时间轴，真实相机采集时间戳由板端集成线验证；
+  输出目录防默认覆盖（已冻结目录须另选 --outdir 或显式 --force）；
+  n_unassigned/unassigned_dets 明确为算术差（nd-nt），非逐框身份关联
+  证明。
+- **回归**：正常样本不因校验器整改重跑（二轮裁定）；新校验器正式模式
+  对既有 v1.2 全量样本三模型目录 0 ERROR 通过。
+
 确认状态：本文档 v1.2 消费端部分为黄的实施（v1.1 + 1d54ffca 的
-§4.6.1/§4.7.1 实测回填，本 PR 未改动消费端代码）；§4.6/§4.7 口径
+§4.6.1/§4.7.1 实测回填，PR #16 未改动消费端代码）；§4.6/§4.7 口径
 2026-11-28 双方确认；v1.1 样本消费测试黄已完成，v1.2 样本真实消费测试
-等待黄执行后回填。
+等待黄执行后回填（联合验收记录见
+`docs/RQ2_RQ3联合验收记录_v1.2.md`，黄签认前状态 PENDING）。
