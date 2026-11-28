@@ -2,20 +2,21 @@
 
 | 项 | 值 |
 |---|---|
-| 记录状态 | **最终收尾版（黄已通过 PR #17 正式签认并完成 v1.2 消费；待 PR #16 合并与负责人公开共享范围确认）** |
-| 记录日期 | 2026-11-28（PR #16 三轮整改 + 最终裁定收尾） |
-| 契约版本 | docs/RQ2_RQ3轨迹数据接口契约.md **v1.2（含 v1.2.1 二轮整改记录、§4.7.2 区域对照结论）** |
-| 生产端 | `rq3_video_eval v1.2.1`，分支 `rq3/video-eval-contract-v1.1`，PR #16 |
-| 消费端 | 黄的 `zone_metrics_v1.py` / `zone_metrics_dynamic.py`（PR #10 分支，零改动） |
+| 记录状态 | **最终验收 ACCEPT WITH SCOPE（2026-11-28）：技术联调正式关闭；PR #16/#17 均已合并，仅授权记录已同步** |
+| 记录日期 | 2026-11-28（最终验收：授权记录同步版） |
+| 契约版本 | docs/RQ2_RQ3轨迹数据接口契约.md **v1.2.2（契约文档修订版；生产端运行格式仍为 v1.2 / 生产端软件 v1.2.1，两者版本号独立）** |
+| 生产端 | `rq3_video_eval v1.2.1`（输出格式 v1.2），PR #16 **已合并 main** |
+| 消费端 | 黄的 `zone_metrics_v1.py` / `zone_metrics_dynamic.py`（PR #10/#17，零改动） |
 | 样本 | `code/outputs/exp_rq3_video_eval_v1_2_sample/`（授权视频 sample04，SHA-256 `08ce59bd…c8db03`，1313 帧 @ 30.00738186164609fps） |
+| 验收基线 | main `62a23a2e84c044d7799d1664ebf1f620319f35f6`，Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab`，CI 46140212109 **10/10 PASS**；v1.2 样本目录 25 文件 Git blob 与签认时完全一致 |
 
 ## 一、版本指纹
 
 | 项 | 生产端 | 消费端 |
 |---|---|---|
-| HEAD | PR #16 最终收尾 HEAD（见 PR 页面） | `f43952559ca6233502864518df335bedc199c80e`（黄 PR #17 签认版，已合并 main，merge SHA `a4f3e0f5`） |
-| Tree | 以 PR #16 页面为准 | 以 PR #17 页面为准 |
-| Base | 最终收尾后显式切换为 main（PR #17 合并后最新） | main |
+| HEAD | `62a23a2e`（PR #16 合并后 main，merge commit） | `f43952559ca6233502864518df335bedc199c80e`（黄 PR #17 签认版，已合并 main，merge SHA `a4f3e0f5`） |
+| Tree | `be6ca2c0d9eee24e53b80064ce4a029450e2aeab` | 以 PR #17 页面为准 |
+| Base | main @ `a4f3e0f5`（PR #17 合并后），merge commit `62a23a2e` | main |
 
 样本 manifest 指纹：`delivery_manifest.json` 本体 SHA-256
 `63ed0eb8b9115e8d17678fb720b1e43d879ba9c26f534a1d7b155bf1fc00cc10`，
@@ -50,8 +51,10 @@ e4a/dets.csv `aeea970de963b110…`（781,812 B）、e4a/tracks.csv `42ed8b9ae1bd
 - **生产端（邓侧，2026-11-28）**：`test_rq3_video_eval_v11.py` 16 组全绿
   （含 RQ3_REAL_SMOKE=1 真实视频 48 帧冒烟，v1.2.1，rect 实际记录成功）；
   缺陷注入 33 项全部检出；`rq3_track_contract_check.py` v1.3 正式模式对
-  样本 b0/e0/e4a 均 0 ERROR；`test_rq2_rq3_contract.py` 全绿；
-  `run_hand_cases_dynamic.py` 全量通过。CI 10 job 全绿。
+  样本 b0/e0/e4a 均 0 ERROR；`run_hand_cases_dynamic.py` 全量通过。
+  消费端契约测试统一为 **18 例**（16 基线 + ROI 边界四外边/四角/共享边界
+  及两侧/真正区外点/截断 vs 合法落脚点）；CI 10 job 全绿
+  （最终基线 CI 46140212109）。
 - **消费端（黄侧，2026-11-28）**：**v1.2 样本消费已正式完成并签认**
   （PR #17，HEAD `f4395255`，已合并 main，merge SHA `a4f3e0f5`）：
   24 文件 SHA-256 核验、E0/E4a 大文件完整复核、missing/invalid 与真实空场
@@ -68,9 +71,12 @@ e4a/dets.csv `aeea970de963b110…`（781,812 B）、e4a/tracks.csv `42ed8b9ae1bd
    待 RQ2 第三批验证。
 4. 板端等价性与真实相机采集时间戳：待 RK3588 集成线实测（CAP_PROP_POS_MSEC
    不足以证明实时时间基可靠）。
-5. 公开共享范围：manifest 的"团队仓库共享"授权与公开发布范围的区分，
-   待负责人及夏、黄确认；确认前不新增公开真实样本或可识别衍生数据，
-   未来公开版本以 source_id + 文件名 + SHA-256 替代绝对本地路径。
+5. 公开共享范围：**已确认（2026-11-28 最终验收）**——负责人确认"都公开 都授权"
+   （依据登记于 PR #16 最终评论 id 7238610241）：授权对象 = sample04 视频及其
+   轨迹/检测衍生数据（已交付样本产物）；授权范围 = 团队仓库共享及公开仓库发布；
+   **本次授权不自动扩大至未来受控采集数据**；原视频"仅限本地推理、不得提交
+   任何外部 AI 服务"限制未获单独变更授权，继续有效（登记见
+   `code/records/video_source_registry.json`）。
 6. 正常样本未因校验器整改重跑（二轮裁定）；既有 v1.2 样本保持 v1.2.0
    原版本身份，不冒充 v1.2.1 重新生成；roi_v2 为独立版本登记，不静默覆盖
    旧评价证据。
@@ -79,6 +85,6 @@ e4a/dets.csv `aeea970de963b110…`（781,812 B）、e4a/tracks.csv `42ed8b9ae1bd
 
 | 角色 | 姓名 | 签认 | 日期 |
 |---|---|---|---|
-| RQ3 生产端 | 邓 | 已提交（PR #16 三轮限定整改，rect 作用域修正 + ROI v2 登记 + 本记录更新，待 CI 与合并纪律） | 2026-11-28 |
+| RQ3 生产端 | 邓 | 已提交并合并（PR #16 → main `62a23a2e`，契约 v1.2.2 / 生产端 v1.2.1） | 2026-11-28 |
 | RQ2 消费端 | 黄 | **已完成并签认**（PR #17 `f4395255` 已合并 main：v1.2 样本 24 文件核验、E0/E4a 复核、异常帧与空场消费、roi_v2.1 区域复算、固定帧率离线接口消费签认） | 2026-11-28 |
-| 负责人 | — | PENDING（公开共享范围确认） | — |
+| 负责人 | — | **已确认公开共享范围**（2026-11-28："都公开 都授权"；授权对象/范围/依据见 §四.5 与 video_source_registry.json；外部 AI 服务限制继续有效；不自动扩大未来数据） | 2026-11-28 |
