@@ -146,31 +146,7 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   暂不具最终部署条件。两个验收维度在报告中明确区分。
 - 完整报告：`code/records/E0实验报告.md`；证据：`code/records/rq1_evidence/`。
 
-## 二、RQ2 第一批：区域指标 v0.2 已合并（2026-11-25）
-
-- PR #2（`rq2/zone-metrics-v02`）复审 **ACCEPT WITH SCOPE**，merge SHA `3304cb4`；
-  修复三个边界缺陷：A→B→A 短时跨区合并、missing/invalid 帧残留轨迹污染、
-  全窗口无效输出 0。14 个手算用例 + CI 全绿。
-- 复审纠正的语义已记录：全窗口无有效帧时事件计数 0 仅表示"未记录到有效事件"，
-  不证明现场真实进出次数为 0（v0.2 兼容口径，v1 事件分类契约完善）。
-- 进行中：第二批A `rq2/zone-metrics-v1-spatial`（多边形 ROI、地面落脚点、
-  尺度标定接口、物理密度、轨迹质量与事件分类契约）。
-  2026-11-26 复审裁定 **ADJUST**：P0 三项（跨界连续性 cross_gap 契约、正式/合成
-  标定分级严格校验、ROI 正式禁重叠+调试模式）已在原分支整改，新增 11 个回归
-  用例（v1 共 28 例），CI 追加 hand-cases-v1 job；标定接口确认材料已起草
-  （`docs/标定接口确认材料.md`，待与陈确认）。
-  2026-11-26 第二批A初审反馈整改中：已合并最新 main 并解决冲突（PROGRESS/CI 双方
-  保留）；新增 16a 分辨率不一致、16b 重复时间戳、16c 名义帧间隔帧号差加权
-  回归用例（v1 共 31 例，全部通过）。
-  2026-11-27 第二批A复审（ADJUST WITH PARTIAL ACCEPTANCE）定向收尾：投影分母
-  符号检查、任意尺度归一化、正式标定绑定校验（含已知缩放换算）与禁 DLT 补齐、
-  合成标定来源/版本标注、正式模式凸多边形限定（方案 A）、重复顶点一致性、
-  dwell_status 细化（段内缺口/重复 ts/FPS 回退 → estimated）；新增 17 系列
-  11 个回归用例（v1 共 42 例，全部通过，9/11 已在旧代码上实证错误输出）。
-  第二批B动态指标设计已按授权并行起草（`docs/RQ2第二批B动态指标设计.md`）。
-  标定接口确认材料已更新并标注"接口尚待共同确认"，待与陈确认。
-
-## 三、已完成的前置工作（摘要）
+## 二、已完成的前置工作（摘要）
 
 - 9 月 CV 基线与多轮审查整改（遮挡口径修复、基线 0.3346、双基准政策等，均 ACCEPT）。
 - 微调数据准备全部完成：4000 张下载解压（train01/02/03 + val 包）、formal 校验 PASS、
@@ -208,9 +184,8 @@ E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，
 4. 【邓】观看 6 个 ByteTrack 失败案例并签认
 5. 【邓】RKNN PC 侧工具链 + 输入输出契约验证（与陈，与待办 1 并行）
 6. 【黄】10 时点独立人工计数（完成后重算 MAE，不简单签署 195.3）
-7. 【黄】zone_metrics v0.2 已合并（见"二"）；第二批A v1 空间与尺度基础进行中
-   （PR #3，含初审反馈整改：分辨率不一致/重复时间戳/帧号差加权回归，v1 共 31 例）；
-   CSI 公式对照申报书完善；Web 接真实数据（RQ2 v1）/离线原型（黄后端/夏前端）
+7. 【黄】zone_metrics v0.2 + CSI 公式对照申报书完善；Web 接真实数据（RQ2 v1，
+   PR #3）
 8. 【夏+黄】火把节视频授权核查（完成前限制相关素材提交外部 AI 服务）
 
 ## 七、复现入口
@@ -218,3 +193,43 @@ E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，
 见 [code/README.md](code/README.md) 与 [docs/实验产物清单.md](docs/实验产物清单.md)。
 E0：训练 `scripts/train_e0.py`；评测 `scripts/official_ap_eval.py` +
 `configs/config_eval_e0_{coco,crowdhuman}.yaml`。
+
+## 八、RQ3 二阶段最终收尾整改完成（2026-11-27，PR #9）
+
+按 2026-11-27《RQ3 第二阶段最终收尾：ACCEPT WITH SCOPE》四项整改全部执行完毕：
+
+1. **PT 参照修正**：rect=False + 实际输入 shape 记录（(1,3,1280,1280)）+
+   同张量 PT/ONNX 原始输出对照。重跑 32 张（`compare32_E4a_1280_final_report.json`）：
+   PT↔ONNX 配对率 1.0（663/663）、conf diff max 0.00149、坐标 max 0.109px；
+   PT↔RKNN 663/663 全配对、conf diff max 0.0608。RKNN 剩 2 个真实差异对
+   （9.40px / 12.47px，IoU 0.899），严格等价判据未完全通过，按审查口径
+   表述"一致性较高"。同张量对照曾现 1274px 假差异，已定位为
+   ultralytics 8.4.150 NMS 原地改写共享 numpy 缓冲（`nms_and_scale` 已
+   加 `.clone()`，根因与证据见三端对照记录 8.2）。
+2. **视频评价 v2**：dets/tracks 拆分（tracks 仅有效身份、RQ2 v1 字段）、
+   双 count_curve、frame_status（11 帧 missing）、视频 SHA-256 指纹、
+   权重白名单核验；三模型全量跑完（B0 4272 / E0 14436 / E4a 10551 dets），
+   旧 v1 产物归档标注"track 返回框统计"。10 时点人工计数仍待人工回填。
+3. **RQ3↔RQ2 接口联调**：以黄 zone_metrics_v1 实际接口为准，硬性检查
+   （无负 ID/无重复对/timestamp_s 非全零/元数据整列一致）全 PASS；合成
+   用例 + 真实轨迹前 300 帧切片实际跑通 compute()，quality 全零。
+   RQ3 v2 轨迹输出与 RQ2 v1 兼容（详见 records/rq3_video_eval_v2_联调记录.md）。
+4. **工程收尾**：交付分支重建为单次 commit（无 .pyc）；报告绑定清单/权重/
+   ONNX/NPZ SHA-256 指纹；制品状态"可部署"→"获准上板验证"（INT8 唯一
+   例外保持"不可部署"）；模型加载入口白名单+SHA-256 核验已内置
+   （`WEIGHT_WHITELIST`，INT8/960 禁自动加载）。
+
+待办（交接）：PR #9 合并后从最新 main 建 `rq3/board-integration` 分支
+（板端集成，待板子到位）；与夏/黄确认视频及轨迹产物授权共享范围；
+陈侧采购检查点 2026-12-05 前需下单。
+
+## 九、最终交付核验 HOLD 整改（2026-11-28，PR 待补）
+
+2026-11-28 独立核验发现 PR #9 实际合并的是旧 commit 6548a208，最终整改
+4cd66599 未进 main（合并早于推送）。已按核验四条整改：
+v3 视频评价（dets 真分离/EOF 缺帧修复为 0/每模型独立状态/无效帧空值语义）、
+契约 v1.0 接口联调（坐标系 image_px_top_left_y_down、track_id≥1、
+fps 全精度；黄 10 例契约测试本地全 PASS）、证据补齐（三端对照 final JSON、
+v3 运行统计、联调结果、交付黄样本包）。整改经 `rq3/pc-validation-final-fix`
+分支补充 PR 进入 main 后，同步 `rq3/board-integration`。细节见
+`code/records/rq3_video_eval_v2_联调记录.md` v3 节。

@@ -1,0 +1,157 @@
+{
+ "case": "real_video",
+ "n_track_rows_in": 1825,
+ "n_frame_rows": 300,
+ "n_track_rows": 365,
+ "summary": [
+  [
+   "全场",
+   "open",
+   0,
+   288,
+   288,
+   46,
+   95,
+   130,
+   17,
+   34,
+   94,
+   130,
+   30,
+   16,
+   5.43,
+   0.019304,
+   8288401.0,
+   null,
+   null,
+   300,
+   0,
+   0
+  ]
+ ],
+ "quality": {
+  "position_mode": "footpoint",
+  "dropped_duplicate_rows": 0,
+  "dropped_invalid_frame_rows": 0,
+  "dropped_degenerate_boxes": 0,
+  "observations_bad_ts": 0,
+  "observations_out_of_order_ts": 0,
+  "observations_duplicate_ts": 0,
+  "dwell_fallback_fps_segments": 0,
+  "ambiguous_assignments": 0,
+  "truncated_box_observations": 0,
+  "calibration_resolution_mismatch": false,
+  "calibration_resolution_mismatch_observations": 0,
+  "estimated_frame_dt_s": 0.033325,
+  "dwell_segments_with_anomalous_ts": 0,
+  "calibration_valid": false,
+  "calibration_invalid_reason": "no_calibration",
+  "calibration_source": null,
+  "calibration_version": null,
+  "calibration_binding_mismatch": false,
+  "calibration_binding_mismatch_reasons": [],
+  "zones_total": 1,
+  "zones_mode": "formal",
+  "overlapped_zones_debug": [],
+  "roi_projection_singular": [],
+  "segments_total": 365,
+  "enter_confirmed": 80,
+  "enter_appearance": 101,
+  "enter_gap": 137,
+  "enter_cross_gap": 47,
+  "exit_confirmed": 80,
+  "exit_disappearance": 101,
+  "exit_gap": 137,
+  "exit_cross_gap": 47
+ },
+ "n_obs_rows": 1825,
+ "frame_rows_head": [
+  [
+   0,
+   6
+  ],
+  [
+   1,
+   4
+  ],
+  [
+   2,
+   7
+  ],
+  [
+   3,
+   6
+  ],
+  [
+   4,
+   7
+  ]
+ ],
+ "track_rows_head": [
+  [
+   1,
+   "全场",
+   1,
+   0.033333,
+   1,
+   1,
+   0,
+   0,
+   "appearance",
+   "confirmed",
+   "lower_bound"
+  ],
+  [
+   1,
+   "__outside__",
+   1,
+   0.033333,
+   1,
+   1,
+   1,
+   1,
+   "confirmed",
+   "confirmed",
+   "observed"
+  ],
+  [
+   1,
+   "全场",
+   9,
+   0.366585,
+   1,
+   1,
+   2,
+   12,
+   "confirmed",
+   "cross_gap",
+   "estimated"
+  ],
+  [
+   1,
+   "__outside__",
+   1,
+   0.033333,
+   1,
+   1,
+   15,
+   15,
+   "cross_gap",
+   "cross_gap",
+   "estimated"
+  ],
+  [
+   1,
+   "全场",
+   2,
+   0.133309,
+   1,
+   1,
+   19,
+   22,
+   "cross_gap",
+   "confirmed",
+   "estimated"
+  ]
+ ]
+}

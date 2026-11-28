@@ -1,0 +1,146 @@
+{
+ "meta": {
+  "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+  "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+  "video_meta_fps_full_precision": 30.00738186164609,
+  "video_expected_frames": 1313,
+  "models": [
+   "B0",
+   "E0",
+   "E4a"
+  ],
+  "imgsz": 1280,
+  "contract": "RQ2-RQ3 轨迹数据接口契约 v1.0",
+  "coordinate_system": "image_px_top_left_y_down",
+  "frame_status_merge_rule": "invalid > missing > valid；模型不一致计数",
+  "frame_status_disagreements_between_models": 0,
+  "count_points_kept": 10
+ },
+ "results": {
+  "B0": {
+   "model": "B0",
+   "weights": "weights\\yolov8n.pt",
+   "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+   "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+   "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+   "video_meta_fps": 30.00738186164609,
+   "fps_used": 30.00738186164609,
+   "video_expected_frames": 1313,
+   "decoded_frames": 1313,
+   "missing_frames": 0,
+   "infer_fail_frames": 0,
+   "eof_tail_read_attempts": 0,
+   "max_frames_arg": 0,
+   "frames_processed": 1313,
+   "det_hook_frames": 1313,
+   "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
+   "dropped_track_rows": {
+    "unassigned_id": 130
+   },
+   "n_dets_total": null,
+   "n_tracks": 245,
+   "n_short_lived_tracks_lt15": 140,
+   "track_break_gaps_gt1": 873,
+   "id_switch_candidates": [],
+   "infer_ms_per_frame_mean": 21.48,
+   "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；检测与跟踪 MAE 分列（dets/tracks 拆分口径）；帧质量以 frame_status 为准，missing/invalid 帧计数为空值（非真实零值）；标准 MOT 指标评价",
+   "n_valid_frames_counted": 1313,
+   "total_dets": 5715,
+   "total_tracked_rows": 4142
+  },
+  "E0": {
+   "model": "E0",
+   "weights": "outputs\\exp_e0_formal_yolov8n_sgd_b8\\weights\\best.pt",
+   "weights_sha256": "1d7b94f91880af42db74cd2bab114541951fdb260aaf0ade30a2b3864ab2a6a9",
+   "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+   "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+   "video_meta_fps": 30.00738186164609,
+   "fps_used": 30.00738186164609,
+   "video_expected_frames": 1313,
+   "decoded_frames": 1313,
+   "missing_frames": 0,
+   "infer_fail_frames": 0,
+   "eof_tail_read_attempts": 0,
+   "max_frames_arg": 0,
+   "frames_processed": 1313,
+   "det_hook_frames": 1313,
+   "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
+   "dropped_track_rows": {
+    "unassigned_id": 2
+   },
+   "n_dets_total": null,
+   "n_tracks": 513,
+   "n_short_lived_tracks_lt15": 238,
+   "track_break_gaps_gt1": 2414,
+   "id_switch_candidates": [
+    {
+     "old_track": 1075,
+     "old_last_frame": 552,
+     "new_track": 1137,
+     "new_first_frame": 554
+    },
+    {
+     "old_track": 1503,
+     "old_last_frame": 679,
+     "new_track": 1553,
+     "new_first_frame": 680
+    },
+    {
+     "old_track": 1577,
+     "old_last_frame": 863,
+     "new_track": 2084,
+     "new_first_frame": 866
+    }
+   ],
+   "infer_ms_per_frame_mean": 22.2,
+   "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；检测与跟踪 MAE 分列（dets/tracks 拆分口径）；帧质量以 frame_status 为准，missing/invalid 帧计数为空值（非真实零值）；标准 MOT 指标评价",
+   "n_valid_frames_counted": 1313,
+   "total_dets": 18162,
+   "total_tracked_rows": 14434
+  },
+  "E4a": {
+   "model": "E4a",
+   "weights": "outputs\\exp_e4a_formal_yolov8n_sgd_b8_mix\\weights\\best.pt",
+   "weights_sha256": "5340c3a92709417aee548d0d683fe054c9cd091efebe765e9e64f6813f2075af",
+   "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+   "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+   "video_meta_fps": 30.00738186164609,
+   "fps_used": 30.00738186164609,
+   "video_expected_frames": 1313,
+   "decoded_frames": 1313,
+   "missing_frames": 0,
+   "infer_fail_frames": 0,
+   "eof_tail_read_attempts": 0,
+   "max_frames_arg": 0,
+   "frames_processed": 1313,
+   "det_hook_frames": 1313,
+   "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
+   "dropped_track_rows": {
+    "unassigned_id": 5
+   },
+   "n_dets_total": null,
+   "n_tracks": 424,
+   "n_short_lived_tracks_lt15": 204,
+   "track_break_gaps_gt1": 2051,
+   "id_switch_candidates": [
+    {
+     "old_track": 869,
+     "old_last_frame": 801,
+     "new_track": 1601,
+     "new_first_frame": 803
+    },
+    {
+     "old_track": 2559,
+     "old_last_frame": 1104,
+     "new_track": 2597,
+     "new_first_frame": 1106
+    }
+   ],
+   "infer_ms_per_frame_mean": 22.42,
+   "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；检测与跟踪 MAE 分列（dets/tracks 拆分口径）；帧质量以 frame_status 为准，missing/invalid 帧计数为空值（非真实零值）；标准 MOT 指标评价",
+   "n_valid_frames_counted": 1313,
+   "total_dets": 13633,
+   "total_tracked_rows": 10546
+  }
+ }
+}

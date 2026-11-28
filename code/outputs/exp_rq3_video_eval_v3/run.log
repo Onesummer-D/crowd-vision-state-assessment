@@ -1,0 +1,6 @@
+视频指纹核验通过 08ce59bd6eadded4… 元数据 1313 帧 @ 30.00738186164609fps
+人工计数时点已固定 10 个（基于元数据 1313 帧）
+[B0] 完成: 处理 1313 帧, 成功解码 1313/预期 1313, missing 0, 推理失败 0, 轨迹 245, 疑似ID切换 0, 21.48ms/帧, dets捕获 1313 帧
+[E0] 完成: 处理 1313 帧, 成功解码 1313/预期 1313, missing 0, 推理失败 0, 轨迹 513, 疑似ID切换 3, 22.2ms/帧, dets捕获 1313 帧
+[E4a] 完成: 处理 1313 帧, 成功解码 1313/预期 1313, missing 0, 推理失败 0, 轨迹 424, 疑似ID切换 2, 22.42ms/帧, dets捕获 1313 帧
+模型间 frame_status 不一致 0 处；全部完成 → D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_rq3_video_eval_v3
