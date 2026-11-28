@@ -218,14 +218,14 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   ultralytics 8.4.150 名称重定向（B0 所用权重经 9 月 SHA-256 记录核验为同一文件）。
 - after_download_steps.py 目录混用隐患已修复（临时目录解压 + 5 例合成回归测试），CI 全绿。
 
-## 三、E4-a 结果要点（已完成，详见里程碑〇之一）
+## 四、E4-a 结果要点（已完成，详见里程碑〇之一）
 
 E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，全程 7848 s，
 峰值显存 6346 MB。CH 3200 + COCO 800（80:20）混合数据，四清单隔离核验通过，
 跨数据集 MD5 查重与加载器校验通过。五模型统一评价与 crowd 口径敏感性分析见
 `code/records/E4a结果报告.md`。E4-b（60:40）暂缓、E3 搁置（复审裁定）。
 
-## 五、阻塞项与状态
+## 六、阻塞项与状态
 
 - ~~E4-a：待 zip 修复完成后执行 build+verify~~ **已完成（2026-11-26）**。
 - ~~E4-a 正式训练审批~~ **已完成并通过验收**；E4-b/E3 暂缓/搁置，不重训。
@@ -234,7 +234,7 @@ E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，
   PC 侧 RKNN-Toolkit2 转换 + 模拟器验证，真实 NPU 验证待板端。
 - 独立测试集继续冻结至系统联调阶段。
 
-## 六、待办（按优先级）
+## 七、待办（按优先级）
 
 1. ~~【Agent】PR #8 合并后从最新 main 建 `rq3/rknn-conversion-validation` 分支~~
    **已完成（2026-11-26）**：PC 侧转换+模拟器三端对照全部跑完——FP16 三模型
@@ -247,13 +247,52 @@ E4-a 正式训练已完成并通过验收：100 epochs / batch=8 / SGD / 1280，
 4. 【邓】观看 6 个 ByteTrack 失败案例并签认
 5. 【邓】RKNN PC 侧工具链 + 输入输出契约验证（与陈，与待办 1 并行）
 6. 【黄】10 时点独立人工计数（完成后重算 MAE，不简单签署 195.3）
-7. 【黄】zone_metrics v0.2 已合并（见"二"）；第二批A v1 空间与尺度基础进行中
-   （PR #3，含初审反馈整改：分辨率不一致/重复时间戳/帧号差加权回归，v1 共 31 例）；
-   CSI 公式对照申报书完善；Web 接真实数据（RQ2 v1）/离线原型（黄后端/夏前端）
+7. 【黄】zone_metrics v0.2 + CSI 公式对照申报书完善；Web 接真实数据（RQ2 v1，
+   PR #3）
 8. 【夏+黄】火把节视频授权核查（完成前限制相关素材提交外部 AI 服务）
 
-## 七、复现入口
+## 八、复现入口
 
 见 [code/README.md](code/README.md) 与 [docs/实验产物清单.md](docs/实验产物清单.md)。
 E0：训练 `scripts/train_e0.py`；评测 `scripts/official_ap_eval.py` +
 `configs/config_eval_e0_{coco,crowdhuman}.yaml`。
+
+## 九、RQ3 二阶段最终收尾整改完成（2026-11-27，PR #9）
+
+按 2026-11-27《RQ3 第二阶段最终收尾：ACCEPT WITH SCOPE》四项整改全部执行完毕：
+
+1. **PT 参照修正**：rect=False + 实际输入 shape 记录（(1,3,1280,1280)）+
+   同张量 PT/ONNX 原始输出对照。重跑 32 张（`compare32_E4a_1280_final_report.json`）：
+   PT↔ONNX 配对率 1.0（663/663）、conf diff max 0.00149、坐标 max 0.109px；
+   PT↔RKNN 663/663 全配对、conf diff max 0.0608。RKNN 剩 2 个真实差异对
+   （9.40px / 12.47px，IoU 0.899），严格等价判据未完全通过，按审查口径
+   表述"一致性较高"。同张量对照曾现 1274px 假差异，已定位为
+   ultralytics 8.4.150 NMS 原地改写共享 numpy 缓冲（`nms_and_scale` 已
+   加 `.clone()`，根因与证据见三端对照记录 8.2）。
+2. **视频评价 v2**：dets/tracks 拆分（tracks 仅有效身份、RQ2 v1 字段）、
+   双 count_curve、frame_status（11 帧 missing）、视频 SHA-256 指纹、
+   权重白名单核验；三模型全量跑完（B0 4272 / E0 14436 / E4a 10551 dets），
+   旧 v1 产物归档标注"track 返回框统计"。10 时点人工计数仍待人工回填。
+3. **RQ3↔RQ2 接口联调**：以黄 zone_metrics_v1 实际接口为准，硬性检查
+   （无负 ID/无重复对/timestamp_s 非全零/元数据整列一致）全 PASS；合成
+   用例 + 真实轨迹前 300 帧切片实际跑通 compute()，quality 全零。
+   RQ3 v2 轨迹输出与 RQ2 v1 兼容（详见 records/rq3_video_eval_v2_联调记录.md）。
+4. **工程收尾**：交付分支重建为单次 commit（无 .pyc）；报告绑定清单/权重/
+   ONNX/NPZ SHA-256 指纹；制品状态"可部署"→"获准上板验证"（INT8 唯一
+   例外保持"不可部署"）；模型加载入口白名单+SHA-256 核验已内置
+   （`WEIGHT_WHITELIST`，INT8/960 禁自动加载）。
+
+待办（交接）：PR #9 合并后从最新 main 建 `rq3/board-integration` 分支
+（板端集成，待板子到位）；与夏/黄确认视频及轨迹产物授权共享范围；
+陈侧采购检查点 2026-12-05 前需下单。
+
+## 十、最终交付核验 HOLD 整改（2026-11-28，PR 待补）
+
+2026-11-28 独立核验发现 PR #9 实际合并的是旧 commit 6548a208，最终整改
+4cd66599 未进 main（合并早于推送）。已按核验四条整改：
+v3 视频评价（dets 真分离/EOF 缺帧修复为 0/每模型独立状态/无效帧空值语义）、
+契约 v1.0 接口联调（坐标系 image_px_top_left_y_down、track_id≥1、
+fps 全精度；黄 10 例契约测试本地全 PASS）、证据补齐（三端对照 final JSON、
+v3 运行统计、联调结果、交付黄样本包）。整改经 `rq3/pc-validation-final-fix`
+分支补充 PR 进入 main 后，同步 `rq3/board-integration`。细节见
+`code/records/rq3_video_eval_v2_联调记录.md` v3 节。

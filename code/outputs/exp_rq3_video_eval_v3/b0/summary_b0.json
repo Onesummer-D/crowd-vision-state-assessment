@@ -1,0 +1,28 @@
+{
+ "model": "B0",
+ "weights": "weights\\yolov8n.pt",
+ "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+ "video_meta_fps": 30.00738186164609,
+ "fps_used": 30.00738186164609,
+ "video_expected_frames": 1313,
+ "decoded_frames": 1313,
+ "missing_frames": 0,
+ "infer_fail_frames": 0,
+ "eof_tail_read_attempts": 0,
+ "max_frames_arg": 0,
+ "frames_processed": 1313,
+ "det_hook_frames": 1313,
+ "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
+ "dropped_track_rows": {
+  "unassigned_id": 130
+ },
+ "n_dets_total": null,
+ "n_tracks": 245,
+ "n_short_lived_tracks_lt15": 140,
+ "track_break_gaps_gt1": 873,
+ "id_switch_candidates": [],
+ "infer_ms_per_frame_mean": 21.48,
+ "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；检测与跟踪 MAE 分列（dets/tracks 拆分口径）；帧质量以 frame_status 为准，missing/invalid 帧计数为空值（非真实零值）；标准 MOT 指标评价"
+}
