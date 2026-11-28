@@ -393,6 +393,73 @@ def test_detected_tracked_coverage_semantics():
     assert _summary_of(summary_rows, "A")[13] == 1, "占用只含有效身份轨迹"
 
 
+# ---------- 15. 绑定字段部分行缺失显式拒绝（复审三.5） ----------
+def test_partial_binding_rows_rejected():
+    d = Path(tempfile.mkdtemp())
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["frame_id", "timestamp_s", "track_id", "x1", "y1", "x2",
+                "y2", "conf", "camera_id", "image_width", "image_height",
+                "coordinate_system"])
+    w.writerow([0, 0.0, 1, 40, 30, 60, 50, 0.9] + list(BIND.values()))
+    w.writerow([1, 0.1, 1, 41, 30, 61, 50, 0.9, "", "", "", ""])  # 部分缺失
+    _write_case(d, buf.getvalue())
+    try:
+        zm.load_tracks(d / "tracks.csv")
+    except ValueError as e:
+        assert "camera_id" in str(e) and "部分行缺失" in str(e), \
+            f"错误信息未指明部分行缺失: {e}"
+    else:
+        raise AssertionError("绑定字段部分行缺失未被显式拒绝")
+    # 整列不提供（可选列缺失）仍合法
+    d2 = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40, 30, 60, 50, 0.9) for f in range(3)]
+    _write_case(d2, _tracks_csv(rows, bind=False))
+    zm.load_tracks(d2 / "tracks.csv")
+
+
+# ---------- 16. 整数参数禁止静默截断（复审三.4） ----------
+def test_integer_params_no_silent_truncation():
+    d = Path(tempfile.mkdtemp())
+    rows = [(f, f / 10.0, 1, 40, 30, 60, 50, 0.9) for f in range(5)]
+    _write_case(d, _tracks_csv(rows))
+    zones, zones_meta = zm.load_zones_v1(d / "zones.json")
+    # compute n_frames 非整数
+    try:
+        zm.compute([], zones, 10.0, n_frames=19.5)
+    except ValueError as e:
+        assert "n_frames" in str(e), f"错误信息未指明 n_frames: {e}"
+    else:
+        raise AssertionError("compute(n_frames=19.5) 未拒绝（静默截断）")
+    # run 元数据 n_frames 非整数
+    p = _write_meta(d, {"fps": 10.0, "n_frames": 10.5})
+    try:
+        zm.load_run_metadata(p)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("run 元数据 n_frames=10.5 未拒绝")
+    # DynamicConfig 整数参数非整数
+    import zone_metrics_dynamic as zd
+    for kw in ({"window_frames": 10.5}, {"step_frames": 3.5},
+               {"min_samples": 2.5}, {"lost_frames": 4.5},
+               {"timeout_frames": 9.5}, {"min_trend_points": 5.5}):
+        try:
+            zd.DynamicConfig(fps=10, **kw)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"DynamicConfig 未拒绝非整数参数 {kw}")
+    # 整数值浮点（20.0）与整数均可接受；布尔拒绝
+    zd.DynamicConfig(fps=10, window_frames=20.0, lost_frames=4)
+    try:
+        zd.DynamicConfig(fps=10, window_frames=True)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("DynamicConfig 未拒绝布尔整数参数")
+
+
 def main():
     tests = [v for k, v in sorted(globals().items())
              if k.startswith("test_") and callable(v)]

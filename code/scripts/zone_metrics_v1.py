@@ -575,6 +575,19 @@ def load_calibration(path):
 
 # ---------------------------------------------------------------- 输入加载
 
+def _strict_int(name, v):
+    """整数参数硬校验（复审三.4）：禁止 int() 静默截断非整数（3.5→3）。"""
+    if isinstance(v, bool):
+        raise ValueError(f"{name} 必须为整数: {v!r}")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, float):
+        if math.isfinite(v) and v.is_integer():
+            return int(v)
+        raise ValueError(f"{name} 必须为整数，禁止静默截断: {v!r}")
+    raise ValueError(f"{name} 必须为整数: {v!r}")
+
+
 def load_run_metadata(path):
     """读取生产端 run/summary JSON（RQ2-RQ3 契约 §三.2/三.4 消费端入口）。
 
@@ -612,7 +625,7 @@ def load_run_metadata(path):
     if fps is None or n_frames is None:
         raise ValueError("run 元数据缺少必需字段 fps / n_frames")
     fps = float(fps)
-    n_frames = int(n_frames)
+    n_frames = _strict_int("n_frames", n_frames)
     if not math.isfinite(fps) or fps <= 0:
         raise ValueError(f"run 元数据 fps 必须为正有限值: {fps}")
     if n_frames < 0:
@@ -639,6 +652,9 @@ def load_tracks(path):
     - frame_id 必须为非负整数。"""
     rows = []
     meta = {}
+    bind_rows = {k: {"present": 0, "missing": 0}
+                 for k in ("camera_id", "image_width", "image_height",
+                           "coordinate_system")}
     with open(path, encoding="utf-8") as f:
         reader = csv.DictReader(f)
         if reader.fieldnames is None or "timestamp_s" not in reader.fieldnames:
@@ -647,11 +663,12 @@ def load_tracks(path):
                 "缺列曾导致全部时间戳被静默置 0）。"
                 "见 docs/RQ2_RQ3轨迹数据接口契约.md")
         for i, r in enumerate(reader):
-            for k in ("camera_id", "image_width", "image_height",
-                      "coordinate_system"):
+            for k in bind_rows:
                 v = r.get(k)
                 if v in (None, ""):
+                    bind_rows[k]["missing"] += 1
                     continue
+                bind_rows[k]["present"] += 1
                 if k not in meta:
                     meta[k] = v
                 elif meta[k] != v:
@@ -675,6 +692,15 @@ def load_tracks(path):
                 "x2": float(r["x2"]), "y2": float(r["y2"]),
                 "conf": float(r.get("conf", 0)),
             })
+    # 绑定列部分行缺失（有行填、有行空）→ 显式拒绝（复审三.5）：整列缺失
+    # （可选列不提供）或整列齐全均合法；半吊子绑定无法验证，不得静默按
+    # 缺失处理（会绕开正式标定绑定校验）也不得按在场行推断。
+    for k, c in bind_rows.items():
+        if c["present"] and c["missing"]:
+            raise ValueError(
+                f"轨迹绑定元数据列 {k} 部分行缺失（{c['present']} 行有值 / "
+                f"{c['missing']} 行空）：请整列填写或整列移除，禁止部分行缺失"
+                f"（正式标定绑定无法验证）")
     return rows, meta
 
 
@@ -735,6 +761,10 @@ def compute(tracks, zones, fps, n_frames=None, frame_status=None,
     zones_meta.setdefault("pixel_scale_track_to_calib", None)
     if fps <= 0 or not math.isfinite(fps):
         raise ValueError(f"fps 必须为正有限值: {fps}")
+    if n_frames is not None:
+        n_frames = _strict_int("n_frames", n_frames)
+        if n_frames < 0:
+            raise ValueError(f"n_frames 必须 ≥ 0: {n_frames}")
     video_dt = 1.0 / fps
 
     # 正式实测标定绑定校验（复审 §一.3/.4 + 第二批B前置修复）：轨迹/区域实际

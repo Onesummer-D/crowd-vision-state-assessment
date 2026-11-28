@@ -124,7 +124,7 @@
   mean=1.0, max=2, p95=1.85（线性插值百分位口径，交付时固定并文档化）。
 - **CSI 维度（占位）**：全部 CSI 指标的时间聚合层。
 
-## 八、实现状态（2026-11-27 复审 ADJUST 整改后更新至 v1.1）
+## 八、实现状态（2026-11-28 复审 ADJUST WITH PARTIAL ACCEPTANCE 后更新至 v1.2）
 
 ### 8.1 模块与入口
 
@@ -149,6 +149,15 @@
   - 已跨界（后继同轨段首 ≤ 窗口末）不在区，退出由流量事件表达。
 - 段语义：轨迹在观测缺口/无效帧处切分为段；停留时长按**当前连续有效段**
   累计（段内异常时间戳或 FPS 回退 → estimated）；退出未发生 → lower_bound。
+- **outside 段保留（P0.1，v1.2）**：`__outside__` 观测与驻留段不丢弃——
+  区外观测是确认区域退出的依据（A→outside 的 out_confirmed 由后继
+  outside 段首帧确认）；区域聚合（人数/滞留/流量）时排除区外人员。
+- **因果性回归（复审 §二）**：除 d13 截断一致性外，校验器内置三组
+  **真正不同未来轨迹**对照——S1 前缀在 A、未来分化（消失/返回 A/进入 B/
+  出区滞留）；S2 前缀内 A→outside、未来分化（持续区外/outside→A/
+  A→outside→B），并验证 outside 段确认退出（w1 A.out_confirmed==1）；
+  S3 前缀含短时丢失（缺口恰为 lost_frames 边界）与无效帧间隔。共同前缀
+  已完成窗口的输出在所有未来变体（含截断）间逐键一致。
 - **无未来信息泄漏**：退出事件可用时刻不得早于其确认观测——跨界事件取后继
   段首帧，消失事件取段末帧+1，缺口事件取恢复帧；同一输入前缀截断重跑，
   前缀窗口输出逐键相等（校验器内置 prefix_consistency 场景，d13 输入截断
@@ -156,6 +165,12 @@
 
 ### 8.3 输出 schema（每窗口 × 每区域，v1.1）
 
+- **统一物理可用状态（复审三.3）**：`physical_ok` 由 v1 summary 的
+  area_m2 承载（标定有效 ∧ 绑定通过 ∧ 投影非奇异 ∧ 非重叠调试区域），
+  density/speed/direction 全部只消费该状态，禁止像素口径或重叠调试 ROI
+  绕过门控。配置整数参数（window/step/min_samples/lost/timeout/
+  min_trend_points 及 v1 侧 n_frames）**禁止静默截断**，非整数/布尔显式
+  ValueError（复审三.4）。
 - 窗口级：`index / frame_start / frame_end / coverage / usable /
   n_excluded_pairs / trend_realtime（截至本窗口的实时趋势）/ calibration
   {source, version, valid, binding_mismatch} / zones`；usable = 窗口内 valid
@@ -171,16 +186,21 @@
   t2>t1、地面坐标可用）；**min_samples 真实门控**（对数/人数 < min_samples
   时相应中位数/p90 为 None，n_pairs/n_persons 照常输出）；物理不可用时 None。
 - 方向集中度/逆向比例 `direction`：**合成向量 R 独立于主方向配置**
-  （开放区域无 main_directions 时仍输出 R 与移动对计数，reverse_ratio=None、
-  main_direction=None）；静止对单独计数不进分母。
+  （开放区域无 main_directions 时仍输出 R 与移动对计数）；**逆向比例实际
+  判断 zone_type，仅 corridor 适用**（复审三.1：开放区域即使配置
+  main_directions，reverse_ratio=None、main_direction=None、n_reverse_pairs=0，
+  R 与移动对计数保留）；静止对单独计数不进分母。
 - 滞留 `stagnation`：`N_stag`（可靠口径 = observed+lower_bound，estimated
   单列不计入）、`N_stag_by_basis / in_zone_by_basis / in_zone_total`、
   `growth_per_s / growth_dt_s / growth_basis`；**增长分母 = 相邻可评估统计
   时点的实际时间差**（t_now=窗口末时刻），前一窗口不可评估 → growth=None、
   growth_basis="prev_unusable"，时点重合 → "degenerate_dt"。
 - 趋势 `trends`：最小二乘斜率 per minute + 元数据 `n_points /
-  n_valid_points / coverage / time_axis / zero_vs_none`（None 窗口不计入
-  回归但计入分母）；有效点 < min_trend_points → None。
+  n_valid_points / coverage / coverage_gated / coverage_min / time_axis /
+  zero_vs_none`（None 窗口不计入回归但计入分母）；有效点 <
+  min_trend_points → None；**覆盖率参与质量门控（复审三.2）**：有效点比例
+  < coverage_min 时 slope/trend 一律 None（coverage_gated=True），防止大片
+  缺失窗口上的趋势被误读。
 
 ### 8.4 合成用例（21 例，全部手算可复核 + 前缀一致性场景）
 

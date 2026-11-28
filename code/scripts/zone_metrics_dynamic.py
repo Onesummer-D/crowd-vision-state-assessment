@@ -48,21 +48,36 @@ _OUTSIDE = "__outside__"
 class DynamicConfig:
     """动态指标窗口与阈值配置（θ / v_stationary / lost / timeout 等为候选值）。
 
-    有效范围硬校验（复审二.7）：fps>0 有限；window/step 正整数；
+    有效范围硬校验（复审二.7 + 三.4）：fps>0 有限；window/step 正整数；
     v_stationary ≥ 0 有限；theta_stag_s > 0；min_samples ≥ 1；
     coverage_min ∈ (0,1]；trend_eps ≥ 0；min_trend_points ≥ 2；
-    0 ≤ lost_frames < timeout_frames。"""
+    0 ≤ lost_frames < timeout_frames。**整数参数禁止静默截断**：传入非整数
+    （如 3.5、"3.5"、True）一律 ValueError，不得 int() 取整后继续使用。
+    """
+
+    @staticmethod
+    def _strict_int(name, v):
+        if isinstance(v, bool):
+            raise ValueError(f"{name} 必须为整数: {v!r}")
+        if isinstance(v, int):
+            return v
+        if isinstance(v, float):
+            if math.isfinite(v) and v.is_integer():
+                return int(v)
+            raise ValueError(f"{name} 必须为整数，禁止静默截断: {v!r}")
+        raise ValueError(f"{name} 必须为整数: {v!r}")
 
     def __init__(self, fps, window_frames=10, step_frames=10,
                  v_stationary=0.1, theta_stag_s=2.0, min_samples=3,
                  coverage_min=0.8, main_directions=None,
                  trend_eps=1e-9, min_trend_points=5,
                  lost_frames=5, timeout_frames=10):
-        if fps <= 0 or not math.isfinite(fps):
+        if isinstance(fps, bool) or not isinstance(fps, (int, float)) \
+                or fps <= 0 or not math.isfinite(fps):
             raise ValueError(f"fps 必须为正有限值: {fps}")
         self.fps = float(fps)
-        self.window_frames = int(window_frames)
-        self.step_frames = int(step_frames)
+        self.window_frames = self._strict_int("window_frames", window_frames)
+        self.step_frames = self._strict_int("step_frames", step_frames)
         if self.window_frames <= 0 or self.step_frames <= 0:
             raise ValueError("window_frames/step_frames 必须为正整数")
         self.v_stationary = float(v_stationary)
@@ -71,15 +86,15 @@ class DynamicConfig:
         self.theta_stag_s = float(theta_stag_s)
         if not math.isfinite(self.theta_stag_s) or self.theta_stag_s <= 0:
             raise ValueError(f"theta_stag_s 必须为正有限值: {theta_stag_s}")
-        self.min_samples = int(min_samples)
+        self.min_samples = self._strict_int("min_samples", min_samples)
         if self.min_samples < 1:
             raise ValueError(f"min_samples 必须 ≥ 1: {min_samples}")
         self.coverage_min = float(coverage_min)
         if not math.isfinite(self.coverage_min) \
                 or not (0.0 < self.coverage_min <= 1.0):
             raise ValueError(f"coverage_min 必须在 (0, 1]: {coverage_min}")
-        self.lost_frames = int(lost_frames)
-        self.timeout_frames = int(timeout_frames)
+        self.lost_frames = self._strict_int("lost_frames", lost_frames)
+        self.timeout_frames = self._strict_int("timeout_frames", timeout_frames)
         if self.lost_frames < 0 or self.timeout_frames <= self.lost_frames:
             raise ValueError(
                 f"需 0 ≤ lost_frames({lost_frames}) < timeout_frames({timeout_frames})")
@@ -93,7 +108,8 @@ class DynamicConfig:
         self.trend_eps = float(trend_eps)
         if not math.isfinite(self.trend_eps) or self.trend_eps < 0:
             raise ValueError(f"trend_eps 必须为非负有限值: {trend_eps}")
-        self.min_trend_points = int(min_trend_points)
+        self.min_trend_points = self._strict_int("min_trend_points",
+                                                 min_trend_points)
         if self.min_trend_points < 2:
             raise ValueError(f"min_trend_points 必须 ≥ 2: {min_trend_points}")
 
@@ -130,6 +146,14 @@ def _window_spans(n_frames, cfg):
 
 
 def _build_zone_info(zone_names, summary_rows):
+    """统一的区域物理可用状态（复审三.3）。
+
+    physical_ok = 标定有效 ∧ 绑定校验通过 ∧ ROI 投影非奇异 ∧ 非重叠调试
+    区域——由 v1 summary 的 area_m2 是否为 None 承载（v1 在以上任一失败时
+    一律不产出物理面积，重叠调试 ROI 同理）。动态模块的全部物理指标
+    （density / speed / direction）只消费这一状态，禁止以像素口径或
+    逐对地面坐标可用性绕过门控。
+    """
     info = {}
     for row in summary_rows:
         info[row[0]] = {
@@ -204,11 +228,17 @@ def _excluded_pair_count(by_track, frame_start, frame_end, zone_names):
 # ---------------------------------------------------------------- 在线状态机
 # 驻留段视图：tid -> 按 start 排序的段列表（复审 P0.1/P0.2）
 def _segments_by_track(track_rows):
+    """保留 __outside__ 驻留段（复审 P0.1）：区外观测是确认区域退出的
+    观测依据（A→outside 的 out_confirmed 由后继 outside 段首帧确认），
+    不得在段视图丢弃。区域聚合时排除区外人员：
+    - _online_in_zone 的 cur 段为 outside → zone=__outside__，各区域
+      stagnation 循环按 zone 过滤，自然不计入任何区域；
+    - _flow_for_window 的 outside 段事件计入 ("__outside__", ...) 键，
+      按区域分列时被 zone_names 过滤。
+    """
     segs = defaultdict(list)
     for r in track_rows:
         tid, zone = r[0], r[1]
-        if zone == _OUTSIDE:
-            continue
         segs[tid].append({
             "tid": tid, "zone": zone, "start": r[6], "end": r[7],
             "ecls": r[8], "xcls": r[9],
@@ -365,11 +395,20 @@ def least_squares_slope_per_min(points, eps, min_points=5):
 
 
 def _trend_dict(series, cfg):
-    """由窗口序列生成趋势字典（含覆盖率等元数据，复审二.5）。"""
-    slope = least_squares_slope_per_min(series, cfg.trend_eps,
-                                        cfg.min_trend_points)
+    """由窗口序列生成趋势字典（含覆盖率等元数据，复审二.5）。
+
+    覆盖率质量门控（复审三.2）：有效点比例 < coverage_min 时趋势判读
+    不可用——slope/trend 一律 None（点仍计数并报告 coverage），防止
+    大片缺失窗口上的趋势被误读。"""
     n_total = len(series)
     n_valid = sum(1 for _, v in series if v is not None)
+    coverage = round(n_valid / n_total, 6) if n_total else None
+    gated = coverage is not None and coverage < cfg.coverage_min
+    if gated:
+        slope = None
+    else:
+        slope = least_squares_slope_per_min(series, cfg.trend_eps,
+                                            cfg.min_trend_points)
     return {
         "metric": "mean_occupancy",
         "slope_per_min": round(slope, 6) if slope is not None else None,
@@ -378,7 +417,9 @@ def _trend_dict(series, cfg):
                    ("rising" if slope > 0 else "falling"))),
         "n_points": n_total,
         "n_valid_points": n_valid,
-        "coverage": round(n_valid / n_total, 6) if n_total else None,
+        "coverage": coverage,
+        "coverage_gated": gated,
+        "coverage_min": cfg.coverage_min,
         "time_axis": "window_end_min",
         "zero_vs_none": "0.0 是有效采样点；None 窗口不参与回归但计入 n_points",
     }
@@ -512,10 +553,14 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                     speed = None    # 无可靠速度输入：不可评估
             else:
                 speed = None        # 物理不可用的区域：禁止像素口径冒充
-            # —— 方向集中度 / 逆向比例（第二组；R 独立于主方向，复审二.2）——
+            # —— 方向集中度 / 逆向比例（第二组；R 独立于主方向，复审二.2；
+            #     逆向比例仅通道适用：实际判断 zone_type，复审三.1）——
             direction = None
             if usable and physical_ok:
-                d_hat = cfg.main_directions.get(z)
+                # 主方向与逆向比例只在通道（zone_type == "corridor"）生效；
+                # 开放区域即使配置了 main_directions 也不输出逆向语义。
+                channel = zone_info[z]["zone_type"] == "corridor"
+                d_hat = cfg.main_directions.get(z) if channel else None
                 mv = [(p[1], p[2], p[3]) for p in moving]
                 if mv:
                     sx = sum(vx for vx, _vy, _s in mv)
@@ -539,6 +584,7 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
                         "n_reverse_pairs": n_rev if d_hat else 0,
                         "n_stationary_pairs": len(stationary),
                         "main_direction": list(d_hat) if d_hat else None,
+                        "zone_type": zone_info[z]["zone_type"],
                         "min_samples": cfg.min_samples,
                     }
             # —— 滞留与增长（第三组，在线口径）——

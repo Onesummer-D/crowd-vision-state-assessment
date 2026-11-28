@@ -14,14 +14,12 @@
     "A": {
      "direction": {
       "resultant_R": 0.0,
-      "reverse_ratio": 0.5,
+      "reverse_ratio": null,
       "n_moving_pairs": 18,
-      "n_reverse_pairs": 9,
+      "n_reverse_pairs": 0,
       "n_stationary_pairs": 0,
-      "main_direction": [
-       1.0,
-       0.0
-      ]
+      "main_direction": null,
+      "zone_type": "open"
      },
      "speed": {
       "pair_median_mps": 0.5
@@ -35,14 +33,12 @@
     "A": {
      "direction": {
       "resultant_R": 0.0,
-      "reverse_ratio": 0.5,
+      "reverse_ratio": null,
       "n_moving_pairs": 20,
-      "n_reverse_pairs": 10,
+      "n_reverse_pairs": 0,
       "n_stationary_pairs": 0,
-      "main_direction": [
-       1.0,
-       0.0
-      ]
+      "main_direction": null,
+      "zone_type": "open"
      },
      "speed": {
       "pair_median_mps": 0.5,

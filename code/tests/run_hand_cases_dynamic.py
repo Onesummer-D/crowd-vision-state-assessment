@@ -14,6 +14,7 @@
 import json
 import math
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -165,6 +166,138 @@ def prefix_consistency_check():
     return errs
 
 
+# ---------------------------------------------------------------- 因果性回归
+# 复审 §二：真正具有不同未来轨迹的对照测试。共同前缀内已完成窗口的全部
+# 在线输出必须在所有未来变体（含截断）之间逐键一致。
+# 区域夹具：A = x∈[0,100]，B = x∈[120,220]，100–120 之间为区外。
+_ZONES_GAP = {"zones": [
+    {"name": "A", "x1": 0, "y1": 0, "x2": 100, "y2": 100},
+    {"name": "B", "x1": 120, "y1": 0, "x2": 220, "y2": 100},
+]}
+
+
+def _causality_fixture_dir():
+    """临时夹具目录：gap 区域定义 + d15 合成标定（绑定校验跳过）。"""
+    d = Path(tempfile.mkdtemp())
+    (d / "zones.json").write_text(json.dumps(_ZONES_GAP, ensure_ascii=False),
+                                  encoding="utf-8")
+    calib = (BASE / "case_dyn_15_boundary_confirmed_exit" / "calib.json") \
+        .read_text(encoding="utf-8")
+    (d / "calib.json").write_text(calib, encoding="utf-8")
+    return d
+
+
+def _write_tracks_csv(d, rows):
+    import csv as _csv
+    import io as _io
+    buf = _io.StringIO()
+    w = _csv.writer(buf)
+    w.writerow(["frame_id", "timestamp_s", "track_id", "x1", "y1",
+                "x2", "y2", "conf"])
+    for r in rows:
+        w.writerow(r)
+    (d / "tracks.csv").write_text(buf.getvalue(), encoding="utf-8")
+
+
+def _in_a(f):
+    return (f, f / 10.0, 1, 40, 30, 60, 50, 0.9)      # 落脚点 (50,50) ∈ A
+
+
+def _in_b(f):
+    return (f, f / 10.0, 1, 150, 30, 170, 50, 0.9)    # 落脚点 (160,50) ∈ B
+
+
+def _outside(f):
+    return (f, f / 10.0, 1, 100, 30, 120, 50, 0.9)    # 落脚点 (110,50) 区外
+
+
+def _run_causality(d, rows, n_frames):
+    _write_tracks_csv(d, rows)
+    if (d / "frame_status.csv").exists():
+        (d / "frame_status.csv").unlink()
+    return json.loads(json.dumps(_run_dynamic(d, n_frames=n_frames),
+                                 ensure_ascii=False))
+
+
+def _assert_same_prefix(errs, label, variants, n_prefix_windows=2,
+                        extra_checks=None):
+    """variants: {名称: 完整输出字典}；共同前缀的前 n 个窗口逐键一致。"""
+    ref_name = next(iter(variants))
+    ref = variants[ref_name]["windows"][:n_prefix_windows]
+    for name, out in variants.items():
+        _cmp(out["windows"][:n_prefix_windows], ref,
+             f"{label}[{name}]", errs)
+    if extra_checks:
+        for name, out in variants.items():
+            for desc, fn in extra_checks:
+                try:
+                    fn(out)
+                except Exception as e:  # noqa: BLE001
+                    errs.append(f"{label}[{name}] {desc}: {e}")
+
+
+def causality_checks():
+    """三组真正不同未来轨迹的对照（复审 §二）。
+
+    S1 前缀在 A（0–19），未来分化：持续消失 / 返回 A / 进入 B / 出区滞留；
+    S2 前缀内 A→outside（0–9 在 A，10–19 区外），未来：持续区外 /
+      返回 A（outside→A）/ 进入 B（A→outside→B）——同时验证 outside 段
+      确认区域退出（w1 的 A.out_confirmed == 1，全部变体一致）；
+    S3 前缀含短时丢失（缺口 5–9，恰为 lost_frames 边界）与无效帧间隔
+      （12–13 invalid），未来：消失 / 继续。
+    截断运行（n_frames=20，未来轨迹被切除）也必须一致。"""
+    errs = []
+    d = _causality_fixture_dir()
+
+    # —— S1：前缀在 A，四种未来 ——
+    prefix = [_in_a(f) for f in range(20)]
+    s1 = {
+        "持续消失": _run_causality(d, prefix, 30),
+        "返回A": _run_causality(
+            d, prefix + [_in_a(f) for f in range(20, 30)], 30),
+        "进入B": _run_causality(
+            d, prefix + [_in_b(f) for f in range(20, 30)], 30),
+        "出区滞留": _run_causality(
+            d, prefix + [_outside(f) for f in range(20, 30)], 30),
+        "截断": _run_causality(d, prefix, 20),
+    }
+    _assert_same_prefix(errs, "S1", s1)
+
+    # —— S2：前缀内 A→outside，三种未来 + 截断 ——
+    prefix2 = [_in_a(f) for f in range(10)] + [_outside(f) for f in range(10, 20)]
+    s2 = {
+        "持续区外": _run_causality(
+            d, prefix2 + [_outside(f) for f in range(20, 30)], 30),
+        "返回A": _run_causality(
+            d, prefix2 + [_in_a(f) for f in range(20, 30)], 30),
+        "进入B": _run_causality(
+            d, prefix2 + [_in_b(f) for f in range(20, 30)], 30),
+        "截断": _run_causality(d, prefix2, 20),
+    }
+    _assert_same_prefix(errs, "S2", s2)
+
+    def _check_a_exit_confirmed(out):
+        fl = out["windows"][1]["zones"]["A"]["flow"]
+        assert fl["out_confirmed"] == 1, \
+            f"A→outside 退出须由区外段确认 out_confirmed=1: {fl}"
+    _assert_same_prefix(errs, "S2退出确认", s2, extra_checks=[
+        ("A.out_confirmed", _check_a_exit_confirmed)])
+
+    # —— S3：短时丢失 + 无效帧间隔，两种未来 + 截断 ——
+    prefix3 = [_in_a(f) for f in range(5)] + [_in_a(f) for f in range(10, 20)]
+    fs = "frame_id,status\n" + "\n".join(
+        [f"{i},invalid" for i in (12, 13)] +
+        [f"{i},valid" for i in range(20) if i not in (12, 13)]) + "\n"
+    (d / "frame_status.csv").write_text(fs, encoding="utf-8")
+    s3 = {
+        "消失": _run_causality(d, prefix3, 30),
+        "继续": _run_causality(d, prefix3 + [_in_a(f) for f in range(20, 30)], 30),
+        "截断": _run_causality(d, prefix3, 20),
+    }
+    _assert_same_prefix(errs, "S3", s3)
+    return errs
+
+
 def main():
     failures = 0
     for case in sorted(BASE.iterdir()):
@@ -179,6 +312,13 @@ def main():
     errs = prefix_consistency_check()
     status = "PASS" if not errs else "FAIL"
     print(f"[{status}] prefix_consistency（相同前缀不同未来轨迹）")
+    for e in errs:
+        print("   ", e)
+    failures += bool(errs)
+    errs = causality_checks()
+    status = "PASS" if not errs else "FAIL"
+    print(f"[{status}] causality（真不同未来轨迹：S1 四未来 / S2 区外跨界 / "
+          f"S3 丢失+无效帧）")
     for e in errs:
         print("   ", e)
     failures += bool(errs)
