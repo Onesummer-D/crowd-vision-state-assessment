@@ -1,0 +1,28 @@
+{
+ "camera_id": "cam_sample04_p0",
+ "coordinate_system": "image_px_top_left_y_down",
+ "zones": [
+  {
+   "name": "全场",
+   "type": "open",
+   "polygon": [
+    [
+     0,
+     0
+    ],
+    [
+     3839,
+     0
+    ],
+    [
+     3839,
+     2159
+    ],
+    [
+     0,
+     2159
+    ]
+   ]
+  }
+ ]
+}

@@ -1,0 +1,48 @@
+清单硬校验通过：32 张
+[1/32] 1000 pt=12 onnx=12/12 rknn=12/12
+[2/32] 9590 pt=9 onnx=9/9 rknn=9/9
+[3/32] 9891 pt=1 onnx=1/1 rknn=1/1
+[4/32] 12280 pt=1 onnx=1/1 rknn=1/1
+[5/32] 16451 pt=1 onnx=1/1 rknn=1/1
+[6/32] 17627 pt=3 onnx=3/3 rknn=3/3
+[7/32] 19924 pt=3 onnx=3/3 rknn=3/4
+[8/32] 25393 pt=3 onnx=3/3 rknn=3/3
+[9/32] 273271,135a5000d155754b pt=3 onnx=3/3 rknn=3/3
+[10/32] 284193,5da70006d97dd6b pt=13 onnx=13/13 rknn=13/13
+[11/32] 273275,1226d2000a659ea2f pt=7 onnx=7/7 rknn=7/7
+[12/32] 273275,b922100060dd45b7 pt=15 onnx=15/15 rknn=15/15
+[13/32] 283081,14743000074b63e8 pt=12 onnx=12/12 rknn=12/12
+[14/32] 273278,12f26e000855247b5 pt=12 onnx=12/12 rknn=12/12
+[15/32] 283554,325aa0002082efff pt=11 onnx=11/11 rknn=11/11
+[16/32] 273278,3c4490000721c7e9 pt=13 onnx=13/13 rknn=13/13
+[17/32] 273278,119a8c00081dee15f pt=16 onnx=16/16 rknn=16/16
+[18/32] 283991,194e4000d5dd8ea1 pt=27 onnx=27/27 rknn=27/27
+[19/32] 273275,b9240004476889b pt=27 onnx=27/27 rknn=27/27
+[20/32] 283991,1b975000add88ce2 pt=23 onnx=23/23 rknn=23/23
+[21/32] 273275,103ab10002ef83676 pt=31 onnx=31/31 rknn=31/31
+[22/32] 273275,574200069ffdea6 pt=36 onnx=36/36 rknn=36/37
+[23/32] 273275,3d30500034be6903 pt=44 onnx=44/44 rknn=44/45
+[24/32] 282555,982b2000cedee6f0 pt=173 onnx=173/173 rknn=173/173
+[25/32] 283081,494700059ff7793 pt=22 onnx=22/22 rknn=22/22
+[26/32] 283554,23c700000f7db4cb pt=10 onnx=10/10 rknn=10/10
+[27/32] 283081,383a000242080f0 pt=12 onnx=12/12 rknn=12/12
+[28/32] 283081,147d3000719e6457 pt=18 onnx=18/18 rknn=18/18
+[29/32] 273278,80a2100012bd0ffa pt=12 onnx=12/12 rknn=12/12
+[30/32] 282555,131b6000bca4e3fb pt=23 onnx=23/23 rknn=23/23
+[31/32] 284193,3c100073c78e31 pt=24 onnx=24/24 rknn=24/24
+[32/32] 283647,59d3000fea34ec3 pt=46 onnx=46/46 rknn=46/46
+报告: D:\Onesummer_D\Learning\Competitons\DaChuang\code\outputs\exp_rq3_real32\compare32_E4a_1280_final_report.json
+{
+ "pt_total_dets": 663,
+ "onnx_total_pairs": 663,
+ "rknn_total_pairs": 663,
+ "onnx_pair_rate_mean": 1.0,
+ "rknn_pair_rate_mean": 1.0,
+ "onnx_conf_diff_max": 0.0014899969100952148,
+ "rknn_conf_diff_max": 0.06076878309249878,
+ "onnx_coord_err_max_px": 0.10869216918945312,
+ "rknn_coord_err_max_px": 12.465621948242188,
+ "onnx_pair_iou_min": 0.9977638721466064,
+ "rknn_pair_iou_min": 0.7416399121284485,
+ "n_failure_images": 3
+}
