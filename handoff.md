@@ -2,7 +2,7 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-11-28 / 交接快照 v1.3  
+版本：2026-11-28 / 交接快照 v1.3.1  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
@@ -134,6 +134,7 @@ main、板端、#18 CI 均为 10 个实际 job；push/pull_request 双触发不�
 
 - A1 当前 HEAD 6ccbe38ff21bc68a809bc26739de13ecb971e291，Tree 1864be699f1d8a2d7816865b788de0027ff0a1c0，Base 3398d4aa；五份板端文档，CI 46145319013 10/10，ACCEPT WITH SCOPE。正式帧状态完整覆盖、稀疏 dets/tracks、B0 实验权限、GT 按真实状态等主要修订已落实。
 - 两处待实施前修订，不单独启动本轮提交：板端接口目录树中的 zones.json、条件提供的 calib.json 仍画在根目录，而现有 `rq2_real_consumption_test.py <run_outdir>/e4a` 从模型子目录读取；须放在该处或明确复制/适配步骤。count_curve 正式完整六列表头为 frame_id,timestamp_s,n_dets,n_tracked,n_unassigned,track_det_count_ratio，文档三列不完整。独立校验命令已修正 `python code/scripts/rq3_track_contract_check.py <run_outdir> --model e4a`；两种入口层级不同。
+- A1 已回读 main 的 handoff v1.3 并确认两项待办及停工规则，审查助手复核板端 HEAD 仍为 6ccbe38f；本次仅确认交接闭环，不要求新增板端提交或提前修订。下一检查点为 2026-12-05 陈的采购反馈，若设备提前到货则按实际条件恢复。
 - A1 停工等待陈实际板卡型号/到货，届时同步最新 main 并修两处文档，保留全部 CI，核验真实模型文件 SHA-256、厂商镜像、NPU 驱动/Runtime；E4-a 1280 FP16 首选，E4-a 640 FP16 轻量备选、E0 1280 FP16 回退、B0 仅对照，960/INT8 不自动部署。官方样例→制品核验→离线回放→契约自检→消费联调→相机专项→30 分钟台架。实时/变帧率时间轴实际采集及单调性、异常帧、预后处理、NPU 时延/端到端 FPS/温度/内存/功耗均待实测；物理标定有效后计算物理量。不得以模拟器数据或名义 FPS 替代。
 - A2 保持关闭，独立系统测试待可测对象和授权；A3 保持暂停，#15 已入库，阶段材料/图表/报告待后续放行。
 
