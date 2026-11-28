@@ -31,10 +31,7 @@
    "zones": {
     "A": {
      "mean_occupancy": 0.5,
-     "flow": {
-      "out_disappearance": 1,
-      "uncertain_out": 1
-     },
+     "flow": {},
      "stagnation": {
       "N_stag": 1,
       "N_stag_by_basis": {
@@ -75,6 +72,10 @@
       "growth_per_s": -1.0,
       "growth_dt_s": 1.0,
       "growth_basis": "ok"
+     },
+     "flow": {
+      "out_disappearance": 1,
+      "uncertain_out": 1
      }
     }
    }

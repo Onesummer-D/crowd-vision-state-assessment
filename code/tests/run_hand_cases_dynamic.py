@@ -211,10 +211,18 @@ def _outside(f):
     return (f, f / 10.0, 1, 100, 30, 120, 50, 0.9)    # 落脚点 (110,50) 区外
 
 
-def _run_causality(d, rows, n_frames):
+def _run_causality(d, rows, n_frames, frame_status=None):
+    """运行一个因果性变体；frame_status 为 CSV 文本（None 表示无帧状态文件）。
+
+    夹具管理修复（复审 P0.2）：帧状态由调用方显式传入，不得由本函数
+    静默删除——否则无效帧条件不实际参与计算，因果性断言形同虚设。"""
     _write_tracks_csv(d, rows)
-    if (d / "frame_status.csv").exists():
-        (d / "frame_status.csv").unlink()
+    fs_path = d / "frame_status.csv"
+    if frame_status is None:
+        if fs_path.exists():
+            fs_path.unlink()
+    else:
+        fs_path.write_text(frame_status, encoding="utf-8")
     return json.loads(json.dumps(_run_dynamic(d, n_frames=n_frames),
                                  ensure_ascii=False))
 
@@ -284,17 +292,82 @@ def causality_checks():
         ("A.out_confirmed", _check_a_exit_confirmed)])
 
     # —— S3：短时丢失 + 无效帧间隔，两种未来 + 截断 ——
+    # 夹具修复（复审 P0.2）：帧状态 CSV 由各变体显式持有，_run_causality
+    # 不再静默删除；无效帧 12–13 必须实际参与计算（coverage 断言验证）。
     prefix3 = [_in_a(f) for f in range(5)] + [_in_a(f) for f in range(10, 20)]
-    fs = "frame_id,status\n" + "\n".join(
+    fs3 = "frame_id,status\n" + "\n".join(
         [f"{i},invalid" for i in (12, 13)] +
         [f"{i},valid" for i in range(20) if i not in (12, 13)]) + "\n"
-    (d / "frame_status.csv").write_text(fs, encoding="utf-8")
+    fs30 = "frame_id,status\n" + "\n".join(
+        [f"{i},invalid" for i in (12, 13)] +
+        [f"{i},valid" for i in range(30) if i not in (12, 13)]) + "\n"
     s3 = {
-        "消失": _run_causality(d, prefix3, 30),
-        "继续": _run_causality(d, prefix3 + [_in_a(f) for f in range(20, 30)], 30),
-        "截断": _run_causality(d, prefix3, 20),
+        "消失": _run_causality(d, prefix3, 30, frame_status=fs30),
+        "继续": _run_causality(
+            d, prefix3 + [_in_a(f) for f in range(20, 30)], 30,
+            frame_status=fs30),
+        "截断": _run_causality(d, prefix3, 20, frame_status=fs3),
     }
     _assert_same_prefix(errs, "S3", s3)
+
+    def _check_invalid_frames_participate(out):
+        # 无效帧 12–13 实际参与计算：w1=[10,19] 含两帧无效 → 覆盖率 0.8，
+        # 其余窗口 1.0；若帧状态被静默删除，w1 覆盖率将为 1.0（夹具失效即
+        # 此断言失败）。
+        covs = [w["coverage"] for w in out["windows"]]
+        assert abs(covs[1] - 0.8) <= 1e-9, \
+            f"w1 覆盖率应反映无效帧 12–13（0.8）: {covs[1]}"
+        assert all(abs(c - 1.0) <= 1e-9 for i, c in enumerate(covs)
+                   if i != 1), f"无效帧不得外溢到其他窗口: {covs}"
+    _assert_same_prefix(errs, "S3无效帧参与", s3, extra_checks=[
+        ("无效帧实际参与", _check_invalid_frames_participate)])
+
+    # —— S4：窗口内丢失 × 四未来（复审 P0.2 新增）——
+    # 共同前缀：0–13 在 A（appearance 0），14 起身份丢失（丢失发生在
+    # 窗口 w1=[10,19] 内部）；未来：持续消失 / 恢复到 A / 出现在 B / 截断。
+    # 共同历史窗口 w0、w1 的全部在线输出必须逐键一致——退出事件不得
+    # 用"轨迹终止"未来知识在缺席首帧表达；失活（13+10=23）与恢复/跨界
+    # （20）均按实际发生时刻在 w2 表达。
+    prefix4 = [_in_a(f) for f in range(14)]
+    s4 = {
+        "持续消失": _run_causality(d, prefix4, 30),
+        "恢复到A": _run_causality(
+            d, prefix4 + [_in_a(f) for f in range(20, 30)], 30),
+        "出现在B": _run_causality(
+            d, prefix4 + [_in_b(f) for f in range(20, 30)], 30),
+        "截断": _run_causality(d, prefix4, 20),
+    }
+    _assert_same_prefix(errs, "S4", s4)
+
+    def _check_s4_occurrence_times(out, label):
+        if label == "截断":
+            return    # 截断只有 w0/w1，无 w2 发生时刻断言
+        w2 = out["windows"][2]
+        if label == "持续消失":
+            # 失活可知时刻 = 末次观测 13 + timeout 10 = 23 ∈ w2：
+            # 以 disappearance（非 confirmed）表达一次。
+            fl = w2["zones"]["A"]["flow"]
+            assert fl["out_disappearance"] == 1 and fl["out_confirmed"] == 0, \
+                f"持续消失应在 w2 表达失活 disappearance=1: {fl}"
+        elif label == "恢复到A":
+            fl = w2["zones"]["A"]["flow"]
+            assert fl["in_gap"] == 1 and fl["out_gap"] == 1 \
+                and fl["out_disappearance"] == 0, \
+                f"恢复到A应按实际发生时刻表达 gap 进出（20 帧）: {fl}"
+        elif label == "出现在B":
+            fa = w2["zones"]["A"]["flow"]
+            fb = w2["zones"]["B"]["flow"]
+            # A 段 0-13 以缺口结束、后继为 B 区段 → 退出分类 cross_gap
+            # （跨区有缺口），可用时刻 = 后继段首帧 20。
+            assert fa["out_cross_gap"] == 1 and fa["out_disappearance"] == 0, \
+                f"A 退出按 cross_gap 表达于 20 帧: {fa}"
+            assert fb["in_cross_gap"] == 1, \
+                f"B 进入按 cross_gap 表达于 20 帧: {fb}"
+    for name, out in s4.items():
+        try:
+            _check_s4_occurrence_times(out, name)
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"S4[{name}] 按实际发生时刻表达: {e}")
     return errs
 
 
@@ -318,7 +391,7 @@ def main():
     errs = causality_checks()
     status = "PASS" if not errs else "FAIL"
     print(f"[{status}] causality（真不同未来轨迹：S1 四未来 / S2 区外跨界 / "
-          f"S3 丢失+无效帧）")
+          f"S3 丢失+无效帧（夹具修复）/ S4 窗口内丢失四未来）")
     for e in errs:
         print("   ", e)
     failures += bool(errs)

@@ -11,9 +11,15 @@ frame_rows 帧级占用 + summary_rows 区域汇总 + quality），不绕过 v1 
 复审 ADJUST 整改要点：
 - P0.1 在线状态机：观测 observed / 短时丢失 lost（≤ lost_frames，保留在区，
   按 estimated 计）/ 超时失活 inactive（≥ timeout_frames，移出在区集合，
-  **超时失活不生成退出事件、不等价真实离开**）/ 已跨界 exited（由流量事件表达）。
+  **超时失活不等价确认离开**）/ 已跨界 exited（由流量事件表达）。
+- P0.1 收尾（2026-11-28 复审）：lost 历史身份暂存统一按 estimated 推断质量，
+  未观测时间不计入可靠停留下界；段内小缺口、跨缺口进入（gap/cross_gap）、
+  异常/重复时间戳、时间基回退一并纳入 basis 降级；超时失活按实际发生时刻
+  （末次观测 + timeout_frames）在流量时间轴以 disappearance（非 confirmed）
+  表达——状态机仍不移回 confirmed，输入先于失活终止则不表达（不虚构离场）。
 - P0.2 无未来信息泄漏：在线停留质量只由 ≤ 窗口末的观测推导（不依赖完整驻留段
-  最终状态）；退出事件的可用时刻 = 后继段首帧（跨界确认观测），无后继则末帧+1。
+  最终状态）；退出事件可用时刻 = 后继段首帧（跨界确认观测）；无后继的消失
+  不用"轨迹终止"未来知识在缺席首帧表达，只在超时失活可知时刻表达。
 - P0.3 一致时间轴：增长率分母 = 相邻可评估统计时点的实际时间差（窗口末时刻），
   前一窗口不可评估 → 增长降级 None（growth_basis 标注）。
 - P0.4 basis 分列：observed / estimated / lower_bound 分列统计；N_stag 为可靠口径
@@ -248,13 +254,20 @@ def _segments_by_track(track_rows):
     return segs
 
 
-def _flow_for_window(segs_by_track, fs, fe):
+def _flow_for_window(segs_by_track, fs, fe, cfg, n_frames):
     """驻留段事件在窗口 [fs, fe] 内的分类计数（按区域分列，在线可用时刻）。
 
-    可用时刻（复审 P0.2，不得早于确认该事件的观测）：
+    可用时刻（复审 P0.2，不得早于确认该事件的观测，禁未来数据）：
     - 进入事件（所有类型）：段首帧（首帧观测即确认进入）；
-    - 退出事件：后继段首帧（跨界/再入的确认观测）；无后继（轨迹终止）= 末帧+1
-      （缺席首帧）。超时失活**不产生任何退出事件**。
+    - 退出事件（有后继段）：后继段首帧（跨界/再入的确认观测）；
+    - 退出事件（无后继）：不得用"轨迹终止"这一未来知识在缺席首帧即表达
+      （否则同一前缀在不同未来/截断下历史窗口输出不同）。消失仅在可知时刻
+      表达：超时失活时刻（末次观测 + timeout_frames）；若输入在失活前终止
+      （截断/视频结束），则永远无法区分"消失"与"输入截断"，不得表达
+      （不虚构离场）。超时失活不等价确认离开，故以 disappearance
+      （非 confirmed）分类表达。
+    超时失活的在线状态处理（移出在区集合）见 _online_in_zone；
+    本函数负责事件时间轴：失活按实际发生时刻进入流量统计。
     键为 (zone, "in_/out_<分类>")。"""
     cnt = defaultdict(int)
     for tid, segs in segs_by_track.items():
@@ -264,7 +277,7 @@ def _flow_for_window(segs_by_track, fs, fe):
             if i + 1 < len(segs):
                 avail = segs[i + 1]["start"]
             else:
-                avail = s["end"] + 1
+                avail = s["end"] + cfg.timeout_frames
             if fs <= avail <= fe:
                 cnt[(s["zone"], f"out_{s['xcls']}")] += 1
     return cnt
@@ -309,19 +322,27 @@ def _online_in_zone(segs_by_track, by_track, ts_of_frame, frame_end, cfg):
             state = "inactive"
             continue    # 超时失活：移出，不生成退出事件
         state = "observed" if lost <= cfg.lost_frames else "lost"
-        # 在线停留质量：段内 ≤ frame_end 的观测时间戳全部干净 + 段首 ts 可用
-        # → 时间基可靠；否则 estimated。退出未发生（含 lost）→ lower_bound；
-        # 已确认跨界退出（不会走到这里）→ observed。禁止依赖段最终状态。
-        anomalous = any(r[10] != "ok" for r in obs
-                        if cur["start"] <= r[0] <= min(cur["end"], frame_end))
+        # 在线停留质量（复审 P0.1 收尾）：只由 ≤ frame_end 的实际观测推导，
+        # 历史身份暂存（lost）一律按 estimated 推断质量处理——未观测的时间
+        # 不得累计为可靠停留下界，estimated 不得进入可靠 N_stag；超时失活
+        # 在上面已移出，不等价确认离开。降级条件：短时丢失、段内小缺口、
+        # 跨缺口进入（gap/cross_gap）、异常时间戳、重复时间戳、时间基回退。
+        seg_hi = min(cur["end"], frame_end)
+        seg_obs = [r for r in obs if cur["start"] <= r[0] <= seg_hi]
+        frames_in = sorted(r[0] for r in seg_obs)
+        anomalous = any(r[10] != "ok" for r in seg_obs)
+        internal_gap = any(b - a > 1 for a, b in zip(frames_in, frames_in[1:]))
+        dup_ts = any(r[10] == "duplicate" for r in seg_obs)
+        cross_gap_enter = cur["ecls"] in ("gap", "cross_gap")
         enter_t = ts_of_frame.get((tid, cur["start"]))
         fallback = enter_t is None
         if fallback:
             enter_t = cur["start"] / cfg.fps
-        if anomalous or fallback:
+        if state == "lost" or anomalous or fallback or internal_gap \
+                or dup_ts or cross_gap_enter:
             basis = "estimated"
         else:
-            basis = "lower_bound"     # 时间基可靠、仍在区：≥ 当前累计值
+            basis = "lower_bound"     # 连续有效观测、时间基可靠：≥ 当前累计值
         # 累计停留上界口径：观测中人员算到窗口末；短时丢失只算到最后观测
         t_exit = t_end if state == "observed" else (last_obs + 1) / cfg.fps
         dwell = max(0.0, t_exit - enter_t)
@@ -494,7 +515,8 @@ def compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
             else:
                 density = None
             # —— 流量（第一组）：确认/跨缺口/不确定分列 + 时长与覆盖率 ——
-            cnt_all = _flow_for_window(segs_by_track, fs, fe) if usable else {}
+            cnt_all = _flow_for_window(segs_by_track, fs, fe, cfg,
+                                       n_frames) if usable else {}
             cnt = {k[1]: v for k, v in cnt_all.items() if k[0] == z}
             flow = None
             if usable:

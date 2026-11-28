@@ -14,6 +14,8 @@
   统计轨迹人数（obs 级）；
 - 两套人数分别记录，同时给出轨迹/检测观测比、模型级关联覆盖率
   （summary 登记值 + 本地复算值）、有效帧覆盖率；
+- 区分全局与区域级统计：全局合计、区域级差值（det − track）；
+- 时间变化：按 10 秒窗口给出两套人数的区域级均值序列与逐窗口差值；
 - zm.compute + zone_metrics_dynamic 真实消费一遍，断言未标定时
   物理面积/密度/绝对速度全为 None（不虚构标定参数）。
 
@@ -142,15 +144,47 @@ def main():
             zone_table[z.name] = {
                 "det_persons": dc,
                 "track_persons": tc,
+                "diff_det_minus_track": dc - tc,
                 "track_over_det": (round(tc / dc, 6) if dc else None),
                 "frames_with_det": len(det_per[z.name]),
                 "frames_with_track": len(trk_per[z.name]),
             }
         zone_table["__outside__"] = {
             "det_persons": det_outside, "track_persons": trk_outside,
+            "diff_det_minus_track": det_outside - trk_outside,
             "track_over_det": (round(trk_outside / det_outside, 6)
                                if det_outside else None),
         }
+        zone_table["__global__"] = {
+            "det_persons": tot_det, "track_persons": tot_trk,
+            "diff_det_minus_track": tot_det - tot_trk,
+            "track_over_det": (round(tot_trk / tot_det, 6) if tot_det else None),
+            "note": "不含区外（自建区域覆盖全画面时区外为 0）；"
+                    "比值仅为轨迹观测数/检出数，未获得实际关联索引证明前"
+                    "不得宣称为严格身份关联率或真实人员召回率（复审 §四）。",
+        }
+
+        # —— 时间变化：10 秒窗口两套人数区域级均值与逐窗口差值 ——
+        win_frames = max(1, int(round(fps * 10)))
+        time_variation = []
+        for w0 in range(0, n_frames, win_frames):
+            w1 = min(w0 + win_frames - 1, n_frames - 1)
+            entry = {"frame_start": w0, "frame_end": w1,
+                     "t_start_s": round(w0 / fps, 3),
+                     "t_end_s": round((w1 + 1) / fps, 3), "zones": {}}
+            for z in zones:
+                dvals = [det_per[z.name].get(f, 0)
+                         for f in range(w0, w1 + 1)]
+                tvals = [trk_per[z.name].get(f, 0)
+                         for f in range(w0, w1 + 1)]
+                dm = sum(dvals) / len(dvals)
+                tm = sum(tvals) / len(tvals)
+                entry["zones"][z.name] = {
+                    "det_mean_per_frame": round(dm, 6),
+                    "track_mean_per_frame": round(tm, 6),
+                    "diff_mean_per_frame": round(dm - tm, 6),
+                }
+            time_variation.append(entry)
 
         # —— 真实消费：zm.compute + 动态指标，断言未标定物理全 None ——
         out = zm.compute(tracks, zones, fps, n_frames=n_frames,
@@ -180,6 +214,7 @@ def main():
             "valid_frame_coverage":
                 round(n_valid / n_frames, 6),
             "dual_source_zone_table": zone_table,
+            "dual_source_time_variation_10s": time_variation,
             "consumption": {
                 "quality_scalar": {k: v for k, v in quality.items()
                                    if not isinstance(v, (list, dict)) or v},

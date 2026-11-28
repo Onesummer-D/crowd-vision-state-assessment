@@ -29,8 +29,8 @@
    "zones": {
     "A": {
      "stagnation": {
-      "N_stag": 1,
-      "growth_per_s": 1.0,
+      "N_stag": 0,
+      "growth_per_s": 0.0,
       "growth_dt_s": 1.0,
       "growth_basis": "ok"
      }
@@ -42,7 +42,7 @@
    "zones": {
     "A": {
      "stagnation": {
-      "N_stag": 1,
+      "N_stag": 0,
       "growth_per_s": 0.0,
       "growth_dt_s": 0.9,
       "growth_basis": "ok"
