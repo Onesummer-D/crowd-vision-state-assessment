@@ -292,6 +292,31 @@ def frame_timestamp(cap, frame_id: int, fps: float, basis: str,
     return clock.stamp(cap, frame_id)
 
 
+def input_evidence(model, shapes: list) -> dict:
+    """rect/输入形状留证（每模型运行作用域内调用；P1.1 三轮修正）。
+
+    必须在 model 可用作用域内取 rect（main() 中 model 为 run_model 局部
+    变量，曾被 except 吞掉导致 rect 恒 None）。rect 无法确定时显式
+    unknown，禁止静默 None。
+    """
+    ev = {"input_shapes_observed": [list(s) for s in sorted(set(shapes))],
+          "input_shape_frames_recorded": len(shapes)}
+    try:
+        predictor = getattr(model, "predictor", None)
+        args = getattr(predictor, "args", None)
+        rect = getattr(args, "rect", None)
+        if rect is None:
+            ev["rect"] = None
+            ev["rect_status"] = "unknown"   # 显式未知，禁止静默
+        else:
+            ev["rect"] = bool(rect)
+            ev["rect_status"] = "recorded"
+    except Exception:  # noqa: BLE001 留证失败不阻断主流程
+        ev["rect"] = None
+        ev["rect_status"] = "unknown"
+    return ev
+
+
 def run_model(tag: str, video: Path, out_root: Path, args,
               fps_video: float, video_info: dict) -> dict:
     out_dir = out_root / tag.lower()
@@ -311,6 +336,7 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         bind_vals = [args.camera_id] + bind_vals
 
     _DET_RECORDER.clear()
+    shapes_before = len(_INPUT_SHAPES)
     track_frames = defaultdict(list)
     t_infer = 0.0
     n_frames = 0            # 帧号（= 读取尝试序号，含失败）
@@ -555,6 +581,8 @@ def run_model(tag: str, video: Path, out_root: Path, args,
         "det_hook_frames": n_hooked,      # 钩子捕获帧数（对账通过）
         "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
         "dropped_track_rows": dict(dropped),
+        # rect/输入形状留证（本模型运行作用域内实际值，P1.1 三轮修正）
+        **input_evidence(model, _INPUT_SHAPES[shapes_before:]),
         "n_tracks": n_tracks,
         "n_short_lived_tracks_lt15": len(short_lived),
         "track_break_gaps_gt1": breaks,
@@ -1063,14 +1091,14 @@ def main():
             "run_mode": "truncated_smoke" if args.max_frames else "full_run",
             "summary_file": f"{tag.lower()}/run_summary.json",
         }
-    # 实际模型输入留证（P1.1）：letterbox 后张量形状 + rect 行为
-    shapes = sorted(set(_INPUT_SHAPES))
-    rect_used = None
-    try:
-        rect_used = bool(model.predictor.args.rect) if hasattr(
-            model, "predictor") else None
-    except Exception:  # noqa: BLE001 留证失败不阻断
-        rect_used = None
+    # 实际模型输入留证（P1.1）：逐模型在 run_model 作用域内记录并经
+    # summary 返回，此处仅聚合（main 中无 model 变量，三轮修正作用域缺陷）
+    shapes_union = sorted({tuple(s) for t in tags
+                           for s in
+                           results[t].get("input_shapes_observed", [])})
+    rect_per_model = {t: {"rect": results[t].get("rect"),
+                          "rect_status": results[t].get("rect_status")}
+                      for t in tags}
     run_meta = {
         "fps": meta_fps,
         "n_frames": n_meta,
@@ -1088,17 +1116,18 @@ def main():
         "contract": CONTRACT_VERSION,
         "models": tags,
         "processing": {"tracker": TRACKER_NAME, "imgsz": args.imgsz,
-                       "rect": rect_used, "conf": CONF_MAIN,
+                       "rect_per_model": rect_per_model, "conf": CONF_MAIN,
                        "nms_iou": NMS_IOU_MAIN, "max_det": MAX_DET_MAIN,
                        "classes_filter": {t: results[t]["processing"]
                                           ["classes_filter"] for t in tags}},
-        "input_shapes_observed": [list(s) for s in shapes],
-        "input_shape_frames_recorded": len(_INPUT_SHAPES),
-        "input_shape_note": "input_shapes_observed 为 letterbox 后实际模型"
-                            "输入张量形状（BasePredictor.preprocess 录制）；"
-                            "本结果为 ultralytics track 链路（rect 如上）产物，"
-                            "不得直接解释为固定 1280 方形板端输入的等价验证，"
-                            "板端等价性待 RK3588 集成线实测（P1.1）",
+        "input_shapes_observed": [list(s) for s in shapes_union],
+        "input_shape_note": "input_shapes_observed 为各模型 letterbox 后"
+                            "实际模型输入张量形状的并集（逐模型记录见 "
+                            "<model>/run_summary.json input_shapes_observed "
+                            "与 rect/rect_status）；本结果为 ultralytics "
+                            "track 链路产物，不得直接解释为固定 1280 方形"
+                            "板端输入的等价验证，板端等价性待 RK3588 集成线"
+                            "实测（P1.1）",
         "frame_status_merge_rule": "invalid > missing > valid；模型不一致计"
                                    "数；禁止对缺记录模型默认 valid（覆盖缺口"
                                    "硬失败）",

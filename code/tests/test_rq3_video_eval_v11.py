@@ -457,10 +457,19 @@ def test_real_video_smoke():
     assert s["det_hook_frames"] + s["infer_fail_frames"] + \
         s["hook_not_fired_frames"] + s["hook_double_fire_frames"] + \
         s["timestamp_invalid_frames"] == s["frames_processed"]
-    # P1.1 输入形状留证：letterbox 后实际张量形状必须记录
-    assert s.get("fps") and "input_shapes_observed" not in s  # 逐模型不含，根 summary 含
+    # P1.1 输入形状留证：逐模型 summary 必须含实际 rect 值与输入形状
+    # （三轮修正：rect 在 run_model 作用域内记录，rect_status 显式表达）
+    assert s["model"] == "B0"
+    assert s["rect_status"] == "recorded" and isinstance(s["rect"], bool)
+    assert s["input_shapes_observed"], "逐模型缺输入形状留证"
+    for shp in s["input_shapes_observed"]:
+        n, c, h, w = shp
+        assert n == 1 and c == 3 and h % 32 == 0 and w % 32 == 0, \
+            f"输入形状异常 {shp}（letterbox 后应为 1x3x32k x 32m）"
     root = json.loads((out / "run_summary.json").read_text(encoding="utf-8"))
     assert root.get("input_shapes_observed"), "根 summary 缺输入形状留证"
+    assert root["processing"]["rect_per_model"]["B0"]["rect_status"] == \
+        "recorded", "根 summary rect_per_model 与逐模型不一致"
     print(f"  [冒烟通过] {r.stdout[-300:]}")
 
 
@@ -556,6 +565,22 @@ def test_hook_double_fire_and_orphan_accounting():
     assert hooked + n_fail + n_not_fired + n_double == n_attempts, \
         "互斥计数对账破裂（一帧计入两个终态或捕获未剔除）"
     assert hooked == 2
+
+
+def test_input_evidence_scope_and_unknown_state():
+    """rect/输入形状留证（三轮 P1.1 修正）：recorded/unknown 显式表达。"""
+    ev = ve.input_evidence(object(), [(1, 3, 736, 1280), (1, 3, 736, 1280)])
+    assert ev["input_shapes_observed"] == [[1, 3, 736, 1280]]
+    assert ev["input_shape_frames_recorded"] == 2
+    assert ev["rect_status"] == "unknown" and ev["rect"] is None  # 显式未知
+
+    class _Predictor:
+        class args:  # noqa: D106 - 模拟 ultralytics SimpleNamespace
+            rect = False
+    class _Model:
+        predictor = _Predictor()
+    ev2 = ve.input_evidence(_Model(), [(1, 3, 736, 1280)])
+    assert ev2["rect"] is False and ev2["rect_status"] == "recorded"
 
 
 def main():
