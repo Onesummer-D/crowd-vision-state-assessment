@@ -12,8 +12,8 @@
       "N_stag": 0,
       "in_zone_by_basis": {
        "observed": 0,
-       "estimated": 0,
-       "lower_bound": 2
+       "estimated": 1,
+       "lower_bound": 1
       },
       "growth_basis": "first_window"
      }
@@ -27,7 +27,8 @@
       "out_gap": 1,
       "in_gap": 1,
       "uncertain_in": 1,
-      "uncertain_out": 1
+      "uncertain_out": 2,
+      "out_disappearance": 1
      },
      "stagnation": {
       "in_zone_total": 1,
@@ -42,10 +43,10 @@
     "A": {
      "flow": {
       "out_disappearance": 0,
-      "out_gap": 1,
+      "out_gap": 0,
       "in_gap": 1,
       "uncertain_in": 1,
-      "uncertain_out": 1
+      "uncertain_out": 0
      },
      "stagnation": {
       "in_zone_total": 2,

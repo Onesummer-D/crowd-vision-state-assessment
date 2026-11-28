@@ -368,6 +368,47 @@ def causality_checks():
             _check_s4_occurrence_times(out, name)
         except Exception as e:  # noqa: BLE001
             errs.append(f"S4[{name}] 按实际发生时刻表达: {e}")
+
+    # —— S5：当前窗口内已达 timeout，未来窗口才重新出现（验收边界 2）——
+    # 共同前缀：0–13 在 A，14 起丢失；timeout=10 → 失活可知时刻 23 ∈ w2。
+    # 未来：持续消失 / 超时后恢复A（25）/ 超时后跨区B（25）/ 截断（n=20）。
+    # 未来后继段（25 > 23）不得推迟历史失活事件：失活必须按 23 以
+    # disappearance 表达，后继段仅作新进入事件；共同历史窗口逐键一致。
+    prefix5 = [_in_a(f) for f in range(14)]
+    s5 = {
+        "持续消失": _run_causality(d, prefix5, 30),
+        "超时后恢复A": _run_causality(
+            d, prefix5 + [_in_a(f) for f in range(25, 30)], 30),
+        "超时后跨区B": _run_causality(
+            d, prefix5 + [_in_b(f) for f in range(25, 30)], 30),
+        "截断": _run_causality(d, prefix5, 20),
+    }
+    _assert_same_prefix(errs, "S5", s5, n_prefix_windows=2)
+    # 注：w2（20–29）含未来分化点（恢复/跨界发生在 25），不做全窗口深比较；
+    # 失活事件侧的跨变体一致性由 _check_s5_not_delayed 按键断言
+    #（A.out_disappearance 三变体必须一致且 == 1，不得被后继段推迟）。
+
+    def _check_s5_not_delayed(out, label):
+        if label == "截断":
+            return
+        w2 = out["windows"][2]
+        fa = w2["zones"]["A"]["flow"]
+        # 失活事件在 23（w2）按 disappearance 表达，不得被 25 的后继段推迟：
+        # 三个完整变体的 A.out_disappearance 必须一致且 == 1。
+        assert fa["out_disappearance"] == 1 and fa["out_confirmed"] == 0, \
+            f"失活不得被未来后继段推迟/改写: {fa}"
+        if label == "超时后恢复A":
+            assert fa["in_gap"] == 1, \
+                f"恢复段应作新进入事件（in_gap@25）: {fa}"
+        elif label == "超时后跨区B":
+            fb = w2["zones"]["B"]["flow"]
+            assert fb["in_cross_gap"] == 1, \
+                f"跨区后继段应作新进入事件（in_cross_gap@25）: {fb}"
+    for name, out in s5.items():
+        try:
+            _check_s5_not_delayed(out, name)
+        except Exception as e:  # noqa: BLE001
+            errs.append(f"S5[{name}] 失活不被未来推迟: {e}")
     return errs
 
 
@@ -391,7 +432,8 @@ def main():
     errs = causality_checks()
     status = "PASS" if not errs else "FAIL"
     print(f"[{status}] causality（真不同未来轨迹：S1 四未来 / S2 区外跨界 / "
-          f"S3 丢失+无效帧（夹具修复）/ S4 窗口内丢失四未来）")
+          f"S3 丢失+无效帧（夹具修复）/ S4 窗口内丢失四未来 / "
+          f"S5 超时后恢复跨区不失活推迟）")
     for e in errs:
         print("   ", e)
     failures += bool(errs)

@@ -20,12 +20,16 @@
   物理面积/密度/绝对速度全为 None（不虚构标定参数）。
 
 用法（仓库根目录）：
-    python code/scripts/rq2_dual_source_compare.py <sample_dir> <zones.json>
+    python code/scripts/rq2_dual_source_compare.py <sample_dir> [zones.json]
 
-sample_dir 布局按契约 v1.1（PR #13 exp_rq3_video_eval_v1_1_sample）：
-    run_summary.json、frame_status.csv、dets_<tag>.csv、tracks_<tag>.csv、
-    summary_<tag>.json、frame_status_<tag>.csv（tag ∈ b0/e0/e4a）。
-zones.json 为消费端自建区域定义（样本不含区域定义，报告中须声明）。
+sample_dir 支持两种布局：
+- 契约 v1.1（PR #13）：dets_<tag>.csv / tracks_<tag>.csv / summary_<tag>.csv
+  于 <tag>/ 子目录，区域文件缺失时由第二参数提供（消费端自建并声明）；
+- 契约 v1.2（PR #16，最终收敛格式）：<tag>/dets.csv、<tag>/tracks.csv、
+  <tag>/run_summary.json，样本自带 zones.json（生产端交付区域定义，
+  双数据源对照与 zm.compute 使用同一 ROI，满足联合验收"相同 ROI"要求）。
+两种布局下检测层与轨迹层始终使用相同落脚点规则（框底边中点）、
+相同帧状态文件与相同时间基（run_summary fps）。
 """
 import argparse
 import csv
@@ -40,6 +44,21 @@ import zone_metrics_v1 as zm           # noqa: E402
 import zone_metrics_dynamic as zd      # noqa: E402
 
 MODEL_TAGS = ("b0", "e0", "e4a")
+
+
+def _model_paths(d, tag):
+    """按 v1.1 / v1.2 布局解析模型文件路径。"""
+    v11 = (d / tag / f"dets_{tag}.csv", d / tag / f"tracks_{tag}.csv",
+           d / tag / f"summary_{tag}.json")
+    if v11[0].exists():
+        return v11
+    v12 = (d / tag / "dets.csv", d / tag / "tracks.csv",
+           d / tag / "run_summary.json")
+    if v12[0].exists():
+        return v12
+    raise SystemExit(
+        f"模型 {tag} 数据缺失：既非 v1.1（dets_{tag}.csv）也非 "
+        f"v1.2（{tag}/dets.csv）布局")
 
 
 def _footpoint(x1, y1, x2, y2):
@@ -72,7 +91,8 @@ def _per_zone_counts(dets, zones):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sample_dir", type=Path)
-    ap.add_argument("zones_json", type=Path)
+    ap.add_argument("zones_json", type=Path, nargs="?", default=None,
+                    help="可选：消费端自建区域（样本无 zones.json 时必需）")
     args = ap.parse_args()
     d = args.sample_dir
     if not d.is_dir():
@@ -80,7 +100,20 @@ def main():
 
     run_summary = json.loads((d / "run_summary.json").read_text(
         encoding="utf-8"))
-    zones, zones_meta = zm.load_zones_v1(args.zones_json)
+    # 区域定义：优先样本交付的 zones.json（v1.2，双数据源与 zm.compute 同
+    # ROI）；否则用命令行第二参数（v1.1 消费端自建，报告中声明）。
+    delivered_zones = d / "zones.json"
+    if delivered_zones.exists():
+        zones_path = delivered_zones
+        zones_provenance = "样本交付（生产端 zones.json，双数据源与 " \
+                           "zm.compute 使用同一 ROI）"
+    elif args.zones_json is not None:
+        zones_path = args.zones_json
+        zones_provenance = "消费端自建（样本不含区域文件），仅供双数据源" \
+                           "对照，非经核验的正式 CSI 区域"
+    else:
+        raise SystemExit("样本无 zones.json，请提供消费端区域文件参数")
+    zones, zones_meta = zm.load_zones_v1(zones_path)
     frame_status = zm.load_frame_status(d / "frame_status.csv")
     n_status = len(frame_status)
     n_valid = sum(1 for v in frame_status.values() if v == "valid")
@@ -94,8 +127,16 @@ def main():
                            zones_meta.get("coordinate_system"),
                        "mode": zones_meta.get("mode"),
                        "zone_names": [z.name for z in zones],
-                       "note": "区域定义为消费端自建（样本不含区域文件），"
-                               "仅供双数据源对照，非经核验的正式 CSI 区域。"},
+                       "provenance": zones_provenance},
+        "same_basis_confirmation": {
+            "roi": "检测层与轨迹层使用同一区域定义文件（见 zones_meta）",
+            "footpoint": "两层均按框底边中点（position_mode=footpoint 同款"
+                         "口径）做区域归属",
+            "frame_status": "两层统计与 zm.compute 共用同一 frame_status"
+                            ".csv（本样本全部 valid）",
+            "time_base": "两层 timestamp_s 同一 run_summary fps 时间基；"
+                         "时间变化窗口按同一 fps 切分",
+        },
         "calibration": {"provided": False,
                         "status": run_summary.get("calibration_status")},
         "frame_coverage": {"n_frames": n_frames, "n_status_rows": n_status,
@@ -107,19 +148,17 @@ def main():
     all_physical_none = True
 
     for tag in MODEL_TAGS:
-        dets_path = d / tag / f"dets_{tag}.csv"
-        tracks_path = d / tag / f"tracks_{tag}.csv"
-        summary_path = d / tag / f"summary_{tag}.json"
-        for p in (dets_path, tracks_path, summary_path):
-            if not p.exists():
-                raise SystemExit(f"缺少 {p.name}（契约 v1.1 必需）")
+        dets_path, tracks_path, summary_path = _model_paths(d, tag)
 
         # —— 轨迹层：契约硬校验 ——
         tracks, track_meta = zm.load_tracks(tracks_path)
         n_tracks = len({r["track_id"] for r in tracks})
         run_meta = zm.load_run_metadata(summary_path)
-        model_summary = next(v for k, v in run_summary["per_model"].items()
-                             if k.lower() == tag)
+        if "per_model" in run_summary:
+            model_summary = next(v for k, v in run_summary["per_model"].items()
+                                 if k.lower() == tag)
+        else:
+            model_summary = run_meta
 
         # —— 检出层：本地复算并与 summary 登记值核对 ——
         dets = _load_dets(dets_path)
@@ -156,10 +195,16 @@ def main():
                                if det_outside else None),
         }
         zone_table["__global__"] = {
-            "det_persons": tot_det, "track_persons": tot_trk,
-            "diff_det_minus_track": tot_det - tot_trk,
-            "track_over_det": (round(tot_trk / tot_det, 6) if tot_det else None),
-            "note": "不含区外（自建区域覆盖全画面时区外为 0）；"
+            "det_persons": tot_det + det_outside,
+            "track_persons": tot_trk + trk_outside,
+            "diff_det_minus_track": (tot_det + det_outside)
+                                    - (tot_trk + trk_outside),
+            "track_over_det": (round((tot_trk + trk_outside)
+                                     / (tot_det + det_outside), 6)
+                               if tot_det + det_outside else None),
+            "note": "全局含区外漏出（见 __outside__，如交付区域使用像素"
+                    "最大下标 3839/2159 为边界，浮点落脚点可能落于区外）；"
+                    "应与 run_summary 登记 detected/tracked 对账一致。"
                     "比值仅为轨迹观测数/检出数，未获得实际关联索引证明前"
                     "不得宣称为严格身份关联率或真实人员召回率（复审 §四）。",
         }

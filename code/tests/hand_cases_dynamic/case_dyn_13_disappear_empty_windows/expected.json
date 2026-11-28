@@ -33,19 +33,19 @@
      "mean_occupancy": 0.5,
      "flow": {},
      "stagnation": {
-      "N_stag": 1,
+      "N_stag": 0,
       "N_stag_by_basis": {
        "observed": 0,
        "estimated": 0,
-       "lower_bound": 1
+       "lower_bound": 0
       },
       "in_zone_by_basis": {
        "observed": 0,
-       "estimated": 0,
-       "lower_bound": 1
+       "estimated": 1,
+       "lower_bound": 0
       },
       "in_zone_total": 1,
-      "growth_per_s": 1.0,
+      "growth_per_s": 0.0,
       "growth_dt_s": 1.0,
       "growth_basis": "ok"
      }
@@ -69,7 +69,7 @@
        "lower_bound": 0
       },
       "in_zone_total": 0,
-      "growth_per_s": -1.0,
+      "growth_per_s": 0.0,
       "growth_dt_s": 1.0,
       "growth_basis": "ok"
      },
