@@ -2,11 +2,11 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-11-28 / 交接快照 v1.2  
+版本：2026-11-28 / 交接快照 v1.3  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
-> 本文是工程交接入口，不替代申报书、阶段规划、正式接口与实验原始记录。仓库当前公开；本手册只保留工作职责和可公开的工程信息，不包含个人联系方式、密钥、私有本地路径或原始受限数据。已有公开样本的授权确认已由 Agent 4 汇报并记入 PR #16 最终评论，正式授权台账仍需同步实际授权范围及依据；不将该汇报外推至未来采集数据或原视频外部 AI 使用。任何新对话应先刷新远端状态，禁止把本快照中的旧 SHA 或旧 PR 状态当作实时事实。
+> 本文是工程交接入口，不替代申报书、阶段规划、正式接口与实验原始记录。仓库当前公开；本手册只保留工作职责和可公开的工程信息，不包含个人联系方式、密钥、私有本地路径或原始受限数据。sample04 公开授权已由负责人确认、Agent 4 依据 PR #16 最终评论登记于正式台账（main 3398d4aa）；该登记不外推至未来采集数据，原视频外部 AI 使用限制仍有效。任何新对话应先刷新远端状态，禁止把本快照中的旧 SHA 或旧 PR 状态当作实时事实。
 
 ## 0. 新对话接续指令
 
@@ -21,6 +21,9 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 不可越过的检查点、跨 Agent 影响和面向下一步的可复制指令。
 保持现有研究目标、五阶段规划与实验冻结纪律；不反复布置已经完成的工作，
 不依据聊天汇报直接宣布通过，不默认替负责人合并业务 PR。
+每次完成与项目工作进度有关的复审后，必须在本轮同步更新仓库 handoff.md，
+核验最新 main 后只提交交接文档，回读远端并报告 commit、变更范围和 CI 状态；
+遇到并发冲突或权限限制必须说明，不宣称未实际完成的写入。
 ```
 
 优先读取本文第 2 节当前基线、第 3 节角色与第 4 节待办；第 8 节是每次复审必须执行的检查单。收到多个 Agent 汇报时先按 PR、分支和实际 HEAD 去重；同一 Agent 的称呼不稳定时以任务职责和文件所有权识别。
@@ -46,24 +49,26 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 
 ## 2. 精确交接基线
 
-以下为 2026-11-28 最终接口合并复审后的远端核验快照（本次 handoff 更新提交之前）。新对话先刷新远端。
+以下为 2026-11-28 本轮复审快照（本次 handoff 更新提交前）。后续对话先刷新远端，不能将本表当永久实时基线。
 
 | 项 | HEAD / 状态 | 下一步 |
 | --- | --- | --- |
-| main（本文更新前） | `62a23a2e84c044d7799d1664ebf1f620319f35f6`；Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab` | 固定帧率离线接口冻结基线；CI [46140212109](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46140212109) 10/10 PASS |
-| [PR #10](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/10) 第二批B | HEAD `a5b7838dbba0395ef87b81c3e068c94cb50f62fd`；Tree `8550b01f569ecbc0f3298fb2a849c684ab64d08f`；Base `952add583aa47db1d30ee84de57c56012843e958` | ACCEPT；已合并 main，merge `3f133cd9f4b0758f72cd328333921bf5c057196b`；CI [46130159324](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46130159324) 8/8 |
-| [PR #17](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/17) 黄消费端签认 | HEAD `f43952559ca6233502864518df335bedc199c80e`；Tree `8240dd34161644efec6dcd00d734ce36056a3800`；Base `3f133cd9f4b0758f72cd328333921bf5c057196b` | ACCEPT；已合并，merge `a4f3e0f50c00879468e8f3bf5f6a0f51d36eeef0`；CI [46130711788](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46130711788) 8/8 |
-| [PR #16](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/16) RQ3 生产端收敛 | HEAD `0b8704c96ad673512f7373bbbfa2efab43bef115`；Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab`；Base `a4f3e0f50c00879468e8f3bf5f6a0f51d36eeef0`，目标 main | ACCEPT WITH SCOPE；已合并，merge 62a23a2e；CI [46139132467](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46139132467) 10/10；生产端 v1.2.1、校验器 v1.3、契约文档 v1.2.2、roi_v2.1 |
-| [PR #15](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/15) 采集文档 | HEAD `ece35007c033a6c4b98f82e3dc48de7803aa244b`；Tree `75c233851a576e50219217ff390d091599101b32`；Base `4346339c02165f7988cbcf5e3e8af5f01b0c13d5` | ACCEPT；已合并 `77612e9de39ec516f0006a275d860e0462498bc3`；CI [46126253908](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46126253908) 6/6 |
-| 板端分支 | `rq3/board-integration` @ `fb55eb14cad6a9f05b0c326c71c5c5a5e9821525`；Tree `3b01ae07c10c090ffa94f583e64d6451717eee5a` | 手册 ACCEPT；现已具备最终同步条件，由 Agent 1 执行，硬件型号/到货仍待反馈 |
+| main（本文更新前） | `3398d4aa5da69f2f7061d8ce08f24fbb226da9ee`；Tree `6d7336d7c9c0cdce5df621056d2341ccc157acab` | A4 授权台账三文件已更新，CI [46143218977](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46143218977) 10/10；另一次 push CI 46144925692 success |
+| [PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) 第三批 CSI 工程拆分 | HEAD `4a9e68bb9813e18ca5ef4bb12c861ccb0c8eebd0`；Tree `2eb7bd330198bf24ddc5a0020ab71c79c59e560c`；Base `3398d4aa5da69f2f7061d8ce08f24fbb226da9ee`；分支 rq2/csi-design-v1，open / mergeable | ADJUST WITH PARTIAL ACCEPTANCE；CI [46145763762](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46145763762) 10/10；仅 PROGRESS.md 和工程拆分文档；九模块框架接受，M1 限定放行，方法细节整改后复审 |
+| 板端分支 | `rq3/board-integration` @ `6ccbe38ff21bc68a809bc26739de13ecb971e291`；Tree `1864be699f1d8a2d7816865b788de0027ff0a1c0`；Base 3398d4aa | ACCEPT WITH SCOPE；CI [46145319013](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46145319013) 10/10；仅新增五份板端文档；停工待设备，两处文档待实施前修正 |
+| 固定帧率离线技术冻结基线 | main 历史合并 `62a23a2e84c044d7799d1664ebf1f620319f35f6`；Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab` | [CI 46140212109](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46140212109) 10/10；生产端 v1.2.1、校验器 v1.3、契约文档 v1.2.2、roi_v2.1 |
+| [PR #10](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/10) 第二批B | HEAD `a5b7838dbba0395ef87b81c3e068c94cb50f62fd`；Tree `8550b01f569ecbc0f3298fb2a849c684ab64d08f`；Base 952add5 | ACCEPT；merge `3f133cd9f4b0758f72cd328333921bf5c057196b`；历史 CI [46130159324](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46130159324) 8/8 |
+| [PR #17](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/17) 黄签认 | HEAD `f43952559ca6233502864518df335bedc199c80e`；Tree `8240dd34161644efec6dcd00d734ce36056a3800`；Base 3f133cd9 | ACCEPT；merge `a4f3e0f50c00879468e8f3bf5f6a0f51d36eeef0`；[CI 46130711788](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46130711788) 8/8 |
+| [PR #16](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/16) 生产端收敛 | HEAD `0b8704c96ad673512f7373bbbfa2efab43bef115`；Tree be6ca2c0；Base a4f3e0f5 | ACCEPT WITH SCOPE / CLOSED；merge 62a23a2e；[CI 46139132467](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46139132467) 10/10 |
+| [PR #15](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/15) 采集文档 | HEAD `ece35007c033a6c4b98f82e3dc48de7803aa244b`；Tree `75c233851a576e50219217ff390d091599101b32`；Base 4346339c | ACCEPT；merge `77612e9de39ec516f0006a275d860e0462498bc3`；[CI 46126253908](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46126253908) 6/6 |
 
-核验时 open PR 数为 0。#1–#9 已合并；#12 修复交付遗漏，#14 补齐 compare32；#11 已关闭未合并（6125d302），有效能力迁入 #16；#13 历史合并到黄分支，后由 #16 收敛。无需再要求同步合并 #10/#15/#16/#17 或重复签认。
+核验时唯一 open PR 为 #18。#1–#9 已合并；#12 修复交付遗漏，#14 补齐 compare32；#11 已关闭未合并（6125d302），有效能力迁入 #16；#13 历史合并到黄分支，后由 #16 收敛。#10/#15/#16/#17 已全部合并，不再等待或重复签认。A4 三份授权记录已进入 main 3398d4aa，独立开发正式关闭。
 
-main 实际 10 个 CI job 全绿，compare32 回归步骤、动态指标、18 例消费端契约测试、生产端及独立校验器专项全部保留。push/pull_request 双触发不将测试数相加。
+main、板端、#18 CI 均为 10 个实际 job；push/pull_request 双触发不把测试数相加。#18 是文档 PR，CI 只能证明现有回归，不是 CSI 新算法验收。
 
-独立审查已回读正式契约、联合验收记录、ROI 文件、版本常量及 CI，并对比签认时 4788ceb8 与最终 main 的 v1.2 样本目录，全部 25 个文件（含 manifest）Git blob 完全一致。24 个登记文件的字节级 SHA-256、48 帧 GPU 冒烟及 ROI 数值复算由双方 Agent 本地完成，审查助手未独立重复执行。
+本轮独立读取 #18 工程拆分、旧 CSI 方法设计、CSI 规则草案、RQ2 任务书、A1 接口文档及实际校验/消费入口；未逐页复核立项申报书原件，黄与负责人仍须按任务书完成公式/指标对照会签。之前确认原 v1.2 样本目录 25 个文件（含 manifest）Git blob 不变；24 个登记文件字节级哈希、48 帧 GPU 冒烟、ROI 数值复算由双方 Agent 本地完成。A1 16 个制品登记 SHA-256 字符串与正式登记一致，实际二进制及 RK3588 性能尚未核验。
 
-注意文档留痕差异：Agent 4 在 [PR #16 最终评论](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/16#issuecomment-7238610241) 汇报负责人确认公开共享范围后合并；实际 main 联合记录和契约尾部仍标 PENDING，来源登记仍只写团队仓库共享。需依据实际授权确认记录进行一次限定文档同步，不能自行扩大原视频或未来数据授权。源码中的 CONTRACT_VERSION 仍为 v1.2，文档为 v1.2.2；当前保留该历史运行/格式版本身份，后续明确格式兼容版本与文档修订号的区分，不重写旧样本。
+授权：main 的 video_source_registry.json、联合验收及契约已同步 sample04 视频与其已交付衍生数据团队共享及公开发布范围，依据 PR #16 评论 7238610241，原始视频本体仍不入库，外部 AI 限制继续有效，未来新来源单独登记。授权台账一致性已核验，不将登记等同独立法律权利证明。运行格式 v1.2、生产端软件 v1.2.1 与文档 v1.2.2 区分，历史样本保持身份。
 
 ## 3. 成员与 Agent 分工
 
@@ -73,8 +78,8 @@ main 实际 10 个 CI job 全绿，compare32 回归步骤、动态指标、18 �
 
 | 角色 | 长期定位 | 当前任务及下一步 |
 | --- | --- | --- |
-| 邓（负责人） | 全局规划、RQ1 算法、RQ3 转换与集成、审查协调 | 统筹 CSI/Web/板端；采购清单已发陈、夏，跟进选型与到货；核对公开授权留痕并确认实际范围；负责受控采集、真值标注、候选模型与独立验证 |
-| 黄（RQ2） | 区域指标、CSI、Web 后端及数据接口 | #10/#17 已合并，离线接口消费签认完成；CSI 第三批工程拆分设计（已批准）及后续正式双源消费；与陈确认标定，与夏设计 Web 离线接口 |
+| 邓（负责人） | 全局规划、RQ1 算法、RQ3 转换与集成、审查协调 | 统筹 CSI/Web/板端；采购清单已发陈、夏，跟进实际选型与到货；sample04 授权已登记；负责受控采集、真值标注、候选模型与独立验证；与黄核对申报书公式 |
+| 黄（RQ2） | 区域指标、CSI、Web 后端及数据接口 | #10/#17 已合并，离线消费签认完成；#18 九模块设计待限定修订，M1 正式双源消费限定放行；与陈确认标定，与夏并行设计 Web 离线接口 |
 | 陈（硬件） | 设备规格与兼容性、相机、真实标定、板端运行环境 | 已收到采购清单，正在选型；与夏锁定板卡/相机/配件；点亮、NPU 驱动与 Runtime；地面标定及独立核验；与邓合签完整 I/O 契约；时延、功耗、持续运行测试 |
 | 夏（系统与数据） | 采购执行、台账/授权、Web 前端与系统测试 | 已收到采购清单，正在准备选购；询价、下单、发票、物流；核对数据许可和公开共享范围；场地与知情同意、现场记录；前端离线原型、异常状态、联合功能测试 |
 
@@ -84,51 +89,53 @@ main 实际 10 个 CI job 全绿，compare32 回归步骤、动态指标、18 �
 
 | Agent/工作线 | 唯一职责与可写范围 | 当前状态 | 禁区与下一检查点 |
 | --- | --- | --- | --- |
-| Agent 1 / A：板端与证据链（原 #12/#14） | RKNN 环境、板端集成分支、设备侧代码及手册 | 恢复限定工作；两份手册已交付，`fb55eb14` 待同步最终 main | 允许现在安全同步板端分支、更新接口/制品清单；硬件相关执行待实际 SKU/到货，不虚构性能 |
-| Agent 2 / B：历史契约校验（原 #11） | 历史校验、测试与独立复核 | CLOSED，历史开发结束 | 不另建校验器；后续系统独立测试候选，待明确测试对象与负责人放行 |
-| Agent 3 / C：采集方案与文档（#15） | 采集方案及研究证据文档 | ACCEPT，已合并 main，暂停 | 不重写采集方案；后续阶段报告/可视化候选，待放行 |
-| Agent 4 / D：唯一生产端（原 #13/#16） | 生产端源码、校验器、来源登记及接口共识条款 | ACCEPT WITH SCOPE，#16 已合并；仅授权文档留痕收尾 | 不另建板端集成实现、不重复推理/训练；授权记录同步后停止独立开发，未来生产端缺陷由其协调处理 |
-| 黄的 Agent（#10/#17） | 区域与动态指标、正式双数据源消费、CSI 及后端 | 第二批B ACCEPT，接口签认完成；第三批工程设计已批准 | 独立分支提交九模块工程计划；设计验收前不提交正式评分功能；不改 RQ3 生产端 |
-| RQ1 历史训练 Agent | 训练/数据/评价脚本、候选登记及报告 | 五模型集中训练已收尾 | 仅明确证据修复及后续正式评价，E4-b 暂缓/E3 搁置，不擅自重训或开启 test |
-| 陈/夏执行 Agent（如启用） | 硬件/标定、数据授权/台账、Web 前端与测试各自路径 | 采购选型中，实际订单/到货及 Web 进度待反馈 | 先确定实际型号及已有器材，与 A/黄协调；不跨线修改核心计算 |
+| A1 / A：板端与证据链（原 #12/#14） | RKNN 环境、板端分支、设备侧代码及手册 | ACCEPT WITH SCOPE，`6ccbe38f` 五份文档；暂停 | 设备型号/到货后同步届时 main，修正区域配置目录及 count_curve 六列，再实施 M1–M8 板端链路；不反复同步、不虚构性能 |
+| A2 / B：历史校验 | 历史校验、独立复核 | CLOSED，备用 | 不另写校验器；系统独立测试待明确对象及放行 |
+| A3 / C：文档与采集方案（#15） | 采集方案、研究材料 | ACCEPT，暂停 | 不重写采集方案；后续报告/可视化待放行 |
+| A4 / D：原唯一生产端（#16） | 生产端源码、校验器、来源登记 | ACCEPT / CLOSED，授权台账已入 main 3398d4aa | 不另建板端线或重复整改；仅出现明确生产端缺陷再恢复 |
+| 黄的 Agent（#18） | RQ2 正式双源消费、CSI 方法与 Web 后端 | #18 ADJUST WITH PARTIAL ACCEPTANCE，九模块框架接受；M1 限定放行，M8 接口草案允许并行 | 设计分支修订，M1 独立实现分支；M2–M7 正式实现待复审，不重构第二批B，不改 RQ3 |
+| RQ1 历史训练 Agent | 训练/数据/评价、候选登记及报告 | 五模型集中训练已收尾 | 仅证据修复及后续正式评价，E4-b 暂缓/E3 搁置，不擅自重训或开启 test |
+| 陈/夏执行 Agent（如启用） | 硬件/标定、授权/台账、Web 前端与测试 | 采购选型中，实际订单/到货与 Web 进度待反馈 | 先确认实际型号、器材及前端证据，与 A1/黄协调，不跨线改核心计算 |
 
-一个核心文件只有一个当前维护者。A 是板端分支唯一维护者，D 不另起板端同步线。共享契约双方确认，黄维护消费与区域语义。共享 CI/PROGRESS 保留并集。审查助手独立核验，不代替成员执行本地实验；负责人批准业务 PR 合并和关键方案。
+一个核心文件只有一个当前维护者。A1 为板端分支维护者，黄维护 RQ2 消费与区域语义，A4 当前停工。共享 CI/PROGRESS 保留并集。审查助手独立核验，负责人批准业务 PR 合并和关键方案。不要为了让 Agent 持续运行而制造重复任务。
 
 ## 4. 立即执行的指令与合并队列
 
-当前无开放 PR；前两批 RQ2 和固定帧率离线接口已经交付。软件从接口收敛转入 CSI 第三批与 Web 离线原型；板端分支同步可立即开展，真正实板测试等待采购。
+当前 #18 是唯一开放 PR。固定帧率离线接口已冻结，A4 已结项，A1 板端文档准备已验收，下一轮重点为 CSI 方法设计、M1 正式双源消费、Web 离线接口及硬件采购。板端 M1–M8 和 CSI M1–M9 是不同模块编号体系。
 
 ### 4.1 项目负责人
 
-1. 不再要求重做 #10/#16/#17 样本、ROI 或因果性整改，不重新训练。技术冻结基线见第 2 节；本手册更新后使用实际最新 main。
-2. 处理授权留痕差异：Agent 4 汇报负责人已确认全部公开授权，并有 PR #16 最终评论；正式来源登记、契约及联合验收记录仍保留旧待确认状态。负责人核对真实授权依据及具体范围，交 D 限定文档更新。不得把轨迹衍生样本许可自动扩大到原始视频外部 AI 服务、未来采集数据或第三方权利。
-3. 黄第三批工程设计已批准，等待其提交设计及模块验收计划后审查，正式评分实现仍需设计通过。Web 离线接口与页面设计并行；询问夏实际 Web 开发情况并协调黄。
-4. 启用 Agent 1 进行板端分支最终同步和手册/接口核对；不让 D 另建板端同步实现。实际硬件到货后才开展设备专项测试。
-5. 采购清单已发送陈、夏，下一次反馈需要具体 SKU、购买链接、预算、预计到货及阻塞；12-05 检查点不变。负责人组织手机预采集、场地及人员，正式相机到货后按 #15 采集方案执行。
-6. 本轮不需要租 GPU。哈希、CSV 复算、合成测试可由普通电脑执行；正式受控推理和独立测试按实际算力需求安排。
-7. 阶段 I 尚未整体完成：离线 Web 原型、采购验收、第三批 CSI/双源正式消费进度仍需对照阶段规划。接口冻结不等于最终模型或 CSI/实板验收。
+1. 不再要求重做 #10/#16/#17、ROI、哈希或因果性实验。技术冻结基线见第 2 节；本次 handoff 提交后以实际最新 main 为准。
+2. #18 九模块拆分接受，方法设计 ADJUST WITH PARTIAL ACCEPTANCE。批准黄限定实施 M1（先落实 M1 验收规格），与夏并行设计 M8 接口草案；#18 修改后重新审查，未批准直接合并，M2–M7 正式评分实现暂缓。与黄共同核对申报书原文、CSI 指标方向及有效集合。
+3. A1 停在设备等待点，A2/A3 备用，A4 已关闭。不安排新的重复工作。采购清单已发陈/夏，12-05 检查点索取实际 SKU、购买链接、预算、预计到货与阻塞；负责人组织预采集和知情同意，正式采集按 #15 执行。
+4. sample04 授权留痕已完成，未来采集另行授权，原视频不得提交外部 AI。询问夏 Web 开发现状，黄/夏先共同定义本地离线接口与页面数据。
+5. 无 GPU 租赁或新训练需求。M1 CSV、合成用例、CSI 设计及 Web 普通电脑即可；正式受控推理与独立测试按实际算力安排。
+6. 阶段 I 尚未整体结束：CSI 草案/正式双源、离线 Web 原型、采购验收缺口仍在；接口冻结不等于 CSI、最终模型或板端验收。
+7. **负责人长期要求：每次工作进度复审完成后，同一轮更新 main 的 handoff.md 并回读核验。** 使用当前 main 精确基线、仅变更交接文件，记录实际 commit/diff/CI；若并发或权限阻塞，报告未完成，不擅自覆盖其他 Agent 修改。PR #18 及其他业务 PR 不由审查助手擅自合并。
 
-### 4.2 给黄及其 Agent：第三批 CSI 设计
+### 4.2 给黄及其 Agent：PR #18 / 第三批 CSI
 
-- 第二批B 已 ACCEPT，d22/d23、S1–S5、ROI 边界与截断测试均入 main，契约测试 18 例。短时缺席 estimated 不进入可靠 N_stag，失活按 end+timeout，未来恢复不得延迟历史事件。保持现有回归，不反复重构。
-- v1.2 样本 24 文件字节级 SHA-256、E0/E4-a 大轨迹、异常帧/空场、连续 ROI 区域复算与固定帧率离线签认由黄通过 #17 完成。原样本未变，不重复旧实验。联合签认已在 main。
-- 已批准建立独立设计分支（建议 `rq2/csi-design-v1`），依据 `docs/RQ2第三批CSI设计.md` 提交九模块工程设计。当前尚无已核验的新 CSI PR，正式评分开发需审查通过后放行。
-- 九模块：①双数据源正式指标消费（dets 区域人数/物理密度、tracks 运动事件、两套人数对照）；②区域类型、瓶颈属性及运行阶段适用性；③INMV 归一化（单位、方向、参考区间、异常值）；④有效指标集合与质量门控（最少条件、缺失/降级）；⑤等权候选 CSI 聚合及高密度非补偿；⑥候选等级阈值与持续确认（40/70、10 秒、3-out-of-3 均待验证）；⑦解释依据、质量状态与人工确认建议；⑧本地 Web 接口；⑨合成/手算测试、参考状态建立及独立效度评价。
-- 每模块写明输入输出、规则、文件白名单、依赖、验收用例及停工点。明确阶段初校与独立验收隔离，未标定物理指标 None；P0 无 GT 不作精确参考值。质量不足不输出虚假正常分值。真正关联率暂缓，数量比不当作真实召回。
-- 与夏并行设计离线 Web 数据结构/样本与页面；CSI 未就绪显式不可用，合成演示须标识。独立工作分支，不将新功能混入已完成 PR。
+- 当前 #18 HEAD 4a9e68bb、Tree 2eb7bd33、Base 3398d4aa、CI 46145763762 10/10。变更仅 `docs/RQ2第三批CSI工程拆分.md` 和 PROGRESS.md。裁定 ADJUST WITH PARTIAL ACCEPTANCE；九模块框架接受，但本轮不是新算法 PASS。不得重构已验收第二批B；保留 v0.2 14、v1 48、动态 23、S1–S5、契约 18、compare32 等回归。#17 正常/异常样本消费、ROI、SHA-256 已签认，不重复。
+- **M1 限定放行**：在 #18 明确 M1 验收规格后，基于最新 main 建独立实现分支（建议 rq2/csi-impl-v1），优先新增 `code/scripts/zone_metrics_occupancy.py`，复用区域归属/标定，保留动态模块原语义与旧字段兼容，禁止将轨迹人数替代或平均为检测人数。只允许 M1、直接相关测试和文档；暂不合并实现 PR，先交付独立审查。逐帧/窗口人数、密度、两套人数及有效帧覆盖率并列；真实零值 vs missing/invalid None，窗口仅用有效帧且有覆盖门控；全局和区域对账含 outside，正式契约非法行/绑定硬失败（不得静默剔除掩盖非法交付）；无人工 GT 的检测覆盖率 N/A，数量比非真实召回。密度须同时满足 physical_ok、真实标定/会话/ROI/有效域、分子分母一致；截断落脚点不能可靠映射时不得进入物理分子，记录排除原因；合成标定仅用于测试。
+- **P0 评分量纲**：按 RQ2 任务书第 5 节，INMV/CSI 对外均 0–100、高值表示更需关注。内部可用 0–1，边界显式换算；40/70 对应 0–100。分段线性映射为 100×clip((x−L)/(U−L),0,1)，反向为 100−f；L/U 有限且 U>L，缺失/非法参数拒绝评分，真实原始零值按公式不强制归一为 0；NaN/Inf/不合法范围处理明确。
+- **P0 指标方向/适用性**：建立逐指标矩阵（指标名、原始字段、统计单位、窗口、方向、区域类型/瓶颈、活动阶段、参考参数、关键性、缺失规则）。逆向比例、正向滞留增长在适用区域通常为正向，不得沿旧稿 1−f 错误压低关注度；速度仅在适用通行场景考虑反向，流量/方向集中度/趋势需具体定义，不能无依据规定单调方向。空间类型 open/corridor、瓶颈属性、真实活动阶段（入场/活动进行/散场）与系统模式（调试/正式）分开；阶段不得用待判断拥堵程度循环定义。负责人/黄依据申报书原文会签，审查助手未逐页复核原件。
+- **P0 有效集合与约束**：数据质量为门控/置信信息，不未经定义当普通评分维度；4/8 只可作为候选合成实验门槛，分母取该区域/阶段实际适用指标，区分 not_applicable/valid/degraded/missing，明确 degraded 参与规则和关键指标必需条件。关键缺失、正式标定无效或整体质量不足按任务书不可评估，保留可用人数/趋势，不输出虚假正常 CSI；候选 partial 分数及所用维度/权重必须显式，不视同正式状态。等权基线保持；关键指标非补偿与独立高密度约束应参数化、可测试（关闭及开启、高密度且其他维度低分、标定无效、关键缺失），候选配置未冻结不得自动生效为正式安全规则。
+- **M6 时序**：分开窗口长度、更新步长、连续确认次数、确认时间戳、缺失/无效窗口中断及恢复；10 秒、3-out-of-3、40/70 均候选。不得把更新频率等同窗口长度；合成测试含重叠窗口/重复结果、不同步长、持续跨阈值、缺失、降级/恢复；高密度正式阈值在有效物理条件下应有独立立即升级路径。候选状态须标记且保留人工确认。
+- **M7/M8**：解释层只读组装，输出原始值/单位、INMV、适用/质量/缺失原因、参与维度及权重、参考配置和版本、会话/区域/窗口、候选/正式标识、触发约束与人工核查建议。批准与夏起草 `docs/CSI本地Web接口.md` 或等效接口约定及 schema 草案，用合成/授权数据，明确无数据、不可评估、系统故障与正常状态区别；只读 stub 是当前最小原型，不代替最终配置/历史/设备功能。Web 字段、单位、更新时间、null/0、版本、分页与状态由双方共同确认，不各写一套。
+- **M9 效度**：单模块手算与反事实测试贯穿实施。开发参考、初校数据与独立验收按场次/视频预分组，避免同一视频相邻窗口跨集合；P0 无 GT 仅回归，不作正式参考。独立盲评 3–4 人，候选 Fleiss Kappa 衡量评估者一致性；与独立人工共识/等级对照评估系统效度，不能以算法自身 CSI 作为独立真值；误/漏提示及响应时间须有可核验事件与时序定义，未标注则不报告；预留消融、阈值及时间策略比较，阶段三仅初校、阶段五正式标定和独立验证。小规模受控结果不能证明极端高密度泛化。
+- **顺序与停工**：修订 #18 依赖矛盾（原 M1→M4→M3→M2），建议 M1→M2→M4→M3→M5→M6→M7→M8，M3/M4 在 M2 后可并行，M9 测试贯穿，效度设计独立检查；M8 接口草案可现在并行。#18 仅设计文档/PROGRESS，M1 实现独立分支，提交精确 HEAD/Tree/Base/diff/CI/手算与回归结果。除 M1 限定授权与 M8 草案外，不提前实现评分，不将候选参考界/阈值写成正式参数；出现契约冲突、需改第二批B或真实数据缺口时停工提交问题。
 
-### 4.3 给 Agent 4 / D：生产端结束
+### 4.3 给 A4 / D
 
-- 最终 #16 已合并，技术验收 ACCEPT WITH SCOPE。生产端 v1.2.1、校验器 v1.3、文档 v1.2.2、roi_v2.1；双方签认及 10/10 main CI 已核验。原 v1.2.0 样本保持原始身份。
-- 唯一限定剩余任务：在负责人确认实际公开授权范围及依据后，更新 `code/records/video_source_registry.json`、`docs/RQ2_RQ3联合验收记录_v1.2.md`、`docs/RQ2_RQ3轨迹数据接口契约.md` 的当前授权/签认状态，明确 PR #16 已合并、实际基线、18 例消费端测试；历史记录保留。PR #16 最终评论为 Agent 汇报的确认记录，不冒充独立授权证明。原样本/manifest 不改动；不新增公开样本。源文件/运行格式 v1.2 与契约文档修订 v1.2.2 的区别可在文档注明。
-- 只提交必要文档及来源台账变更，提供 diff 和 CI；完成后停止当前独立开发。不开新训练/量化、不重复推理、不重开旧 PR、不代 A 同步板端分支。后续由 A/陈负责真实设备，D 仅协助接口问题及证据复核。
+- ACCEPT / CLOSED。3398d4aa 实际只修改来源登记、联合验收记录、契约三文件，授权范围、依据、18 例测试、技术基线和版本区别已同步；10/10 CI。
+- 原始样本、manifest、源码未变化。无需追加任务；出现明确板端/CSI 生产端缺陷时再按具体证据恢复，禁止与 A1 重复开发。
 
-### 4.4 给 Agent 1 / A、Agent 2 / B、Agent 3 / C
+### 4.4 给 A1 / A、A2 / B、A3 / C
 
-- A 恢复限定工作：当前板端分支 fb55eb14；安全同步最新 main（技术基线 62a23a2e），保留两份板端手册及全部 10 job，更新固定帧率离线契约、timestamp_s、dets/tracks、frame_status、unbound/null 与 roi_v2.1。核对 E4-a 1280 FP16 首选、E4-a 640 FP16 轻量备选、E0 1280 FP16 回退、B0 仅对照；完整制品指纹及白名单。交付 HEAD/Tree/Base/diff/CI 与待实测清单，停在硬件等待点。不提前锁定厂商镜像、供电，不启动 INT8 或虚构性能。
-- A/陈实际设备型号确认后核对厂商镜像、NPU 驱动、RKNN Lite2/C/C++ Runtime、实际模型加载和指纹，按官方样例→离线回放→相机读流→统一后处理→消费接口→30 分钟台架。实时相机/变帧率必须实际采集时间轴验证（名义 FPS 或 CAP_PROP_POS_MSEC 本身不足以证明可靠），同步黄核验动态时间窗口及异常降级。物理标定有效后才做对应真实物理指标。
-- B 维持关闭，未来可作为独立系统测试方，待 Web/CSI 原型或板端可测对象后另发指令；不重复校验器开发。
-- C 维持暂停，#15 已入库；未来阶段材料、证据图表及报告为候选任务，不在本轮重新起草。
+- A1 当前 HEAD 6ccbe38ff21bc68a809bc26739de13ecb971e291，Tree 1864be699f1d8a2d7816865b788de0027ff0a1c0，Base 3398d4aa；五份板端文档，CI 46145319013 10/10，ACCEPT WITH SCOPE。正式帧状态完整覆盖、稀疏 dets/tracks、B0 实验权限、GT 按真实状态等主要修订已落实。
+- 两处待实施前修订，不单独启动本轮提交：板端接口目录树中的 zones.json、条件提供的 calib.json 仍画在根目录，而现有 `rq2_real_consumption_test.py <run_outdir>/e4a` 从模型子目录读取；须放在该处或明确复制/适配步骤。count_curve 正式完整六列表头为 frame_id,timestamp_s,n_dets,n_tracked,n_unassigned,track_det_count_ratio，文档三列不完整。独立校验命令已修正 `python code/scripts/rq3_track_contract_check.py <run_outdir> --model e4a`；两种入口层级不同。
+- A1 停工等待陈实际板卡型号/到货，届时同步最新 main 并修两处文档，保留全部 CI，核验真实模型文件 SHA-256、厂商镜像、NPU 驱动/Runtime；E4-a 1280 FP16 首选，E4-a 640 FP16 轻量备选、E0 1280 FP16 回退、B0 仅对照，960/INT8 不自动部署。官方样例→制品核验→离线回放→契约自检→消费联调→相机专项→30 分钟台架。实时/变帧率时间轴实际采集及单调性、异常帧、预后处理、NPU 时延/端到端 FPS/温度/内存/功耗均待实测；物理标定有效后计算物理量。不得以模拟器数据或名义 FPS 替代。
+- A2 保持关闭，独立系统测试待可测对象和授权；A3 保持暂停，#15 已入库，阶段材料/图表/报告待后续放行。
 
 ### 4.5 给陈、夏
 
@@ -201,7 +208,7 @@ roi_v2.1 已入 main：验证全幅 ROI 使用连续几何坐标 [0,W]×[0,H]；
 
 | 阶段 | 出口与实际位置 |
 | --- | --- |
-| I 软件固化与硬件采购 | 训练结果、转换证据、动态指标/契约、离线 Web 原型、采购到货或借用验收；#10/#16/#17 固定帧率离线接口已正式合并冻结；仍有 CSI 第三批/正式双源消费、Web 原型、采购验收等缺口。#15 采集方案已合并，板端手册已交付且可同步，采购进入选型。RQ1 集中训练与 PC 转换已形成阶段成果。 |
+| I 软件固化与硬件采购 | 训练结果、转换证据、动态指标/契约、离线 Web 原型、采购到货或借用验收；#10/#16/#17 固定帧率离线接口已正式合并冻结；仍有 CSI 第三批设计修订/M1 正式双源消费、Web 原型、采购验收等缺口。#15 已合并，A1 板端五文档已交付并同步（待设备），A4 已结项，采购进入选型。RQ1 集中训练与 PC 转换已形成阶段成果。 |
 | II 板端集成与受控准备 | 官方样例→项目 FP16→相机读流→检测/跟踪→区域指标→本地 Web，独立标定验证、30 分钟台架、断连与缺失降级；板端到货后开始对应工作。INT8 失败作为保留证据，不强制其部署通过。 |
 | III 受控验证与真实基准 | 两轮独立受控采集；P0 压力基准与中低密度定量基准并存；CSI 初校、少量经验人员反馈，仍标草案。 |
 | IV 中期材料冻结 | 学院通知前 2–3 周倒排；冻结中期权重、参数、指标与证据，报告缺口，不将中期冻结等同最终结项。 |
@@ -265,19 +272,21 @@ roi_v2.1 已入 main：验证全幅 ROI 使用连续几何坐标 [0,W]×[0,H]；
 | 连续坐标与物理边界 | 像素下标不等于框坐标，1px 缝隙/贴边框可造成大量区外观测；冻结原 ROI，独立复算修正版，真实地面边界与截断质量仍需标定。 |
 | 分开验收与资源投入 | 正常样本校验器修复无需重新推理或训练，哈希/CSV/合成用例普通电脑即可。离线接口验收不能代替实时相机、变帧率、CSI 或板端验收。 |
 
+补充经验（第三批 CSI 设计复审）：模块拆分正确不等于方法正确；0–1 与 0–100、风险方向、适用集合与关键缺失、活动阶段与系统模式、窗口长度与更新步长必须在代码前定义清楚。质量信息不自动作为风险维度；独立人工评价不以算法自身分数为真值。文档 CI 只能证明既有回归，不能替代新方法验收。对无实物前置的接口手册小缺陷记录到货前检查点，不为追求形式闭环反复启动无价值提交。
+
 ## 10. 资料导航与维护
 
 - [README.md](README.md)：对外研究介绍及快速验证。
 - [PROGRESS.md](PROGRESS.md)：历史进度，存在旧条目时结合最新合并与本文决策。
 - [阶段规划](docs/阶段规划.md)、[软件开发流程](docs/开发流程_软件线.md)、[硬件开发流程](docs/开发流程_硬件线.md)。
 - [RQ2 任务书](docs/RQ2开发任务书_黄玥.md)、[空间与尺度接口](docs/区域指标v1空间尺度接口.md)、[标定确认材料](docs/标定接口确认材料.md)。
-- RQ2 动态指标与接口/CSI：[契约 v1.2.2](docs/RQ2_RQ3轨迹数据接口契约.md)、[CSI 设计](docs/RQ2第三批CSI设计.md)、[动态指标](code/scripts/zone_metrics_dynamic.py)、[双源对照](code/scripts/rq2_dual_source_compare.py)；第三批工程拆分待交付。
+- RQ2 动态指标与接口/CSI：[契约 v1.2.2](docs/RQ2_RQ3轨迹数据接口契约.md)、[CSI 设计](docs/RQ2第三批CSI设计.md)、[动态指标](code/scripts/zone_metrics_dynamic.py)、[双源对照](code/scripts/rq2_dual_source_compare.py)；[第三批工程拆分 PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) 已交付，待修订复审；[工程拆分文档（审查版本）](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/4a9e68bb9813e18ca5ef4bb12c861ccb0c8eebd0/docs/RQ2第三批CSI工程拆分.md)。
 - [候选模型登记](code/records/候选模型登记.md)、[E4-a 报告](code/records/E4a结果报告.md)、[RQ3 三端记录](code/records/rq3_rknn_三端对照记录.md)、[制品登记](code/records/rq3_制品登记.md)。
 - [受控场景实验采集与评价方案 V1.0](docs/受控场景实验采集与评价方案_V1.0.md)：#15 已合并，实际文件名以 main 为准；原 Word 由负责人保存。
-- 板端分支： [环境准备清单](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/fb55eb14cad6a9f05b0c326c71c5c5a5e9821525/docs/板端环境准备清单.md)、[最小链路运行手册](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/fb55eb14cad6a9f05b0c326c71c5c5a5e9821525/docs/板端最小链路运行手册.md)；待板端同步后刷新引用。
-- [联合验收记录](docs/RQ2_RQ3联合验收记录_v1.2.md)：双方技术签认已完成，负责人公开授权留痕仍需同步；[roi_v2.1](code/outputs/exp_rq3_video_eval_v1_2_roi_v2/zones.json)、[来源登记](code/records/video_source_registry.json)。
+- 板端分支 6ccbe38f：[环境准备清单](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/6ccbe38ff21bc68a809bc26739de13ecb971e291/docs/板端环境准备清单.md)、[最小链路运行手册](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/6ccbe38ff21bc68a809bc26739de13ecb971e291/docs/板端最小链路运行手册.md)、[接口对齐契约](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/6ccbe38ff21bc68a809bc26739de13ecb971e291/docs/板端接口对齐契约v1.2.2.md)、[制品白名单](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/6ccbe38ff21bc68a809bc26739de13ecb971e291/docs/板端制品白名单与SHA256核验清单.md)、[模块与测试入口](https://github.com/Onesummer-D/crowd-vision-state-assessment/blob/6ccbe38ff21bc68a809bc26739de13ecb971e291/docs/板端最小链路模块划分与测试入口.md)；到货后同步并修订两处文档。
+- [联合验收记录](docs/RQ2_RQ3联合验收记录_v1.2.md)：双方技术签认及 sample04 公开授权留痕均完成；[roi_v2.1](code/outputs/exp_rq3_video_eval_v1_2_roi_v2/zones.json)、[来源登记](code/records/video_source_registry.json)。
 - [数据台账](data/data_registry.csv)、[CI](.github/workflows/ci.yml)。
 
-维护规则：重要裁定、人员/Agent 所有权变更、阶段出口、PR 合并和研究方法冻结时更新本手册。短周期运行日志留在 PROGRESS 或实验记录，不在 handoff 中复制所有输出。交接时优先给下一对话最新仓库 URL、handoff.md 和刚收到的 Agent 汇报。
+维护规则（负责人 2026-11-28 明确长期要求）：每次与工作进度有关的复审结束后，审查助手必须在同一轮同步更新仓库 handoff.md，先读取最新 main、只更新本文件、安全提交、远端回读、报告 commit/变更范围/CI。遇并发冲突或权限不足明确说明，不能假报成功。重要裁定、人员/Agent 所有权变更、阶段出口、PR 合并和研究方法冻结均应记录。短周期运行日志留在 PROGRESS 或实验记录，不在 handoff 中复制所有输出。交接时优先给下一对话最新仓库 URL、handoff.md 和刚收到的 Agent 汇报。
 
-**当前主线：固定帧率离线接口已冻结；黄推进 CSI 第三批设计及 Web 离线接口，Agent 1 同步板端分支并等设备，陈/夏采购和采集准备并行。Agent 4 仅授权文档收尾后关闭当前开发任务，Agent 2/3 保持备用。无新训练或量化实验。**
+**当前主线：#18 方法设计修订 + M1 正式双源消费限定实施，黄/夏并行 Web 接口草案；A1 五份板端文档完成并停工待设备，A4 已结项，A2/A3 备用，陈/夏采购与负责人采集准备并行。无新训练或量化实验。**
