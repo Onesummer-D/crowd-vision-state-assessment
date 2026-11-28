@@ -10,12 +10,15 @@
 ## 裁定与修正
 
 - 三轮复审批准：**验证用途全幅 ROI 采用 [0,3840]×[0,2160] 连续坐标范围**
-  （本目录 `zones.json`，version roi_v2）。
-- 共享边界唯一归属规则（双方确认集，见 zones.json `boundary_ownership`）：
-  半开区间 [x0,x1)×[y0,y1)，右/下边界在 W/H 闭合；四外边与顶点唯一归属；
-  真正区外点（落脚点超出全幅）计 `__outside__` 不入任何区域；贴边框保留
+  （本目录 `zones.json`；最终版 version **roi_v2.1**）。
+- 共享边界归属（最终裁定，与黄已合并的消费规则对齐，PR #17）：
+  **先声明先赢**，沿用 `zone_metrics_v1.assign_zone_v1` 现有实现及测试
+  （点落边界含顶点记为属于该区域；x=1920 归 west_open）；早期 roi_v2 的
+  半开区间描述已按裁定删除。`coordinate_system` 沿用
+  `image_px_top_left_y_down`，连续范围仅作独立几何说明。
+- 真正区外点（落脚点超出全幅）计 `__outside__` 不入任何区域；贴边框保留
   计数并附截断质量注记。
 - **独立版本登记**：原始 v1.2 样本（`exp_rq3_video_eval_v1_2_sample/`）的
   zones.json 与 delivery_manifest.json 保持原样，未静默覆盖旧评价证据；
-  ROI 复算结果由黄以本文件为准另行登记。
+  黄的连续 ROI 区域复算已基于本规则完成并签认（PR #17）。
 - 区域计算由消费端（黄）负责；生产端不重复推理。
