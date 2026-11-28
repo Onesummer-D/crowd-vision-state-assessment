@@ -1,0 +1,47 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "coverage": 1.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": 0.0,
+     "max_occupancy": 0,
+     "occupancy_coverage": 1.0,
+     "flow": {
+      "in_confirmed": 0,
+      "out_confirmed": 0,
+      "uncertain_in": 0,
+      "q_in_confirmed_per_s": 0.0,
+      "coverage": 1.0
+     },
+     "speed": null,
+     "direction": null,
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": null
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "coverage": 1.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": 0.0,
+     "flow": {
+      "in_confirmed": 0,
+      "uncertain_in": 0,
+      "q_in_confirmed_per_s": 0.0
+     },
+     "speed": null,
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": 0.0
+     }
+    }
+   }
+  }
+ ]
+}

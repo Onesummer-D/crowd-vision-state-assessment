@@ -1,0 +1,63 @@
+{
+ "windows": [
+  {
+   "usable": true
+  },
+  {
+   "usable": false,
+   "zones": {
+    "A": {
+     "stagnation": null
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": null,
+      "growth_dt_s": null,
+      "growth_basis": "prev_unusable"
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": 0.0,
+      "growth_dt_s": 1.0,
+      "growth_basis": "ok"
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "stagnation": {
+      "N_stag": 0,
+      "growth_per_s": 0.0,
+      "growth_dt_s": 0.9,
+      "growth_basis": "ok"
+     }
+    }
+   }
+  }
+ ],
+ "trends": {
+  "A": {
+   "slope_per_min": null,
+   "trend": null,
+   "n_points": 5,
+   "n_valid_points": 4,
+   "coverage": 0.8
+  }
+ }
+}

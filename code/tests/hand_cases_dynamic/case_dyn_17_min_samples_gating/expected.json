@@ -1,0 +1,30 @@
+{
+ "windows": [
+  {
+   "zones": {
+    "A": {
+     "mean_occupancy": 0.3333333333333333,
+     "speed": {
+      "pair_median_mps": null,
+      "pair_p90_mps": null,
+      "person_median_mps": null,
+      "n_pairs": 2,
+      "n_persons": 1,
+      "min_samples": 3
+     },
+     "direction": {
+      "resultant_R": null,
+      "reverse_ratio": null,
+      "n_moving_pairs": 2,
+      "main_direction": null,
+      "min_samples": 3
+     },
+     "density": {
+      "mean_per_m2": 0.013333,
+      "peak_per_m2": 0.04
+     }
+    }
+   }
+  }
+ ]
+}

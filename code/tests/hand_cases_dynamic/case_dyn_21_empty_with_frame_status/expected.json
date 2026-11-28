@@ -1,0 +1,50 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "coverage": 1.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": 0.0,
+     "density": {
+      "mean_per_m2": 0.0,
+      "peak_per_m2": 0.0
+     },
+     "flow": {
+      "in_confirmed": 0,
+      "uncertain_in": 0
+     },
+     "stagnation": {
+      "N_stag": 0,
+      "in_zone_total": 0,
+      "growth_basis": "first_window"
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "coverage": 1.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": 0.0,
+     "density": {
+      "mean_per_m2": 0.0,
+      "peak_per_m2": 0.0
+     },
+     "flow": {
+      "in_confirmed": 0,
+      "uncertain_in": 0
+     },
+     "stagnation": {
+      "N_stag": 0,
+      "in_zone_total": 0,
+      "growth_per_s": 0.0,
+      "growth_dt_s": 1.0,
+      "growth_basis": "ok"
+     }
+    }
+   }
+  }
+ ]
+}

@@ -1,8 +1,12 @@
-# RQ2 第二批B：动态指标设计（并行起草稿，2026-11-27）
+# RQ2 第二批B：动态指标设计与实现（2026-11-27）
 
-状态：**设计稿，按第二批A复审 §四授权并行起草**。本文档只定义公式、口径与
-合成验证方案；**正式 CSI 阈值暂不冻结，不提前实现正式评分**。所有指标消费
-第一批A/第二批A已验收的 v1 静态基础（区域归属、标定、事件分类、停留质量标记）。
+状态：**已实现并测试通过**（`code/scripts/zone_metrics_dynamic.py` +
+`code/tests/run_hand_cases_dynamic.py`，12 个手算用例全绿，CI job
+`hand-cases-dynamic` 已追加）。本文档前半部分（§〇–§七）为设计口径存档，
+公式/单位/质量门控与实现一致；§九记录实现状态、输出 schema 与已知局限。
+正式 CSI 阈值**仍未冻结，未实现正式评分**。所有指标消费 v1 静态基础（区域
+归属、标定、事件分类、停留质量标记 + 观测级导出 `zone_observations.csv`），
+不绕过 v1 质量门控。
 
 **与申报书 CSI 指标的对应关系为初步映射，黄在做 CSI 公式对照时需与申报书
 原文逐条核对后方可引用**；下表"CSI 维度"列仅为占位说明。
@@ -120,14 +124,120 @@
   mean=1.0, max=2, p95=1.85（线性插值百分位口径，交付时固定并文档化）。
 - **CSI 维度（占位）**：全部 CSI 指标的时间聚合层。
 
-## 八、落地顺序与验收口径（建议）
+## 八、实现状态（2026-11-28 复审 ADJUST WITH PARTIAL ACCEPTANCE 后更新至 v1.2）
+
+### 8.1 模块与入口
+
+- 模块：`code/scripts/zone_metrics_dynamic.py`（纯标准库，确定性）。
+- 入口：`compute_dynamic(obs_rows, track_rows, frame_rows, zone_names,
+  summary_rows, quality, cfg)`，`cfg` 为 `DynamicConfig`（fps、window_frames、
+  step_frames、v_stationary、theta_stag_s、min_samples、coverage_min、
+  main_directions、trend_eps、min_trend_points、lost_frames、timeout_frames；
+  阈值均为候选值，未冻结；**全部参数在构造时做范围硬校验**，非法值显式
+  ValueError，不静默回退）。
+- 输入全部来自 `zone_metrics_v1.compute` 输出，其中 `obs_rows` 为观测级导出
+  （列序见 `OBSERVATION_HEADER`）。
+
+### 8.2 在线状态机与无未来数据保证（复审 P0 整改核心）
+
+- 在区快照 `_online_in_zone` 按**窗口末帧**逐轨迹推导，只用 ≤ 窗口末的观测：
+  - `observed`：末次观测距窗口末 ≤ lost_frames（候选 5 帧@10fps）；
+  - `lost`（短时丢失）：> lost_frames 且 < timeout_frames（候选 10 帧），
+    **保留在区**、质量降级 estimated；
+  - `inactive`（超时失活）：≥ timeout_frames，**移出在区集合，不等价真实离开，
+    不生成任何退出事件**（复审明确要求）；
+  - 已跨界（后继同轨段首 ≤ 窗口末）不在区，退出由流量事件表达。
+- 段语义：轨迹在观测缺口/无效帧处切分为段；停留时长按**当前连续有效段**
+  累计（段内异常时间戳或 FPS 回退 → estimated）；退出未发生 → lower_bound。
+- **outside 段保留（P0.1，v1.2）**：`__outside__` 观测与驻留段不丢弃——
+  区外观测是确认区域退出的依据（A→outside 的 out_confirmed 由后继
+  outside 段首帧确认）；区域聚合（人数/滞留/流量）时排除区外人员。
+- **因果性回归（复审 §二）**：除 d13 截断一致性外，校验器内置三组
+  **真正不同未来轨迹**对照——S1 前缀在 A、未来分化（消失/返回 A/进入 B/
+  出区滞留）；S2 前缀内 A→outside、未来分化（持续区外/outside→A/
+  A→outside→B），并验证 outside 段确认退出（w1 A.out_confirmed==1）；
+  S3 前缀含短时丢失（缺口恰为 lost_frames 边界）与无效帧间隔。共同前缀
+  已完成窗口的输出在所有未来变体（含截断）间逐键一致。
+- **无未来信息泄漏**：退出事件可用时刻不得早于其确认观测——跨界事件取后继
+  段首帧，消失事件取段末帧+1，缺口事件取恢复帧；同一输入前缀截断重跑，
+  前缀窗口输出逐键相等（校验器内置 prefix_consistency 场景，d13 输入截断
+  到前 20 帧验证）。
+
+### 8.3 输出 schema（每窗口 × 每区域，v1.1）
+
+- **统一物理可用状态（复审三.3）**：`physical_ok` 由 v1 summary 的
+  area_m2 承载（标定有效 ∧ 绑定通过 ∧ 投影非奇异 ∧ 非重叠调试区域），
+  density/speed/direction 全部只消费该状态，禁止像素口径或重叠调试 ROI
+  绕过门控。配置整数参数（window/step/min_samples/lost/timeout/
+  min_trend_points 及 v1 侧 n_frames）**禁止静默截断**，非整数/布尔显式
+  ValueError（复审三.4）。
+- 窗口级：`index / frame_start / frame_end / coverage / usable /
+  n_excluded_pairs / trend_realtime（截至本窗口的实时趋势）/ calibration
+  {source, version, valid, binding_mismatch} / zones`；usable = 窗口内 valid
+  帧比例 ≥ coverage_min（候选 0.8），不可用时该区域聚合指标一律 None。
+- 时间窗口统计：`mean_occupancy / max_occupancy`（occupancy 覆盖信息在
+  coverage 字段）；**窗口级物理密度** `density {mean_per_m2, peak_per_m2}`
+  （usable 且物理可用时，否则 None）。
+- 流量 `flow`：`in_confirmed / out_confirmed / in_cross_gap / out_cross_gap /
+  in_appearance / out_disappearance / in_gap / out_gap / uncertain_in /
+  uncertain_out / q_*_per_s / window_duration_s / valid_obs_duration_s /
+  coverage`；**按区域分列**。confirmed 为观测口径，非无误差的实际跨界次数。
+- 物理速度 `speed`：连续有效观测对（同区、帧差==1、两侧 ts_status=ok、
+  t2>t1、地面坐标可用）；**min_samples 真实门控**（对数/人数 < min_samples
+  时相应中位数/p90 为 None，n_pairs/n_persons 照常输出）；物理不可用时 None。
+- 方向集中度/逆向比例 `direction`：**合成向量 R 独立于主方向配置**
+  （开放区域无 main_directions 时仍输出 R 与移动对计数）；**逆向比例实际
+  判断 zone_type，仅 corridor 适用**（复审三.1：开放区域即使配置
+  main_directions，reverse_ratio=None、main_direction=None、n_reverse_pairs=0，
+  R 与移动对计数保留）；静止对单独计数不进分母。
+- 滞留 `stagnation`：`N_stag`（可靠口径 = observed+lower_bound，estimated
+  单列不计入）、`N_stag_by_basis / in_zone_by_basis / in_zone_total`、
+  `growth_per_s / growth_dt_s / growth_basis`；**增长分母 = 相邻可评估统计
+  时点的实际时间差**（t_now=窗口末时刻），前一窗口不可评估 → growth=None、
+  growth_basis="prev_unusable"，时点重合 → "degenerate_dt"。
+- 趋势 `trends`：最小二乘斜率 per minute + 元数据 `n_points /
+  n_valid_points / coverage / coverage_gated / coverage_min / time_axis /
+  zero_vs_none`（None 窗口不计入回归但计入分母）；有效点 <
+  min_trend_points → None；**覆盖率参与质量门控（复审三.2）**：有效点比例
+  < coverage_min 时 slope/trend 一律 None（coverage_gated=True），防止大片
+  缺失窗口上的趋势被误读。
+
+### 8.4 合成用例（21 例，全部手算可复核 + 前缀一致性场景）
+
+`code/tests/hand_cases_dynamic/`（fps=10、合成标定 0.05 m/px 仿射）：
+d01–d12（静止/通行/双向/逆向/中断/异常 ts/无标定/绑定失败/全无效/真实空场/
+跨窗口滞留/趋势）；d13 轨迹消失后连续空场窗口（超时失活移出、消失事件
+可用时刻=末帧+1）；d14 短时丢失恢复+超时失活（双轨迹缺口/失活/恢复组合）；
+d15 跨窗口边界确认退出（q_out_per_s=1.0）；d16 窗口长≠步长的增长时间轴
+（dt=实际时点差，末窗 degenerate_dt）；d17 min_samples 门控（中位数/R/逆向比
+全 None，密度不受影响）；d18 开放区域 R 独立于主方向；d19 无标定窗口级密度
+None；d20 中间无效窗口（prev_unusable 降级 + 趋势覆盖率 0.8）；d21 有效空场
++ 完整帧状态（真实零值）。校验器另含 **prefix_consistency**（相同前缀不同
+未来轨迹的在线输出一致性，无未来数据泄漏验证）。深比较、未知期望键报错、
+None 只等于 None、数值容差 1e-9。
+
+### 8.5 已知局限（交付声明）
+
+1. θ_stag_s（2 s）、v_stationary（0.1 m/s）、coverage_min（0.8）、
+   min_samples（3）、lost_frames（5 帧）、timeout_frames（10 帧）、
+   min_trend_points（5）均为候选值，**未冻结**。
+2. confirmed 流量为**观测口径**的跨界计数，不宣称为无误差的实际跨界次数；
+   超时失活不等于真实离开；含插值/降级的时长未经说明不得称为严格下界
+   （estimated 单列即为此设）。
+3. 物理速度首版只用连续有效对，丢帧/缺口区间的速度不估计。
+4. 逆向比例仅在声明主方向的通道区域定义；开放区域只有 R 与计数。
+5. 合成标定仅用于开发/测试/展示，窗口级输出标注来源与版本，禁止与实测混用
+   （正式标定接口仍待陈确认，`docs/标定接口确认材料.md` 为讨论基础）。
+
+## 九、落地顺序与验收口径（存档：实际已按此完成）
 
 1. 实现顺序：流量（二）→ 时间窗口统计（七）→ 速度（一）→ 方向集中度（三）/
    逆向比例（四）→ 滞留（五）→ 趋势（六）；速度及其下游需要标定，先用合成
    标定 + 绑定通过 fixture 闭环。
 2. 每个指标按本文档"手算合成用例"先落 fixture（第二批B用例目录
-   `code/tests/hand_cases_v1b/`，校验器复用 v1 严格模式），再实现。
-3. 与第二批A的衔接：输入一律走 v1 输出（帧级占用 + track summary + 质量
-   报告），不绕过 v1 质量门控；物理指标 None 语义原样透传。
+   `code/tests/hand_cases_dynamic/`，专用校验器 `run_hand_cases_dynamic.py`
+   复用 v1 严格比较模式），再实现。
+3. 与第二批A的衔接：输入一律走 v1 输出（帧级占用 + track summary + 观测级
+   导出 + 质量报告），不绕过 v1 质量门控；物理指标 None 语义原样透传。
 4. CSI 对应关系：待黄完成申报书公式对照后回填"CSI 维度"列；**不冻结阈值、
    不实现评分**，评分逻辑属阶段三系统集成时另立契约。

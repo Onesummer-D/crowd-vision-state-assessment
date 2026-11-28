@@ -1,0 +1,43 @@
+{
+ "zones": [
+  "A"
+ ],
+ "zone_frame_occupancy": {
+  "A": [
+   1
+  ]
+ },
+ "zone_summary": {
+  "A": {
+   "max_occupancy": 1,
+   "mean_occupancy_valid_frames": 1.0,
+   "area_px2": 400.0,
+   "area_m2": null,
+   "peak_density_per_m2": null,
+   "frames_valid": 1
+  }
+ },
+ "zone_track_summary": [
+  {
+   "track_id": 1,
+   "zone": "A",
+   "frames_in_zone": 1,
+   "dwell_s": 0.1,
+   "entered": 1,
+   "exited": 1,
+   "seg_start_frame": 0,
+   "seg_end_frame": 0,
+   "enter_class": "appearance",
+   "exit_class": "disappearance",
+   "dwell_status": "lower_bound"
+  }
+ ],
+ "quality": {
+  "calibration_valid": true,
+  "calibration_binding_mismatch": true,
+  "calibration_binding_mismatch_reasons": [
+   "轨迹与区域声明的 camera_id 相互冲突: 轨迹=cam_A 区域=cam_B",
+   "camera_id 不一致: 数据=cam_A 标定=cam01"
+  ]
+ }
+}

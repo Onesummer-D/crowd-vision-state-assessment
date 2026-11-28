@@ -1,0 +1,30 @@
+{
+ "windows": [
+  {
+   "zones": {
+    "A": {
+     "direction": {
+      "resultant_R": 0.0,
+      "reverse_ratio": null,
+      "n_moving_pairs": 18,
+      "n_reverse_pairs": 0,
+      "main_direction": null
+     }
+    }
+   }
+  },
+  {
+   "zones": {
+    "A": {
+     "direction": {
+      "resultant_R": 0.0,
+      "reverse_ratio": null,
+      "n_moving_pairs": 20,
+      "n_reverse_pairs": 0,
+      "main_direction": null
+     }
+    }
+   }
+  }
+ ]
+}

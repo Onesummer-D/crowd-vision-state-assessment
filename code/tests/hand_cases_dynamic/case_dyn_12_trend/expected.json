@@ -1,0 +1,51 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 5.0
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 4.0
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 3.0
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 2.0
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "mean_occupancy": 1.0
+    }
+   }
+  }
+ ],
+ "trends": {
+  "A": {
+   "metric": "mean_occupancy",
+   "slope_per_min": -60.0,
+   "trend": "falling"
+  }
+ }
+}

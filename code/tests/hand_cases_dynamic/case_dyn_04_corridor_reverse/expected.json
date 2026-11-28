@@ -1,0 +1,47 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "C": {
+     "direction": {
+      "resultant_R": 0.5,
+      "reverse_ratio": 0.25,
+      "n_moving_pairs": 36,
+      "n_reverse_pairs": 9,
+      "main_direction": [
+       1.0,
+       0.0
+      ]
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "C": {
+     "direction": {
+      "resultant_R": 0.5,
+      "reverse_ratio": 0.25,
+      "n_moving_pairs": 40,
+      "n_reverse_pairs": 10,
+      "n_stationary_pairs": 0,
+      "main_direction": [
+       1.0,
+       0.0
+      ]
+     },
+     "speed": {
+      "pair_median_mps": 0.5,
+      "n_pairs": 40
+     },
+     "stagnation": {
+      "N_stag": 4,
+      "growth_per_s": 4.0
+     }
+    }
+   }
+  }
+ ]
+}

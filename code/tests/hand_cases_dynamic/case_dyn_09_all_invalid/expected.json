@@ -1,0 +1,37 @@
+{
+ "windows": [
+  {
+   "usable": false,
+   "coverage": 0.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": null,
+     "max_occupancy": null,
+     "flow": null,
+     "speed": null,
+     "direction": null,
+     "stagnation": null
+    }
+   }
+  },
+  {
+   "usable": false,
+   "coverage": 0.0,
+   "zones": {
+    "A": {
+     "mean_occupancy": null,
+     "flow": null,
+     "speed": null,
+     "stagnation": null
+    }
+   }
+  }
+ ],
+ "trends": {
+  "A": {
+   "metric": "mean_occupancy",
+   "slope_per_min": null,
+   "trend": null
+  }
+ }
+}

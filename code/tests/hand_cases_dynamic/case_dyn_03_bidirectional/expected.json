@@ -1,0 +1,55 @@
+{
+ "config": {
+  "main_directions": {
+   "A": [
+    1.0,
+    0.0
+   ]
+  }
+ },
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "direction": {
+      "resultant_R": 0.0,
+      "reverse_ratio": null,
+      "n_moving_pairs": 18,
+      "n_reverse_pairs": 0,
+      "n_stationary_pairs": 0,
+      "main_direction": null,
+      "zone_type": "open"
+     },
+     "speed": {
+      "pair_median_mps": 0.5
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "direction": {
+      "resultant_R": 0.0,
+      "reverse_ratio": null,
+      "n_moving_pairs": 20,
+      "n_reverse_pairs": 0,
+      "n_stationary_pairs": 0,
+      "main_direction": null,
+      "zone_type": "open"
+     },
+     "speed": {
+      "pair_median_mps": 0.5,
+      "n_pairs": 20
+     },
+     "stagnation": {
+      "N_stag": 2,
+      "growth_per_s": 2.0
+     }
+    }
+   }
+  }
+ ]
+}

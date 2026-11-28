@@ -1,0 +1,13 @@
+{
+ "zones": [
+  {
+   "name": "A",
+   "x1": 0,
+   "y1": 0,
+   "x2": 100,
+   "y2": 50
+  }
+ ],
+ "camera_id": "cam01",
+ "pixel_scale_track_to_calib": 2.0
+}

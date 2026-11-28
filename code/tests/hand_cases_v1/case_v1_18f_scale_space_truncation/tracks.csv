@@ -1,0 +1,2 @@
+frame_id,timestamp_s,track_id,x1,y1,x2,y2,conf,camera_id,image_width,image_height,coordinate_system
+0,0.0,1,80,30,100,50,0.9,cam01,100,50,image_px_top_left_y_down

@@ -1,0 +1,19 @@
+{
+ "v1_quality": {
+  "observations_duplicate_ts": 1
+ },
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "speed": {
+      "n_pairs": 7,
+      "pair_median_mps": 0.5
+     }
+    }
+   },
+   "n_excluded_pairs": 2
+  }
+ ]
+}

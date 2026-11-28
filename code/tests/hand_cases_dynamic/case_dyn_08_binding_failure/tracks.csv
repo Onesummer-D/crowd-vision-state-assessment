@@ -1,0 +1,11 @@
+frame_id,timestamp_s,track_id,x1,y1,x2,y2,conf,camera_id,image_width,image_height,coordinate_system
+0,0.0,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+1,0.1,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+2,0.2,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+3,0.3,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+4,0.4,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+5,0.5,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+6,0.6,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+7,0.7,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+8,0.8,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down
+9,0.9,1,45,50,55,60,0.9,cam_B,200,100,image_px_top_left_y_down

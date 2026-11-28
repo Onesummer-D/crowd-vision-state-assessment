@@ -1,0 +1,56 @@
+{
+ "windows": [
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "flow": {
+      "in_confirmed": 0,
+      "out_confirmed": 0,
+      "in_cross_gap": 0,
+      "uncertain_in": 1,
+      "uncertain_out": 0,
+      "q_out_confirmed_per_s": 0.0,
+      "window_duration_s": 1.0,
+      "valid_obs_duration_s": 1.0,
+      "coverage": 1.0
+     },
+     "speed": {
+      "pair_median_mps": 0.5,
+      "n_pairs": 9
+     },
+     "stagnation": {
+      "N_stag": 0
+     }
+    }
+   }
+  },
+  {
+   "usable": true,
+   "zones": {
+    "A": {
+     "flow": {
+      "out_confirmed": 1,
+      "q_out_confirmed_per_s": 1.0
+     }
+    },
+    "B": {
+     "flow": {
+      "in_confirmed": 1,
+      "out_confirmed": 0,
+      "q_in_confirmed_per_s": 1.0,
+      "uncertain_out": 0,
+      "out_disappearance": 0
+     },
+     "speed": {
+      "pair_median_mps": 0.5,
+      "n_pairs": 8
+     },
+     "stagnation": {
+      "N_stag": 0
+     }
+    }
+   }
+  }
+ ]
+}
