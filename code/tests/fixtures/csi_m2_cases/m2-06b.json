@@ -1,0 +1,34 @@
+{
+ "case_id": "m2-06b",
+ "zone": {
+  "zone_type": "open",
+  "bottleneck": "false",
+  "activity_phase": "entry",
+  "mode": "formal",
+  "region_purpose": "circulation",
+  "main_directions": null
+ },
+ "signoffs": {
+  "D2_exit_relabel": true,
+  "D4_phase_speed_lower": true,
+  "D5_phase_read": true
+ },
+ "expected": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D4",
+   "D5"
+  ],
+  "diagnostic_only": [
+   {
+    "domain": "D3",
+    "reason": "entry_circulation_diagnostic"
+   },
+   {
+    "domain": "D7",
+    "reason": "entry_circulation_diagnostic"
+   }
+  ]
+ }
+}

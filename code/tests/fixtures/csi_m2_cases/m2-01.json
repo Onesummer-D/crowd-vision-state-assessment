@@ -1,0 +1,36 @@
+{
+ "case_id": "m2-01",
+ "zone": {
+  "zone_type": "open",
+  "bottleneck": "false",
+  "activity_phase": "live",
+  "mode": "formal",
+  "region_purpose": null,
+  "main_directions": null
+ },
+ "signoffs": {
+  "D2_exit_relabel": true,
+  "D4_phase_speed_lower": true,
+  "D5_phase_read": true
+ },
+ "expected": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "critical": [
+   "D1"
+  ],
+  "not_applicable": [
+   {
+    "domain": "D6",
+    "reason": "structure"
+   }
+  ],
+  "config_not_ready": []
+ }
+}

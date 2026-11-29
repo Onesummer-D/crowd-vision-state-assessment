@@ -1,12 +1,15 @@
-# CSI M2/M4 实施准备（仅准备，不实现代码）
+# CSI M2/M4 实施准备（2026-11-30 已按放行实施）
 
-状态：**准备文档**（2026-11-29 复审裁定批准 M2/M4 文件拆分、依赖、测试
-入口与逐模块实施计划的准备）。本文档不含任何实现代码；正式实施须待
-M1 验收、规则表（M2 v2 / M4 v2）复审通过、PR #16 联合验收及接口冻结
-后按裁定放行。
+状态：**已实施**（2026-11-30 终审裁定放行 M2/M4 实际代码实现，分支
+`rq2/csi-m2-m4-v1`）。本准备文档保留作为实施对照；实际文件以
+实现 PR 为准（csi_applicability.py / csi_quality_gate.py / csi_rules.py +
+`code/tests/fixtures/csi_m2_cases|csi_m4_cases/` 24 个 fixture +
+`test_csi_m2_applicability.py` / `test_csi_m4_quality_gate.py` +
+csi-rules CI job）。规则表版本以 v3 为准。
 
-依据：`docs/CSIM2四轴与适用性规则表.md`（v2）、
-`docs/CSIM4质量门控规则表.md`（v2）、
+依据：`docs/CSIM2四轴与适用性规则表.md`（v3）、
+`docs/CSIM4质量门控规则表.md`（v3）、
+`docs/CSIM2M4决策用例fixture规格.md`（v1）、
 `docs/RQ2第三批CSI工程拆分.md`。
 
 ## 一、模块拆分（文件范围草案）

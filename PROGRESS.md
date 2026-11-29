@@ -373,6 +373,25 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   归一化一致数分列；复算入口禁止默认覆盖既有证据（--force 显式）。
   三模型复算 v3：比值与双层对账全等，model 5 项+shared 15 项字节级一致、
   4 项 CRLF 检出差异（LF 一致）、0 内容不符。全量回归通过（12 CI job）。
+  2026-11-30 终审裁定及实施放行：PR #19 两组限定收尾（manifest 四分桶
+  当前模型 6/其他模型 12/真正共享 6/全量 24；批量复算保护单模型结果 JSON
+  禁默认覆盖；窗口原因码几何可继承、分子/覆盖原因按当前窗口实际状态 +
+  全排除窗口 vs 真实空场窗口反例）后 CI 24/24 合并 main（merge SHA
+  `abfe39e`，回读核验）。PR #21 规则表 v3 终审统一（门控决策表 A/B/C/D
+  未匹配默认 unavailable；关键性 D1 恒关键、D3 瓶颈或属性未确认关键、
+  D6 单向 corridor 关键；degraded 不入有效集合 V；三机制收敛仅候选触发
+  证据不做等级赋值；D8 拓扑会签前 diagnostic_only；区域用途外部配置
+  region_purpose）+ 决策用例 fixture 规格，CI 24/24 合并 main（merge SHA
+  `af457b3`）。两 PR 合并后按放行建立 `rq2/csi-m2-m4-v1` 实际实施 M2/M4：
+  `csi_rules.py`（独立规则配置，阈值全参数化未冻结）、
+  `csi_applicability.py`（四轴+区域用途+主方向适用性，not_applicable 仅限
+  结构不适用，config_invalid 交 M4 A 级，主方向含版本实际传出）、
+  `csi_quality_gate.py`（优先级 A→B→C→D 判定、V 集合、原因码、机制 2/3
+  候选触发证据、机制 3 并发关键缺失 density_hint 另列，csi/level 恒 null）。
+  fixture 24 个（M2 十例含 entry 三子例 / M4 十四例）+ 两个测试入口 +
+  负向（非法状态/非法参数/契约硬失败/机制 2 degraded 不触发）+
+  csi-rules CI job（总数 13）。M3/M5/M6/M7 继续 HOLD；D8 拓扑与方向口径
+  待会签；不重构第二批 B 计算语义。
 
 ## 三、已完成的前置工作（摘要）
 

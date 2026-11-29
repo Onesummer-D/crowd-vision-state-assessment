@@ -1,0 +1,38 @@
+{
+ "case_id": "m2-02",
+ "zone": {
+  "zone_type": "corridor",
+  "bottleneck": "false",
+  "activity_phase": "live",
+  "mode": "formal",
+  "region_purpose": null,
+  "main_directions": null
+ },
+ "signoffs": {
+  "D2_exit_relabel": true,
+  "D4_phase_speed_lower": true,
+  "D5_phase_read": true
+ },
+ "expected": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D6",
+   "D7"
+  ],
+  "critical": [
+   "D1",
+   "D6"
+  ],
+  "not_applicable": [],
+  "config_not_ready": [
+   {
+    "domain": "D6",
+    "reason": "main_direction_unconfigured"
+   }
+  ]
+ }
+}
