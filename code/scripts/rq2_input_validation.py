@@ -7,8 +7,12 @@
 - conf ∈ [0,1]（dets 与 tracks 同口径）；
 - timestamp_s 非负、有限且符合固定帧率时间基（|ts − frame/fps| ≤ 0.5·dt）；
 - 各 CSV 逐帧及 summary 数量对账（有效帧口径，含区外）；
-- 相机、分辨率、坐标系及采集会话一致性（dets/tracks 绑定列、区域文件、
-  标定、run 元数据 session_id 两两可验证时不得冲突）。
+- 数据内部标识一致性：camera_id / image_width / image_height /
+  coordinate_system（dets/tracks/zones 三源，绑定值按 str 规范化）；
+- 标定适用性（validate_calibration_binding）：标定缺失/无效/绑定不匹配
+  返回阻断原因但**不拒绝人数消费**——可靠图像人数保留，物理指标由计算
+  模块输出 None 及原因（复审 P0.2：不得因标定不匹配不必要地拒绝全部
+  人数消费）。
 - 历史兼容与合成便捷默认必须显式启用（allow_defaults=True）；正式入口
   （默认）不默认缺失帧为 valid——frame_status 缺失或覆盖不全即拒绝。
 
@@ -99,8 +103,16 @@ def _meta_chain(pairs):
 
 
 def validate_run_strict(dets, det_meta, tracks, track_meta, frame_status,
-                        fps, n_frames, run_meta, zones_meta, calibration=None):
-    """正式消费全量严格校验（P0.2）。返回错误列表（空=通过）。"""
+                        fps, n_frames, run_meta, zones_meta,
+                        calibration=None):
+    """正式消费数据契约严格校验（P0.2）。返回错误列表（空=通过）。
+
+    只覆盖**数据内部一致性**（硬失败）：frame_status、行级残留/conf/时间
+    基、summary 数量对账、dets/tracks/zones 三源标识链。标定适用性
+    （标定与数据相机/分辨率/坐标系/会话绑定）**不在这里拒绝**——按复审
+    要求标定缺失/过期/绑定不匹配时保留可靠图像人数、物理指标输出 None
+    及原因，见 validate_calibration_binding。
+    """
     errs = []
     n_frames = zm._strict_int("n_frames", n_frames)
     validate_frame_status_strict(frame_status, n_frames)
@@ -121,11 +133,12 @@ def validate_run_strict(dets, det_meta, tracks, track_meta, frame_status,
         errs.append(f"对账失败: summary tracked_persons="
                     f"{run_meta['tracked_persons']} ≠ tracks 有效帧行数 {n_trk}")
 
-    # 标识一致性：camera_id / image_width / image_height / coordinate_system /
-    # 采集会话（run 元数据 session_id 与标定 session）
+    # 数据内部标识一致性：camera_id / image_width / image_height /
+    # coordinate_system（dets/tracks/zones 三源；绑定值统一按 str 规范化
+    # 比较，避免 "1920" 与 1920 类型差异误报）
     def _kv(src, key):
         v = src.get(key)
-        return None if v in (None, "") else v
+        return None if v in (None, "") else str(v)
     for key in ("camera_id", "image_width", "image_height",
                 "coordinate_system"):
         pairs = {
@@ -133,19 +146,69 @@ def validate_run_strict(dets, det_meta, tracks, track_meta, frame_status,
             f"tracks.{key}": _kv(track_meta, key),
             f"zones.{key}": _kv(zones_meta, key),
         }
-        if calibration is not None and calibration.valid:
-            if key == "camera_id":
-                pairs["calib.camera_id"] = calibration.camera_id
-            elif key == "coordinate_system":
-                pairs["calib.coordinate_system"] = calibration.coordinate_system
-            elif key == "image_width" and calibration.image_size:
-                pairs["calib.image_width"] = calibration.image_size[0]
-            elif key == "image_height" and calibration.image_size:
-                pairs["calib.image_height"] = calibration.image_size[1]
         errs += _meta_chain(pairs)
-    sess = _kv(run_meta, "session_id")
-    cal_sess = calibration.session if calibration else None
-    if sess is not None and cal_sess is not None and sess != cal_sess:
-        errs.append(f"采集会话不一致: run session_id={sess!r} "
-                    f"vs 标定 session={cal_sess!r}")
     return errs
+
+
+def validate_calibration_binding(calibration, det_meta, track_meta,
+                                 zones_meta, run_meta):
+    """标定适用性校验（P0.2）：返回阻断原因列表（空=标定可适用）。
+
+    标定与数据的相机/分辨率/坐标系/采集会话绑定不匹配时**不拒绝消费**：
+    可靠图像人数保留，检测密度与轨迹物理指标由计算模块输出 None 及
+    原因；本函数结果供联合入口登记 meta.calibration.applicable。
+    分辨率比较应用已知缩放系数语义（zones_meta 声明的
+    pixel_scale_track_to_calib，标定像素 = 系数 × 数据像素）。
+    """
+    if calibration is None:
+        return ["no_calibration"]
+    if not calibration.valid:
+        return [f"calibration_invalid: {calibration.invalid_reason}"]
+    blockers = []
+    coord_scale = zones_meta.get("pixel_scale_track_to_calib") or 1.0
+
+    def _kv(src, key):
+        v = src.get(key)
+        return None if v in (None, "") else str(v)
+
+    cam = _kv(det_meta, "camera_id") or _kv(track_meta, "camera_id") \
+        or _kv(zones_meta, "camera_id")
+    if calibration.camera_id and cam and calibration.camera_id != cam:
+        blockers.append(f"camera_id 不匹配: 数据={cam} "
+                        f"标定={calibration.camera_id}")
+    if calibration.image_size:
+        cw, ch = calibration.image_size
+        dw, dh = _kv(det_meta, "image_width"), _kv(det_meta, "image_height")
+        tw, th = _kv(track_meta, "image_width"), _kv(track_meta, "image_height")
+        for label, w, h in (("dets", dw, dh), ("tracks", tw, th)):
+            if w is None or h is None:
+                continue    # 未声明分辨率的层无法验证，交由该层物理门控
+            try:
+                ok_res = (abs(int(w) * coord_scale - cw) < 1e-6
+                          and abs(int(h) * coord_scale - ch) < 1e-6)
+            except (TypeError, ValueError):
+                ok_res = False
+            if not ok_res:
+                blockers.append(
+                    f"{label} 分辨率不匹配: 数据={w}x{h}（标定像素=系数"
+                    f"{coord_scale}×数据像素）标定={cw}x{ch}")
+    cs = _kv(det_meta, "coordinate_system") \
+        or _kv(track_meta, "coordinate_system") \
+        or _kv(zones_meta, "coordinate_system")
+    if calibration.coordinate_system and cs \
+            and calibration.coordinate_system != cs:
+        blockers.append(f"coordinate_system 不匹配: 数据={cs} "
+                        f"标定={calibration.coordinate_system}")
+    sess = _kv(run_meta, "session_id")
+    cal_sess = calibration.session
+    if cal_sess and sess and cal_sess != sess:
+        blockers.append(f"采集会话不匹配: run session_id={sess!r} "
+                        f"标定 session={cal_sess!r}")
+    # 实测标定的会话绑定（复审 P0.2）：实测标定必须绑定采集会话；run 侧
+    # 缺少 session_id 时会话无法验证，标定不适用（人数消费不受影响）
+    if calibration.source == zm.CALIB_MEASURED:
+        if not cal_sess:
+            blockers.append("实测标定缺少 session（必须绑定采集会话）")
+        elif not sess:
+            blockers.append("run 缺少 session_id：标定会话无法绑定验证")
+    return blockers

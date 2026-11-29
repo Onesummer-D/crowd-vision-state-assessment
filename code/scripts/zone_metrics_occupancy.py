@@ -111,6 +111,54 @@ def load_dets(path):
     return rows, meta
 
 
+# ---------------------------------------------------------------- 窗口密度聚合
+
+def window_density(density, valid_frames):
+    """统一窗口密度计算路径（复审 P0.1）：直接聚合 occupancy 输出的
+    逐帧可靠物理分子，**禁止**从图像人数（assigned）重算。
+
+    density：_density_for_zone 输出（须含 reliable/assigned_frame_counts）。
+    valid_frames：窗口内有效帧列表（空列表 → None）。
+
+    返回 {"mean_per_m2", "peak_per_m2", "degraded_lower_bound",
+          "scoring_eligible", "reason"}：
+    - 几何不可用/无面积 → 全 None + 原 reason；
+    - 窗口真实有效空场（assigned=0）→ 0.0（真实零值）；
+    - 窗口内观测全部被排除（assigned>0 且 reliable=0）→ None +
+      numerator_insufficient（不冒充真实空场）；
+    - 部分排除且保留可靠观测 → 给出密度但 degraded_lower_bound=true
+      （下界属性，不冒充完整区域密度），且 scoring_eligible=false
+      （正式完整密度可靠性不足不得进入 CSI 评分）；
+    - 无排除 → scoring_eligible = physical_ok。
+    """
+    vf = list(valid_frames)
+    reason = density.get("reason")
+    base = {"mean_per_m2": None, "peak_per_m2": None,
+            "degraded_lower_bound": False, "scoring_eligible": False,
+            "reason": reason}
+    if not vf or density.get("area_m2") is None \
+            or density.get("reliable_frame_counts") is None:
+        return base
+    elig = density["reliable_frame_counts"]
+    asg = density.get("assigned_frame_counts") or {}
+    w_elig = sum(elig.get(str(f), 0) for f in vf)
+    w_asg = sum(asg.get(str(f), 0) for f in vf)
+    area = density["area_m2"]
+    if w_asg > 0 and w_elig == 0:
+        base["reason"] = "numerator_insufficient"
+        return base
+    mean_c = w_elig / len(vf)
+    peak_c = max((elig.get(str(f), 0) for f in vf), default=0)
+    base["mean_per_m2"] = round(mean_c / area, 6)
+    base["peak_per_m2"] = round(peak_c / area, 6)
+    base["degraded_lower_bound"] = (w_asg - w_elig) > 0
+    base["scoring_eligible"] = bool(density.get("physical_ok")
+                                    and not base["degraded_lower_bound"])
+    if base["degraded_lower_bound"]:
+        base["reason"] = "partial_exclusion_lower_bound"
+    return base
+
+
 # ---------------------------------------------------------------- 主计算
 
 def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
@@ -338,6 +386,12 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                 zm.point_in_polygon(gx, gy, gcp_hull) for gx, gy in poly)
 
     def _density_for_zone(z):
+        # 三层质量语义（复审 P0.1）：geometric_ok=标定几何可用（面积投影
+        # 成功 ∧ 校准域可用 ∧ 完整 ROI 位于域内 ∧ 非重叠调试区 ∧ 标定有效
+        # ∧ 绑定通过）；numerator_ok=分子可靠性（截断/不可映射观测全部排除
+        # 时 False，真实空场/无排除为 True，几何不可用时 None）；
+        # scoring_eligible=正式完整密度可进入 CSI 评分（physical_ok ∧
+        # numerator_ok ∧ 非降级下界）。密度 reason 按层分级记录。
         reason = None
         if not calib or not calib.valid:
             reason = "calibration_invalid" + (
@@ -354,15 +408,28 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
             reason = "no_calibration_domain"
         elif not zone_in_domain.get(z.name, False):
             reason = "roi_extends_beyond_calibration_domain"
+        geometric_reasons = ("calibration_invalid", "binding_mismatch",
+                             "roi_projection_singular",
+                             "no_calibration_domain",
+                             "roi_extends_beyond_calibration_domain")
+        geometric_ok = (reason is None
+                        or (reason is not None
+                            and not reason.startswith(geometric_reasons)))
         physical_ok = reason is None
         out = {"physical_ok": physical_ok,
+               "geometric_ok": geometric_ok,
+               "numerator_ok": None,
+               "scoring_eligible": False,
                "area_m2": round(area_m2_raw[z.name], 6)
                if z.name in area_m2_raw else None,
                "mean_per_m2": None, "peak_per_m2": None,
+               "reliable_frame_counts": None,
+               "assigned_frame_counts": None,
+               "degraded_lower_bound": False,
                "excluded_from_numerator": 0, "exclusion_reasons": {},
                "domain_available": domain_available,
                "reason": reason}
-        if not physical_ok:
+        if not geometric_ok:
             return out
         # 分子可靠性条件（复审 P0.1）：落脚点可靠 = 非截断框（贴边截断的
         # 落脚点未必是真实脚部可见位置，几何投影落入区域 ≠ 实际脚部可见）
@@ -371,6 +438,7 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
         # 若全部被排除（分子可靠性不足），密度输出降级为 None（reason
         # numerator_insufficient），**不得将全部排除观测误判为真实空场**。
         elig = defaultdict(int)
+        assigned = defaultdict(int)
         reasons = defaultdict(int)
         assigned_valid = 0
         for r in dets:
@@ -381,6 +449,7 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
             if zz != z.name:
                 continue
             assigned_valid += 1
+            assigned[r["frame_id"]] += 1
             if r.get("_truncated"):
                 reasons["truncated_unreliable_footpoint"] += 1
                 continue
@@ -398,16 +467,24 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
             elig[r["frame_id"]] += 1
         out["excluded_from_numerator"] = sum(reasons.values())
         out["exclusion_reasons"] = dict(reasons)
+        out["reliable_frame_counts"] = {str(f): elig[f] for f in sorted(elig)}
+        out["assigned_frame_counts"] = {str(f): assigned[f]
+                                        for f in sorted(assigned)}
         if n_valid == 0:
             return out    # 无有效帧：密度不可评估（与人数口径一致）
         if assigned_valid > 0 and sum(elig.values()) == 0:
             out["reason"] = "numerator_insufficient"
+            out["numerator_ok"] = False
             return out    # 分子可靠性不足：降级 None，非真实空场
+        out["numerator_ok"] = True
         area = area_m2_raw[z.name]
         mean_c = sum(elig.get(f, 0) for f in valid_frames) / n_valid
         peak_c = max((elig.get(f, 0) for f in valid_frames), default=0)
         out["mean_per_m2"] = round(mean_c / area, 6)
         out["peak_per_m2"] = round(peak_c / area, 6)
+        out["degraded_lower_bound"] = out["excluded_from_numerator"] > 0
+        out["scoring_eligible"] = (physical_ok
+                                   and not out["degraded_lower_bound"])
         return out
 
     zone_out = {}
@@ -461,14 +538,16 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
             w = {"frame_start": s, "frame_end": e - 1, "frames_valid": len(vf)}
             if vf:
                 w["valid_frame_coverage"] = round(len(vf) / (e - s), 6)
-                w["zones"] = {
-                    z.name: {
-                        "mean_per_frame_valid": round(
-                            sum(counts[z.name].get(f, 0) for f in vf)
-                            / len(vf), 6),
-                        "peak": max((counts[z.name].get(f, 0) for f in vf),
-                                    default=0),
-                    } for z in zones}
+                w["zones"] = {}
+                for z in zones:
+                    zz = {"mean_per_frame_valid": round(
+                              sum(counts[z.name].get(f, 0) for f in vf)
+                              / len(vf), 6),
+                          "peak": max((counts[z.name].get(f, 0) for f in vf),
+                                      default=0)}
+                    zz["density"] = window_density(
+                        zone_out[z.name]["density"], vf)
+                    w["zones"][z.name] = zz
             else:
                 w["valid_frame_coverage"] = 0.0
                 w["zones"] = None    # 无有效帧：不可评估

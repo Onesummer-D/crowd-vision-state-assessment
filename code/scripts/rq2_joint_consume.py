@@ -2,30 +2,47 @@
 """第三批 P0.3：双数据源联合消费入口（同一模型目录一键消费）。
 
 统一读取 <model_dir>/ 下的 dets.csv、tracks.csv、frame_status.csv、
-run_summary.json、zones.json（可用 --zones 显式覆盖，连续 ROI 优先）及可选
---calib；复用 zone_metrics_occupancy（检测层）、zone_metrics_v1 +
-zone_metrics_dynamic（轨迹层），**不修改任何已验收计算语义**。
+count_curve.csv、run_summary.json、zones.json（可用 --zones 显式覆盖，
+连续 ROI 优先）及可选标定（--calib 显式参数优先；未指定时读取模型目录
+calib.json 并记录来源）；复用 zone_metrics_occupancy（检测层）、
+zone_metrics_v1 + zone_metrics_dynamic（轨迹层），**不修改任何已验收
+计算语义**。
 
-默认执行 P0.2 正式严格校验（--allow-defaults 显式启用历史兼容便捷默认：
-frame_status 缺文件/缺行时补全 valid）；校验失败整体拒绝，不静默消费。
+正式校验（默认严格）：
+- 复用已验收的 rq3_track_contract_check v1.3 检查函数（summary 绑定/
+  frame_status 覆盖/count_curve 逐帧对账/dets/tracks 行级与同帧
+  track_id 唯一性/时间基），ERROR 硬失败，不另维护第三套生产契约；
+- rq2_input_validation 补充数据内部标识链与行级校验；
+- 标定缺失/过期/绑定不匹配**不拒绝人数消费**（保留可靠图像人数），
+  物理指标输出 None 及原因，阻断原因登记于 meta.calibration.blockers；
+- --allow-defaults 仅用于显式标注的历史兼容/合成测试，不作正式验收路径。
+
+窗口密度走统一路径（复审 P0.1）：直接聚合 occupancy 输出的逐帧可靠
+物理分子（zo.window_density），禁止从图像人数重算；区分几何标定可用、
+分子可靠性与窗口评分可用性（scoring_eligible）。
 
 输出（JSON，--out 落盘）：
-- meta：模型标识、样本 manifest 指纹、ROI 版本、契约版本、配置版本；
+- meta：输入文件 SHA-256 指纹、manifest 指纹与核验范围、ROI 版本、
+  标定来源/适用性/版本、正式/历史兼容模式、窗口配置（候选参数化）；
 - per_frame：同一帧的检测人数与轨迹对照人数（0/None 语义 + 帧状态）；
-- windows：对齐动态窗口的两套人数统计 + 检测口径窗口物理密度 +
-  有效帧覆盖率 + 低覆盖降级标记（--coverage-min 候选参数）；
+- windows：对齐动态窗口的两套人数统计 + 统一路径窗口物理密度 +
+  有效帧覆盖率 + 低覆盖降级标记；
 - ratio：轨迹观测/检出数量比（分母为 0 时 None，不宣称真实召回率）；
-- reconciliation：区域、区外、全局及登记行数对账。
+- det_occupancy / track_reference：检测层与轨迹层**分别**提供全局、
+  区域与区外对账（不得以检测层自洽代替轨迹层对账）。
 
 用法（仓库根目录）：
     python code/scripts/rq2_joint_consume.py <model_dir> [--zones z.json]
         [--calib c.json] [--allow-defaults] [--coverage-min 0.8]
         [--window-frames 300] [--step-frames 300] [--out result.json]
+
+三模型样本批量复算见 rq2_joint_recompute.py。
 """
 import argparse
 import hashlib
 import json
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -34,6 +51,7 @@ import zone_metrics_v1 as zm           # noqa: E402
 import zone_metrics_dynamic as zd      # noqa: E402
 import zone_metrics_occupancy as zo    # noqa: E402
 import rq2_input_validation as rv      # noqa: E402
+import rq3_track_contract_check as rc  # noqa: E402
 
 CONTRACT_VERSION = "1.2"
 ROI_VERSION_TAG = "zones_file_sha256"   # ROI 版本 = 区域文件内容指纹
@@ -47,28 +65,119 @@ def _sha256(path):
     return h.hexdigest()
 
 
+def _check_contract_v13(model_dir, allow_defaults):
+    """复用 rq3_track_contract_check v1.3 正式模式检查（ERROR 硬失败）。
+
+    历史兼容（--allow-defaults）下使用 legacy_compat 报告（WARN 不致命），
+    但本入口仍要求 dets/tracks/summary 三件套存在。"""
+    rep = rc.Report(legacy_compat=allow_defaults)
+    ctx = {}
+    rc.check_summary_json(model_dir / "run_summary.json", rep, ctx)
+    rc.check_frame_status_csv(model_dir / "frame_status.csv", rep, ctx)
+    rc.check_count_curve_csv(model_dir / "count_curve.csv", rep, ctx)
+    rc.check_dets_csv(model_dir / "dets.csv", rep, ctx)
+    rc.check_tracks_csv(model_dir / "tracks.csv", rep, ctx)
+    return rep
+
+
+def _resolve_calibration(model_dir, calib_path):
+    """标定解析（复审 P0.2）：--calib 显式参数优先；未指定时读取模型目录
+    calib.json 并记录来源；均无则 None。返回 (calib, source, calib_file)。"""
+    if calib_path:
+        p = Path(calib_path)
+        if not p.exists():
+            raise ValueError(f"--calib 指定标定文件不存在: {p}")
+        return zm.load_calibration(p), f"explicit_arg:{p}", p
+    p = Path(model_dir) / "calib.json"
+    if p.exists():
+        return zm.load_calibration(p), "model_dir:calib.json", p
+    return None, None, None
+
+
+def _manifest_evidence(model_dir):
+    """证据链（P1）：上级目录 delivery_manifest.json 的 SHA-256 及核验范围。
+    对本模型目录在 manifest 登记的文件逐项核验 blob SHA-256。
+
+    换行处理：仓库 Windows 检出可能经 CRLF 归一化改变字节；对不一致
+    文件追加 LF 归一化哈希比对并分类记录（mismatch_line_ending vs
+    mismatch_content），不以检出换行差异掩盖真实内容差异。"""
+    model_dir = Path(model_dir)
+    for cand in (model_dir.parent / "delivery_manifest.json",
+                 model_dir / "delivery_manifest.json"):
+        if cand.exists():
+            man = json.loads(cand.read_text(encoding="utf-8"))
+            prefix = "" if cand.parent == model_dir else model_dir.name + "/"
+            entries = [f for f in man.get("files", [])
+                       if f["path"].startswith(prefix)]
+            verified = mismatch = mismatch_line_ending = 0
+            mismatch_files = []
+            for f in entries:
+                fp = (cand.parent / f["path"])
+                if not fp.exists():
+                    mismatch += 1
+                    mismatch_files.append(f"{f['path']}（缺文件）")
+                    continue
+                if _sha256(fp) == f["sha256"]:
+                    verified += 1
+                    continue
+                norm = hashlib.sha256(
+                    fp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+                if norm == f["sha256"]:
+                    mismatch_line_ending += 1
+                    mismatch_files.append(
+                        f"{f['path']}（检出 CRLF 归一化差异，LF 哈希一致）")
+                else:
+                    mismatch += 1
+                    mismatch_files.append(f"{f['path']}（内容不一致）")
+            return {"path": str(cand), "sha256": _sha256(cand),
+                    "n_entries_total": len(man.get("files", [])),
+                    "n_entries_in_scope": len(entries),
+                    "verified": verified, "mismatch": mismatch,
+                    "mismatch_line_ending": mismatch_line_ending,
+                    "mismatch_files": mismatch_files,
+                    "verification_scope":
+                        "manifest 登记文件 blob SHA-256 逐项核验（本模型"
+                        "目录范围 + 共享文件）；不一致文件追加 LF 归一化"
+                        "哈希分类（换行检出差异 vs 真实内容差异）"}
+    return None
+
+
 def load_model_dir(model_dir, zones_path=None, calib_path=None,
                    allow_defaults=False):
-    """统一加载 + 严格校验。返回计算所需全部对象与 meta。"""
+    """统一加载 + 正式严格校验。返回计算所需全部对象与 meta。"""
     model_dir = Path(model_dir)
     dets_p = model_dir / "dets.csv"
     tracks_p = model_dir / "tracks.csv"
     status_p = model_dir / "frame_status.csv"
     summary_p = model_dir / "run_summary.json"
+    curve_p = model_dir / "count_curve.csv"
     for p in (dets_p, tracks_p, summary_p):
         if not p.exists():
             raise ValueError(f"模型目录缺少必需文件: {p}")
-    run_meta = zm.load_run_metadata(summary_p)
-    dets, det_meta = zo.load_dets(dets_p)
-    tracks, track_meta = zm.load_tracks(tracks_p)
-    if status_p.exists():
-        frame_status = rv.load_frame_status_strict(status_p)
-    elif allow_defaults:
-        frame_status = {}    # 便捷默认（显式启用）：缺行按 valid 处理
-    else:
+    if not status_p.exists() and not allow_defaults:
         raise ValueError(
             "正式消费缺少 frame_status.csv（不默认缺失帧为 valid；历史兼容"
             "请显式 --allow-defaults）")
+
+    # 复用 v1.3 契约检查器（正式模式硬失败；--allow-defaults 为兼容模式）
+    rep = _check_contract_v13(model_dir, allow_defaults)
+    if rep.errors:
+        raise ValueError("契约 v1.3 校验拒绝：\n- " + "\n- ".join(rep.errors))
+
+    run_meta = zm.load_run_metadata(summary_p)
+    summary_raw = json.loads(summary_p.read_text(encoding="utf-8"))
+    dets, det_meta = zo.load_dets(dets_p)
+    tracks, track_meta = zm.load_tracks(tracks_p)
+    # 轻量适配（复审 P0.2）：v1.3 正式 dets.csv 表头固定 7 列、不含绑定列；
+    # 检测层绑定采用 delivery 级声明（run_summary，已由 v1.3 检查器与
+    # tracks 绑定列双向核验），向 det_meta 补齐后供 occupancy 绑定验证。
+    for k in ("camera_id", "image_width", "image_height",
+              "coordinate_system"):
+        if det_meta.get(k) in (None, "") \
+                and summary_raw.get(k) not in (None, ""):
+            det_meta[k] = str(summary_raw[k])
+    frame_status = rv.load_frame_status_strict(status_p) \
+        if status_p.exists() else {}
     if allow_defaults:
         for f in range(run_meta["n_frames"]):
             frame_status.setdefault(f, zm.VALID)
@@ -76,19 +185,34 @@ def load_model_dir(model_dir, zones_path=None, calib_path=None,
     if not zones_file.exists():
         raise ValueError(f"区域文件缺失: {zones_file}（可用 --zones 显式指定）")
     zones, zones_meta = zm.load_zones_v1(zones_file)
-    calib = zm.load_calibration(calib_path) if calib_path else None
+    calib, calib_source, calib_file = _resolve_calibration(model_dir, calib_path)
 
     errs = rv.validate_run_strict(
         dets, det_meta, tracks, track_meta, frame_status,
-        run_meta["fps"], run_meta["n_frames"], run_meta, zones_meta, calib)
+        run_meta["fps"], run_meta["n_frames"], run_meta, zones_meta)
     if errs:
         raise ValueError("正式严格校验拒绝：\n- " + "\n- ".join(errs))
+    # 标定适用性：不拒绝人数消费，仅登记阻断原因（物理指标输出 None+原因）
+    calib_blockers = rv.validate_calibration_binding(
+        calib, det_meta, track_meta, zones_meta, run_meta)
     return {
         "run_meta": run_meta, "dets": dets, "det_meta": det_meta,
         "tracks": tracks, "track_meta": track_meta,
         "frame_status": frame_status, "zones": zones,
         "zones_meta": zones_meta, "calib": calib,
-        "zones_file": zones_file,
+        "zones_file": zones_file, "model_dir": str(model_dir),
+        "calib_source": calib_source, "calib_file": str(calib_file) \
+            if calib_file else None,
+        "calib_blockers": calib_blockers,
+        "manifest": _manifest_evidence(model_dir),
+        "contract_warnings": rep.warnings,
+        "allow_defaults": allow_defaults,
+        "input_files": {
+            "dets.csv": dets_p, "tracks.csv": tracks_p,
+            "frame_status.csv": status_p, "run_summary.json": summary_p,
+            "count_curve.csv": curve_p, "zones.json": zones_file,
+            **({"calib.json": calib_file} if calib_file else {}),
+        },
     }
 
 
@@ -141,7 +265,21 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                 if frame_status.get(r["frame_id"]) == zm.VALID)
     ratio = (round(n_trk / n_det, 6) if n_det > 0 else None)
 
-    # 对齐动态窗口的双源统计 + 检测口径窗口密度 + 低覆盖降级
+    # 轨迹层对账（与检测层独立）：区域/区外/全局 vs summary 登记
+    track_zone = {z: 0 for z in zone_names}
+    track_outside = 0
+    for r in loaded["tracks"]:
+        if frame_status.get(r["frame_id"], zm.VALID) != zm.VALID:
+            continue
+        px, py = (r["x1"] + r["x2"]) / 2.0, r["y2"]
+        zz, _ = zm.assign_zone_v1(px, py, zones)
+        if zz == zm.OUTSIDE:
+            track_outside += 1
+        else:
+            track_zone[zz] += 1
+    track_registered = run_meta.get("tracked_persons")
+
+    # 对齐动态窗口的双源统计 + 统一路径窗口密度 + 低覆盖降级
     windows = []
     for w in dyn.get("windows", []):
         s, e = w["frame_start"], w["frame_end"]
@@ -155,6 +293,7 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
         if vf:
             wout["det"] = {}
             wout["track_ref"] = {}
+            wout["window_density"] = {}
             for z in zone_names:
                 wout["det"][z] = {
                     "mean_per_frame_valid": round(
@@ -169,17 +308,14 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                     "mean_per_frame_valid": round(sum(vals) / len(vf), 6)
                     if vals else None,
                     "peak": max(vals) if vals else None}
-                # 检测口径窗口物理密度（密度门控沿用 occupancy 结果）
-                dz = occ["zones"][z]["density"]
-                if dz["physical_ok"] and dz["area_m2"]:
-                    elig_area = dz["area_m2"]
-                    wout["det"][z]["density_per_m2_mean"] = round(
-                        wout["det"][z]["mean_per_frame_valid"] / elig_area, 6)
-                else:
-                    wout["det"][z]["density_per_m2_mean"] = None
+                # 统一路径窗口密度：聚合 occupancy 可靠物理分子，
+                # 不从图像人数重算（复审 P0.1）
+                wout["window_density"][z] = zo.window_density(
+                    occ["zones"][z]["density"], vf)
         else:
             wout["det"] = None
             wout["track_ref"] = None
+            wout["window_density"] = None
         windows.append(wout)
 
     return {
@@ -188,22 +324,50 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
             "zones_file": str(loaded["zones_file"]),
             "roi_version": _sha256(loaded["zones_file"]),
             "contract_version": CONTRACT_VERSION,
-            "coverage_min_candidate": coverage_min,
+            "mode": "historical_compat(--allow-defaults)"
+            if loaded.get("allow_defaults") else "formal_strict",
+            "window_config": {"window_frames": window_frames,
+                               "step_frames": step_frames,
+                               "coverage_min_candidate": coverage_min},
+            "input_files": {k: (_sha256(p) if Path(p).exists() else None)
+                            for k, p in loaded["input_files"].items()},
+            "manifest": loaded["manifest"],
+            "calibration": {
+                "source": loaded["calib_source"],
+                "applicable": not loaded["calib_blockers"],
+                "blockers": loaded["calib_blockers"],
+                "session": calib.session if calib else None,
+                "version": calib.version if calib else None,
+                "sha256": _sha256(loaded["calib_file"])
+                if loaded["calib_file"] else None,
+            },
+            "contract_warnings": loaded["contract_warnings"],
             "fps": fps, "n_frames": n_frames,
             "session_id": run_meta.get("session_id"),
         },
         "per_frame": per_frame,
         "windows": windows,
         "ratio": {"track_obs_to_det_ratio": ratio,
+                  "numerator": n_trk, "denominator": n_det,
                   "semantics": "observation_ratio_not_recall",
                   "note": "轨迹观测数/检出数；无关联索引证明，不宣称真实"
                           "召回率；分母为 0 时 None"},
         "det_occupancy": occ,
-        "track_reference": {
-            "summary_registered": {
-                "detected_persons": run_meta.get("detected_persons"),
-                "tracked_persons": run_meta.get("tracked_persons")},
+        "det_reconciliation": {
+            "zones": {z: occ["zones"][z]["det_persons"]
+                      for z in zone_names},
+            "outside": occ["outside"]["det_persons"],
+            "global": occ["global"]["det_persons"],
+            "summary_registered": run_meta.get("detected_persons"),
             "reconciles": occ["global"]["reconciles"],
+        },
+        "track_reconciliation": {
+            "zones": track_zone,
+            "outside": track_outside,
+            "global": n_trk,
+            "summary_registered": track_registered,
+            "reconciles": (track_registered is None
+                           or track_registered == n_trk),
         },
         "dynamic_digest": dyn,
     }
@@ -213,9 +377,10 @@ def main():
     ap = argparse.ArgumentParser(description="RQ2 双数据源联合消费入口")
     ap.add_argument("model_dir")
     ap.add_argument("--zones", default=None)
-    ap.add_argument("--calib", default=None)
+    ap.add_argument("--calib", default=None,
+                    help="显式标定文件（优先）；未指定时读取模型目录 calib.json")
     ap.add_argument("--allow-defaults", action="store_true",
-                    help="显式启用历史兼容便捷默认（frame_status 缺省补 valid）")
+                    help="显式启用历史兼容/合成测试便捷默认（非正式验收路径）")
     ap.add_argument("--coverage-min", type=float, default=0.8,
                     help="低覆盖降级候选门槛（参数化，不冻结正式阈值）")
     ap.add_argument("--window-frames", type=int, default=300)
@@ -224,7 +389,6 @@ def main():
     args = ap.parse_args()
     loaded = load_model_dir(args.model_dir, args.zones, args.calib,
                             args.allow_defaults)
-    loaded["model_dir"] = str(Path(args.model_dir))
     result = joint_consume(loaded, coverage_min=args.coverage_min,
                            window_frames=args.window_frames,
                            step_frames=args.step_frames)
