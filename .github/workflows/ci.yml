@@ -39,6 +39,26 @@ jobs:
       - name: 第二批B动态指标手算用例（stdlib only，12 例：静止/通行/双向/逆向/中断/异常ts/无标定/绑定失败/全无效/空场/跨窗口滞留/趋势）
         run: python code/tests/run_hand_cases_dynamic.py
 
+  hand-cases-occupancy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 第三批M1检测层人数/密度手算用例（stdlib only，8 例：基准/异常帧/空场/全无效None/共享边界/截断密度/校准域/投影奇异 + 6 例 load_dets 负向拒绝）
+        run: python code/tests/run_hand_cases_occupancy.py
+
+  rq2-joint-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 第三批P0.2/P0.4 正式严格校验与联合双源消费测试（stdlib only：残留/覆盖不全/重复状态/越界/置信度/时间戳/会话/对账拒绝 + 同窗双源/低覆盖降级/空场/比值分母0）
+        run: python code/tests/test_rq2_joint_validation.py
+
   rq2-rq3-contract-tests:
     runs-on: ubuntu-latest
     steps:
