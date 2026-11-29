@@ -1,0 +1,68 @@
+{
+ "fps": 30.00738186164609,
+ "n_frames": 1313,
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+ "session_id": "sess_sample04_20260913",
+ "source_id": "src_sample04_firefestival",
+ "camera_id": null,
+ "camera_binding": "unbound",
+ "coordinate_system": "image_px_top_left_y_down",
+ "image_width": 3840,
+ "image_height": 2160,
+ "timestamp_basis": "frame_index_over_fps",
+ "fps_source": "video_metadata",
+ "run_version": "rq3_video_eval v1.2.0",
+ "contract": "RQ2-RQ3 轨迹数据接口契约 v1.2",
+ "models": [
+  "B0",
+  "E0",
+  "E4a"
+ ],
+ "processing": {
+  "tracker": "bytetrack.yaml",
+  "imgsz": 1280,
+  "conf": 0.25,
+  "nms_iou": 0.7,
+  "max_det": 300
+ },
+ "frame_status_merge_rule": "invalid > missing > valid；模型不一致计数",
+ "frame_status_disagreements_between_models": 0,
+ "count_points_kept": 10,
+ "ground_truth": {
+  "status": "UNAVAILABLE",
+  "mae": "N/A",
+  "note": "P0 火把节视频人工计数已正式取消（2026-11-28 统筹复审裁定）"
+ },
+ "calibration_status": {
+  "calibrated": false,
+  "calibration_id": null,
+  "note": "未标定：无实测标定（calibration_id=null）；物理面积/密度/绝对速度不可用；本交付物不含任何虚构标定参数，正式标定到位前禁止填充。"
+ },
+ "data_source": "baseline_video_sample04.mp4：项目组自采（2026-09-13 火把节场景），3840x2160 @ 30.00738186164609fps，1313 帧；历史固定视频（评审基线）",
+ "authorization": "已获授权；仅限本地推理，不得提交任何外部 AI 服务（授权红线）。轨迹衍生数据经负责人确认允许团队仓库共享（2026-11-28 裁定）。",
+ "per_model": {
+  "B0": {
+   "detected_persons": 5715,
+   "tracked_persons": 4142,
+   "unassigned_dets": 1573,
+   "track_obs_to_det_ratio": 0.724759,
+   "summary_file": "b0/run_summary.json"
+  },
+  "E0": {
+   "detected_persons": 18162,
+   "tracked_persons": 14434,
+   "unassigned_dets": 3728,
+   "track_obs_to_det_ratio": 0.794736,
+   "summary_file": "e0/run_summary.json"
+  },
+  "E4a": {
+   "detected_persons": 13633,
+   "tracked_persons": 10546,
+   "unassigned_dets": 3087,
+   "track_obs_to_det_ratio": 0.773564,
+   "summary_file": "e4a/run_summary.json"
+  }
+ },
+ "consumer_note": "消费端入口 zone_metrics_v1.load_run_metadata 按模型读取 <model>/run_summary.json；rq2_real_consumption_test.py 可直接以 <model>/ 目录为样本目录消费（tracks.csv/frame_status.csv 同名就绪）。"
+}

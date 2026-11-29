@@ -1,0 +1,20 @@
+{
+ "mode": "formal",
+ "coordinate_system": "image_px_top_left_y_down",
+ "version": "roi_v2.1",
+ "basis": "几何说明：检测框与落脚点使用连续浮点坐标，全幅范围 [0,3840] x [0,2160]（修复 v1 像素最大下标 3839/2159 造成的贴底框漏出）",
+ "zones": [
+  {"name": "west_open", "type": "open",
+   "polygon": [[0, 0], [1920, 0], [1920, 2160], [0, 2160]]},
+  {"name": "east_corridor", "type": "corridor", "bottleneck": true,
+   "polygon": [[1920, 0], [3840, 0], [3840, 2160], [1920, 2160]]}
+ ],
+ "boundary_ownership": {
+  "rule": "先声明先赢（与消费端 zone_metrics_v1.assign_zone_v1 正式实现及测试一致）：按 zones 文件顺序首个命中区域获胜；共享边界 x=1920 归 west_open（先声明）",
+  "edges": "点落在区域边上（含顶点）记为属于该区域（point_in_polygon 边界包容）",
+  "internal_shared_boundary": "内部共享边界归先声明区域，观测唯一归属，不重复计数",
+  "outside": "落脚点（框底边中点）无任何区域命中 = 真正区外（__outside__），不计入任何区域",
+  "truncated_boxes": "贴边框（x1<=0 或 y1<=0 或 x2>=3840 或 y2>=2160）保留计数并附质量注记（可能被图像边界截断）"
+ },
+ "_note": "独立版本登记（2026-11-28 最终裁定修正）：coordinate_system 沿用 image_px_top_left_y_down；连续坐标范围 [0,W]x[0,H] 仅作几何说明。边界归属与黄已合并的消费规则（PR #17，先声明先赢）对齐。原始 v1.2 样本 zones.json 与 manifest 保持原样未动；区域计算由消费端（黄）负责，生产端不重跑推理。"
+}

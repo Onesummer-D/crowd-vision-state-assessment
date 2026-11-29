@@ -124,3 +124,27 @@ jobs:
         run: pip install numpy opencv-python-headless "ultralytics==8.4.150"
       - name: RQ3 预处理与 ultralytics 8.4.150 letterbox parity（PR #9 新增）
         run: python code/tests/test_rq3_preprocess.py
+
+  rq3-video-contract-v11:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装 numpy/opencv-headless
+        run: pip install numpy opencv-python-headless
+      - name: RQ3 视频生产端契约 v1.2 测试（11 例：钩子对账/零检出区分/FPS 硬校验/SHA-256 登记/unbound/时间基/数量比命名/GT 状态 + 31 项缺陷注入全检出；含 RQ3_REAL_SMOKE 真实冒烟，本 job 不启用）
+        run: python code/tests/test_rq3_video_eval_v11.py
+
+  rq3-track-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装 numpy/opencv-headless
+        run: pip install numpy opencv-python-headless
+      - name: RQ3 轨迹契约校验器格式测试（12 例：五件套完整性/帧 ID 连续唯一/逐帧 dets+tracks 行数核对/有限值/数量比重算；PR #11 迁移）
+        run: python code/tests/test_rq3_track_contract_format.py
