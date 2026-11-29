@@ -257,6 +257,7 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                          or r["x2"] >= bw or r["y2"] >= bh)
             if truncated:
                 quality["truncated_box_observations"] += 1
+            r["_truncated"] = truncated
         if z == zm.OUTSIDE:
             outside += 1
             continue
@@ -297,10 +298,11 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                 quality["roi_projection_singular"].append(z.name)
     overlapped = set(zones_meta["overlapped"])
 
-    # 标定有效地面域：GCP 地面点的凸包（校准有效范围）。区域多边形可能
-    # 超出 GCP 覆盖（如实视野角落无地面控制点），落在新效域外的落脚点
-    # 不进入物理密度分子（分子分母一致性 + 标定有效域，复审 §一.5/.6）。
-    # GCP 不足 3 个或包退化时域不可用：不排除，但如实标注 domain_available。
+    # 标定有效地面域：GCP 地面点的凸包（经核验的校准有效范围，复审
+    # P0.1 保守规则）：**完整 ROI 必须整个位于域内**，否则该区域完整
+    # 物理密度一律 None 并记录原因；未来若计算裁剪子区域密度，须单独
+    # 登记其范围/面积/人数，不得冒充完整区域密度。GCP 不足 3 个、含
+    # 非有限点或包退化 → 域不可用，正式物理密度不得输出。
     def _convex_hull(points):
         pts = sorted(set(points))
         if len(pts) < 3:
@@ -322,35 +324,65 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
 
     gcp_hull = None
     if calib and calib.valid and calib.gcp:
-        gcp_hull = _convex_hull([(gx, gy) for (_, _), (gx, gy) in calib.gcp])
-        if gcp_hull is not None and zm.polygon_area(gcp_hull) <= _EPS:
-            gcp_hull = None
+        pts = [(gx, gy) for (_, _), (gx, gy) in calib.gcp]
+        if all(math.isfinite(c) for p in pts for c in p):
+            gcp_hull = _convex_hull(pts)
+            if gcp_hull is not None and zm.polygon_area(gcp_hull) <= _EPS:
+                gcp_hull = None
     domain_available = gcp_hull is not None
+    # 区域是否完整位于标定有效域内（边界含入）
+    zone_in_domain = {}
+    if domain_available:
+        for name, poly in ground_polys.items():
+            zone_in_domain[name] = all(
+                zm.point_in_polygon(gx, gy, gcp_hull) for gx, gy in poly)
 
     def _density_for_zone(z):
-        physical_ok = (calib and calib.valid and not binding_reasons
-                       and calib.source == zm.CALIB_MEASURED
-                       and z.name in area_m2_raw
-                       and z.name not in overlapped)
-        out = {"physical_ok": bool(physical_ok),
+        reason = None
+        if not calib or not calib.valid:
+            reason = "calibration_invalid" + (
+                f": {calib.invalid_reason}" if calib else "")
+        elif binding_reasons:
+            reason = "binding_mismatch: " + "; ".join(binding_reasons)
+        elif calib.source != zm.CALIB_MEASURED:
+            reason = "not_measured_calibration"
+        elif z.name in overlapped:
+            reason = "debug_overlapped_roi"
+        elif z.name not in area_m2_raw:
+            reason = "roi_projection_singular"
+        elif not domain_available:
+            reason = "no_calibration_domain"
+        elif not zone_in_domain.get(z.name, False):
+            reason = "roi_extends_beyond_calibration_domain"
+        physical_ok = reason is None
+        out = {"physical_ok": physical_ok,
                "area_m2": round(area_m2_raw[z.name], 6)
                if z.name in area_m2_raw else None,
                "mean_per_m2": None, "peak_per_m2": None,
                "excluded_from_numerator": 0, "exclusion_reasons": {},
-               "domain_available": domain_available}
+               "domain_available": domain_available,
+               "reason": reason}
         if not physical_ok:
             return out
-        # 分子分母一致性 + 标定有效域：仅计入地面投影同时落在本区地面
-        # 多边形内与 GCP 校准域（凸包）内的观测；截断框若落脚点无法可靠
-        # 映射按原因排除（人数统计口径不变，仍计入人数并标注截断）。
+        # 分子可靠性条件（复审 P0.1）：落脚点可靠 = 非截断框（贴边截断的
+        # 落脚点未必是真实脚部可见位置，几何投影落入区域 ≠ 实际脚部可见）
+        # ∧ 投影有限 ∧ 地面投影在本区地面多边形内 ∧ 在校准有效域内。
+        # 无法可靠映射的观测按原因排除并计数；人数统计口径不变。
+        # 若全部被排除（分子可靠性不足），密度输出降级为 None（reason
+        # numerator_insufficient），**不得将全部排除观测误判为真实空场**。
         elig = defaultdict(int)
         reasons = defaultdict(int)
+        assigned_valid = 0
         for r in dets:
             if frame_status.get(r["frame_id"], zm.VALID) != zm.VALID:
                 continue
             px, py = (r["x1"] + r["x2"]) / 2.0, r["y2"]
             zz, _ = zm.assign_zone_v1(px, py, zones)
             if zz != z.name:
+                continue
+            assigned_valid += 1
+            if r.get("_truncated"):
+                reasons["truncated_unreliable_footpoint"] += 1
                 continue
             gx, gy, finite = calib.image_to_ground(px * coord_scale,
                                                    py * coord_scale)
@@ -360,18 +392,22 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
             if not zm.point_in_polygon(gx, gy, ground_polys[z.name]):
                 reasons["outside_zone_ground_domain"] += 1
                 continue
-            if domain_available and not zm.point_in_polygon(gx, gy, gcp_hull):
+            if not zm.point_in_polygon(gx, gy, gcp_hull):
                 reasons["outside_calibration_domain"] += 1
                 continue
             elig[r["frame_id"]] += 1
         out["excluded_from_numerator"] = sum(reasons.values())
         out["exclusion_reasons"] = dict(reasons)
+        if n_valid == 0:
+            return out    # 无有效帧：密度不可评估（与人数口径一致）
+        if assigned_valid > 0 and sum(elig.values()) == 0:
+            out["reason"] = "numerator_insufficient"
+            return out    # 分子可靠性不足：降级 None，非真实空场
         area = area_m2_raw[z.name]
-        if n_valid > 0:
-            mean_c = sum(elig.get(f, 0) for f in valid_frames) / n_valid
-            peak_c = max((elig.get(f, 0) for f in valid_frames), default=0)
-            out["mean_per_m2"] = round(mean_c / area, 6)
-            out["peak_per_m2"] = round(peak_c / area, 6)
+        mean_c = sum(elig.get(f, 0) for f in valid_frames) / n_valid
+        peak_c = max((elig.get(f, 0) for f in valid_frames), default=0)
+        out["mean_per_m2"] = round(mean_c / area, 6)
+        out["peak_per_m2"] = round(peak_c / area, 6)
         return out
 
     zone_out = {}
@@ -389,6 +425,8 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
         zone_out[z.name] = {
             "det_persons": det_persons,
             "frames_with_det": len(frames_with_det[z.name]),
+            "frame_counts": {str(f): counts[z.name][f]
+                             for f in sorted(counts[z.name])},
             "occupancy": {
                 "mean_per_frame_valid": mean_occ,
                 "peak": peak,

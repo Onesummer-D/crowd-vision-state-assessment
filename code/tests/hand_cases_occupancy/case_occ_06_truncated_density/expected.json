@@ -9,10 +9,13 @@
    "density": {
     "physical_ok": true,
     "area_m2": 25.0,
-    "mean_per_m2": 0.04,
+    "mean_per_m2": 0.02,
     "peak_per_m2": 0.04,
-    "excluded_from_numerator": 0,
-    "exclusion_reasons": {}
+    "excluded_from_numerator": 1,
+    "exclusion_reasons": {
+     "truncated_unreliable_footpoint": 1
+    },
+    "reason": null
    }
   }
  },

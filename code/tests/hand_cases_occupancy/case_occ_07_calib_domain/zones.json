@@ -1,5 +1,5 @@
 {"camera_id": "cam_01", "coordinate_system": "image_px_top_left_y_down",
  "zones": [
-  {"name": "A", "x1": 0, "y1": 0, "x2": 100, "y2": 100},
+  {"name": "A", "x1": 50, "y1": 20, "x2": 100, "y2": 80},
   {"name": "B", "x1": 100, "y1": 0, "x2": 200, "y2": 100}
  ]}
