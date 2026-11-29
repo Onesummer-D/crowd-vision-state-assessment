@@ -466,6 +466,30 @@ def main():
               and wm1["mean_per_m2"] == 0.01,
               f"{wm0} / {wm1}")
 
+        # 终审反例：全片分子不足（窗0 全部截断排除），窗1 为真实有效
+        # 空场——窗1 必须输出 0.0 且原因码不得继承全片 numerator_insufficient
+        dets_x = [box_det_b(0, x1="0", y1="10", x2="20", y2="30"),
+                  box_det_b(1, x1="0", y1="10", x2="20", y2="30")]
+        rx = rj.joint_consume(rj.load_model_dir(
+            make_calib_dir("winreason", dets_x, trk_rows=[], camera=None)),
+            window_frames=2, step_frames=2)
+        dzx = rx["det_occupancy"]["zones"]["A"]["density"]
+        wx0 = rx["windows"][0]["window_density"]["A"]
+        wx1 = rx["windows"][1]["window_density"]["A"]
+        check("终审反例：全片分子不足（全局 None + numerator_insufficient）",
+              dzx["mean_per_m2"] is None
+              and dzx["reason"] == "numerator_insufficient")
+        check("终审反例：全排除窗口 None + numerator_insufficient",
+              wx0["mean_per_m2"] is None
+              and wx0["reason"] == "numerator_insufficient"
+              and wx0["scoring_eligible"] is False)
+        check("终审反例：真实空场窗口 0.0 且原因码不继承（None）+ 可评分",
+              wx1["mean_per_m2"] == 0.0
+              and wx1["reason"] is None
+              and wx1["degraded_lower_bound"] is False
+              and wx1["scoring_eligible"] is True,
+              f"{wx0} / {wx1}")
+
         # 真实有效空场：密度 0.0 且可评分（无 det 无 trk；相机绑定由区域
         # 文件声明，summary 侧 unbound 合法）
         re_ = rj.joint_consume(rj.load_model_dir(

@@ -97,8 +97,9 @@ def _resolve_calibration(model_dir, calib_path):
 def _manifest_evidence(model_dir, zones_file, zones_path):
     """证据链（P1）：delivery_manifest.json 的 SHA-256 及**分范围**核验。
 
-    范围区分（复审 P1）：模型子目录条目（<model>/*）、共享文件条目
-    （无前缀）、显式 --zones 覆盖文件（单独指纹）、全 manifest 总数。
+    范围区分（复审 P1；终审修正为四分桶）：当前模型子目录条目
+    （<model>/*，6 件）、其他模型子目录条目（<other>/*，12 件）、
+    真正共享文件条目（无前缀，6 件）、全 manifest 总数（24 件）。
     每范围分别记录字节级 SHA-256 一致数与 LF 归一化一致数（Windows
     检出的 CRLF 差异不掩盖真实内容差异）。空核验范围或真实内容不符
     不得宣称冻结样本验收通过（由调用方依据本结构判定）。
@@ -135,18 +136,43 @@ def _manifest_evidence(model_dir, zones_file, zones_path):
             man = json.loads(cand.read_text(encoding="utf-8"))
             prefix = "" if cand.parent == model_dir else model_dir.name + "/"
             files = man.get("files", [])
-            model_entries = [f for f in files if f["path"].startswith(prefix)]
+            # 四分桶（终审）：当前模型 / 其他模型 / 真正共享。其他模型
+            # 以样本根下实际存在的同级模型子目录名识别，不得把其余两
+            # 个模型的 12 件误归入共享范围。
+            siblings = set()
+            if prefix:
+                try:
+                    siblings = {p.name for p in model_dir.parent.iterdir()
+                                if p.is_dir()} - {model_dir.name}
+                except OSError:
+                    siblings = set()
+
+            def _first(path):
+                return path.split("/", 1)[0]
+
+            model_paths, other_paths = set(), set()
+            model_entries = [f for f in files
+                             if prefix and f["path"].startswith(prefix)]
+            other_entries = [f for f in files
+                             if prefix and "/" in f["path"]
+                             and not f["path"].startswith(prefix)
+                             and _first(f["path"]) in siblings]
+            model_paths = {f["path"] for f in model_entries}
+            other_paths = {f["path"] for f in other_entries}
             shared_entries = [f for f in files
-                              if not f["path"].startswith(prefix)]
+                              if f["path"] not in model_paths
+                              and f["path"] not in other_paths]
             ev = {
                 "path": str(cand), "sha256": _sha256(cand),
                 "n_entries_total": len(files),
                 "model_subdir": _verify(model_entries, cand.parent),
+                "other_models": _verify(other_entries, cand.parent),
                 "shared": _verify(shared_entries, cand.parent),
                 "verification_scope":
-                    "分范围核验：model_subdir（<model>/*）/ shared（无前缀）"
-                    "/ zones_override（显式 --zones 文件单独指纹）；字节级"
-                    "与 LF 归一化一致数分别记录",
+                    "四分桶核验：model_subdir（当前<model>/*）/ other_models"
+                    "（其余模型子目录/*）/ shared（真正共享无前缀）/ "
+                    "n_entries_total（全 manifest）；字节级与 LF 归一化一致数"
+                    "分别记录",
             }
             zones_override = None
             if zones_path is not None:

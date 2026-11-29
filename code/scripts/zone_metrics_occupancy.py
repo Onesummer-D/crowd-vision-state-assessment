@@ -132,7 +132,17 @@ def window_density(density, valid_frames):
     - 无排除 → scoring_eligible = physical_ok。
     """
     vf = list(valid_frames)
+    # 原因码分层（终审）：几何原因（标定/投影/域）可继承全片状态；
+    # 分子可靠性（numerator_insufficient / partial_exclusion_lower_bound）
+    # 与覆盖（low_window_coverage）原因必须按**当前窗口实际状态**确定，
+    # 不得把全片分子原因照搬到真实有效空场窗口。
+    geom = ("calibration_invalid", "binding_mismatch",
+            "not_measured_calibration", "debug_overlapped_roi",
+            "roi_projection_singular", "no_calibration_domain",
+            "roi_extends_beyond_calibration_domain")
     reason = density.get("reason")
+    if reason is not None and not reason.startswith(geom):
+        reason = None
     base = {"mean_per_m2": None, "peak_per_m2": None,
             "degraded_lower_bound": False, "scoring_eligible": False,
             "reason": reason}

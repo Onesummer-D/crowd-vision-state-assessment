@@ -42,8 +42,9 @@ def main():
     ap.add_argument("--step-frames", type=int, default=300)
     ap.add_argument("--out", default=None, help="结果目录（默认 <sample_root>/_rq2_recompute）")
     ap.add_argument("--force", action="store_true",
-                    help="允许覆盖结果目录中既有 recompute_index.json（默认"
-                         "禁止覆盖冻结实验既有证据，须换新目录或显式 --force）")
+                    help="允许覆盖结果目录中既有 recompute_index.json 及"
+                         "单模型结果 JSON（默认禁止覆盖冻结实验既有证据，"
+                         "须换新目录或显式 --force）")
     args = ap.parse_args()
 
     root = Path(args.sample_root)
@@ -71,6 +72,10 @@ def main():
                                   window_frames=args.window_frames,
                                   step_frames=args.step_frames)
         out_path = out_dir / f"{m}.json"
+        if out_path.exists() and not args.force:
+            raise ValueError(
+                f"单模型结果已存在：{out_path}（禁止默认覆盖冻结实验既有"
+                f"证据；请更换 --out 目录或显式 --force）")
         out_path.write_text(json.dumps(result, ensure_ascii=False, indent=1),
                             encoding="utf-8")
         meta = result["meta"]
@@ -82,6 +87,8 @@ def main():
             "manifest_sha256": (meta["manifest"] or {}).get("sha256"),
             "manifest_model_subdir": (meta["manifest"] or {})
             .get("model_subdir"),
+            "manifest_other_models": (meta["manifest"] or {})
+            .get("other_models"),
             "manifest_shared": (meta["manifest"] or {}).get("shared"),
             "manifest_zones_override": (meta["manifest"] or {})
             .get("zones_override"),
