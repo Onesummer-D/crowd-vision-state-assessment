@@ -102,6 +102,38 @@ def _meta_chain(pairs):
     return errs
 
 
+def validate_summary_formal(summary_raw):
+    """正式 summary 校验（复审 P0.3）：正式固定帧率验收范围的声明要求。
+
+    - timestamp_basis 必须声明为 "frame_index_over_fps"；缺失或
+      "acquisition" 均不属于本轮正式固定帧率验收范围（显式拒绝并提示，
+      历史/其他时间基走显式兼容模式）；
+    - camera_binding 词表 bound/unbound；
+    - 正式必需计数 detected_persons / tracked_persons 必须存在且为合法
+      非负整数（缺登记值不得声称完成正式登记对账）。
+    返回错误列表（空=通过）。
+    """
+    errs = []
+    basis = summary_raw.get("timestamp_basis")
+    if basis != "frame_index_over_fps":
+        errs.append(
+            f"summary timestamp_basis={basis!r} 不属于本轮正式固定帧率验收"
+            f"范围（正式要求声明 'frame_index_over_fps'；缺失或 acquisition"
+            f" 时间基请走显式兼容模式）")
+    if summary_raw.get("camera_binding") not in ("bound", "unbound"):
+        errs.append(
+            f"summary camera_binding={summary_raw.get('camera_binding')!r} "
+            f"非法（合法词表 bound/unbound）")
+    for key in ("detected_persons", "tracked_persons"):
+        v = summary_raw.get(key)
+        if v is None:
+            errs.append(f"正式 summary 缺少必需计数 {key}（缺登记值不得"
+                        f"声称完成正式登记对账）")
+        elif isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            errs.append(f"summary {key} 非法类型/取值: {v!r}（须为非负整数）")
+    return errs
+
+
 def validate_run_strict(dets, det_meta, tracks, track_meta, frame_status,
                         fps, n_frames, run_meta, zones_meta,
                         calibration=None):

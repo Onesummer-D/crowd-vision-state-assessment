@@ -94,51 +94,71 @@ def _resolve_calibration(model_dir, calib_path):
     return None, None, None
 
 
-def _manifest_evidence(model_dir):
-    """证据链（P1）：上级目录 delivery_manifest.json 的 SHA-256 及核验范围。
-    对本模型目录在 manifest 登记的文件逐项核验 blob SHA-256。
+def _manifest_evidence(model_dir, zones_file, zones_path):
+    """证据链（P1）：delivery_manifest.json 的 SHA-256 及**分范围**核验。
 
-    换行处理：仓库 Windows 检出可能经 CRLF 归一化改变字节；对不一致
-    文件追加 LF 归一化哈希比对并分类记录（mismatch_line_ending vs
-    mismatch_content），不以检出换行差异掩盖真实内容差异。"""
+    范围区分（复审 P1）：模型子目录条目（<model>/*）、共享文件条目
+    （无前缀）、显式 --zones 覆盖文件（单独指纹）、全 manifest 总数。
+    每范围分别记录字节级 SHA-256 一致数与 LF 归一化一致数（Windows
+    检出的 CRLF 差异不掩盖真实内容差异）。空核验范围或真实内容不符
+    不得宣称冻结样本验收通过（由调用方依据本结构判定）。
+    """
     model_dir = Path(model_dir)
+
+    def _verify(entries, base):
+        out = {"in_scope": len(entries), "verified": 0,
+               "mismatch_line_ending": 0, "mismatch_content": 0,
+               "missing_files": 0, "mismatch_files": []}
+        for f in entries:
+            fp = base / f["path"]
+            if not fp.exists():
+                out["missing_files"] += 1
+                out["mismatch_files"].append(f"{f['path']}（登记文件缺失）")
+                continue
+            if _sha256(fp) == f["sha256"]:
+                out["verified"] += 1
+                continue
+            norm = hashlib.sha256(
+                fp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+            if norm == f["sha256"]:
+                out["mismatch_line_ending"] += 1
+                out["mismatch_files"].append(
+                    f"{f['path']}（检出 CRLF 归一化差异，LF 哈希一致）")
+            else:
+                out["mismatch_content"] += 1
+                out["mismatch_files"].append(f"{f['path']}（内容不一致）")
+        return out
+
     for cand in (model_dir.parent / "delivery_manifest.json",
                  model_dir / "delivery_manifest.json"):
         if cand.exists():
             man = json.loads(cand.read_text(encoding="utf-8"))
             prefix = "" if cand.parent == model_dir else model_dir.name + "/"
-            entries = [f for f in man.get("files", [])
-                       if f["path"].startswith(prefix)]
-            verified = mismatch = mismatch_line_ending = 0
-            mismatch_files = []
-            for f in entries:
-                fp = (cand.parent / f["path"])
-                if not fp.exists():
-                    mismatch += 1
-                    mismatch_files.append(f"{f['path']}（缺文件）")
-                    continue
-                if _sha256(fp) == f["sha256"]:
-                    verified += 1
-                    continue
-                norm = hashlib.sha256(
-                    fp.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
-                if norm == f["sha256"]:
-                    mismatch_line_ending += 1
-                    mismatch_files.append(
-                        f"{f['path']}（检出 CRLF 归一化差异，LF 哈希一致）")
-                else:
-                    mismatch += 1
-                    mismatch_files.append(f"{f['path']}（内容不一致）")
-            return {"path": str(cand), "sha256": _sha256(cand),
-                    "n_entries_total": len(man.get("files", [])),
-                    "n_entries_in_scope": len(entries),
-                    "verified": verified, "mismatch": mismatch,
-                    "mismatch_line_ending": mismatch_line_ending,
-                    "mismatch_files": mismatch_files,
-                    "verification_scope":
-                        "manifest 登记文件 blob SHA-256 逐项核验（本模型"
-                        "目录范围 + 共享文件）；不一致文件追加 LF 归一化"
-                        "哈希分类（换行检出差异 vs 真实内容差异）"}
+            files = man.get("files", [])
+            model_entries = [f for f in files if f["path"].startswith(prefix)]
+            shared_entries = [f for f in files
+                              if not f["path"].startswith(prefix)]
+            ev = {
+                "path": str(cand), "sha256": _sha256(cand),
+                "n_entries_total": len(files),
+                "model_subdir": _verify(model_entries, cand.parent),
+                "shared": _verify(shared_entries, cand.parent),
+                "verification_scope":
+                    "分范围核验：model_subdir（<model>/*）/ shared（无前缀）"
+                    "/ zones_override（显式 --zones 文件单独指纹）；字节级"
+                    "与 LF 归一化一致数分别记录",
+            }
+            zones_override = None
+            if zones_path is not None:
+                zf = Path(zones_path)
+                same = zf.resolve() == (Path(model_dir) / "zones.json") \
+                    .resolve()
+                zones_override = {
+                    "path": str(zf), "sha256": _sha256(zf),
+                    "overrides_model_dir_zones": not same,
+                }
+            ev["zones_override"] = zones_override
+            return ev
     return None
 
 
@@ -190,21 +210,34 @@ def load_model_dir(model_dir, zones_path=None, calib_path=None,
     errs = rv.validate_run_strict(
         dets, det_meta, tracks, track_meta, frame_status,
         run_meta["fps"], run_meta["n_frames"], run_meta, zones_meta)
+    if not allow_defaults:
+        # 正式固定帧率验收范围声明（P0.3）；历史兼容模式不套用本轮口径
+        errs += rv.validate_summary_formal(summary_raw)
     if errs:
         raise ValueError("正式严格校验拒绝：\n- " + "\n- ".join(errs))
-    # 标定适用性：不拒绝人数消费，仅登记阻断原因（物理指标输出 None+原因）
+    # 标定适用性：不拒绝人数消费，仅登记阻断原因（物理指标输出 None+原因）。
+    # raw_calib 与 effective_calib 严格区分（复审 P0.1）：存在阻断原因时
+    # 计算模块实际禁用物理标定（effective valid=False，原因携带），而非
+    # 仅记录 meta.applicable=false；原始标定指纹/版本/原因保留于 meta。
     calib_blockers = rv.validate_calibration_binding(
         calib, det_meta, track_meta, zones_meta, run_meta)
+    raw_calib = calib
+    if calib is not None and calib_blockers:
+        calib = zm._invalid_calib(
+            calib.version, calib.camera_id, calib.source, calib.image_size,
+            calib.gcp, calib.verification,
+            "calibration_blocked: " + "; ".join(calib_blockers))
     return {
         "run_meta": run_meta, "dets": dets, "det_meta": det_meta,
         "tracks": tracks, "track_meta": track_meta,
         "frame_status": frame_status, "zones": zones,
         "zones_meta": zones_meta, "calib": calib,
+        "raw_calib": raw_calib,
         "zones_file": zones_file, "model_dir": str(model_dir),
         "calib_source": calib_source, "calib_file": str(calib_file) \
             if calib_file else None,
         "calib_blockers": calib_blockers,
-        "manifest": _manifest_evidence(model_dir),
+        "manifest": _manifest_evidence(model_dir, zones_file, zones_path),
         "contract_warnings": rep.warnings,
         "allow_defaults": allow_defaults,
         "input_files": {
@@ -265,7 +298,9 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                 if frame_status.get(r["frame_id"]) == zm.VALID)
     ratio = (round(n_trk / n_det, 6) if n_det > 0 else None)
 
-    # 轨迹层对账（与检测层独立）：区域/区外/全局 vs summary 登记
+    # 轨迹层对账（与检测层独立）：区域/区外/全局 vs summary 登记。
+    # 校验 区域之和 + outside == global == 登记值；缺登记值 → reconciles
+    # 为 None（不声称完成正式登记对账，复审 P0.3）。
     track_zone = {z: 0 for z in zone_names}
     track_outside = 0
     for r in loaded["tracks"]:
@@ -278,6 +313,19 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
         else:
             track_zone[zz] += 1
     track_registered = run_meta.get("tracked_persons")
+    det_registered = run_meta.get("detected_persons")
+
+    def _recon(zone_counts, outside_n, global_n, registered):
+        internal_ok = (sum(zone_counts.values()) + outside_n) == global_n
+        if registered is None:
+            return {"zones": zone_counts, "outside": outside_n,
+                    "global": global_n, "summary_registered": None,
+                    "zones_plus_outside_equals_global": internal_ok,
+                    "reconciles": None}
+        return {"zones": zone_counts, "outside": outside_n,
+                "global": global_n, "summary_registered": registered,
+                "zones_plus_outside_equals_global": internal_ok,
+                "reconciles": bool(internal_ok and registered == global_n)}
 
     # 对齐动态窗口的双源统计 + 统一路径窗口密度 + 低覆盖降级
     windows = []
@@ -309,9 +357,11 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                     if vals else None,
                     "peak": max(vals) if vals else None}
                 # 统一路径窗口密度：聚合 occupancy 可靠物理分子，
-                # 不从图像人数重算（复审 P0.1）
-                wout["window_density"][z] = zo.window_density(
-                    occ["zones"][z]["density"], vf)
+                # 不从图像人数重算（复审 P0.1）；叠加窗口级评分资格门控
+                # （低覆盖不得仅凭密度局部资格进入 CSI，复审 P0.2）
+                wout["window_density"][z] = zo.apply_window_scoring_gate(
+                    zo.window_density(occ["zones"][z]["density"], vf),
+                    cov, coverage_min)
         else:
             wout["det"] = None
             wout["track_ref"] = None
@@ -335,7 +385,13 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
             "calibration": {
                 "source": loaded["calib_source"],
                 "applicable": not loaded["calib_blockers"],
+                "effective": ("active" if not loaded["calib_blockers"]
+                              else "disabled（阻断原因见 blockers）"),
                 "blockers": loaded["calib_blockers"],
+                "raw_version": loaded["raw_calib"].version
+                if loaded["raw_calib"] else None,
+                "raw_session": loaded["raw_calib"].session
+                if loaded["raw_calib"] else None,
                 "session": calib.session if calib else None,
                 "version": calib.version if calib else None,
                 "sha256": _sha256(loaded["calib_file"])
@@ -353,22 +409,12 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                   "note": "轨迹观测数/检出数；无关联索引证明，不宣称真实"
                           "召回率；分母为 0 时 None"},
         "det_occupancy": occ,
-        "det_reconciliation": {
-            "zones": {z: occ["zones"][z]["det_persons"]
-                      for z in zone_names},
-            "outside": occ["outside"]["det_persons"],
-            "global": occ["global"]["det_persons"],
-            "summary_registered": run_meta.get("detected_persons"),
-            "reconciles": occ["global"]["reconciles"],
-        },
-        "track_reconciliation": {
-            "zones": track_zone,
-            "outside": track_outside,
-            "global": n_trk,
-            "summary_registered": track_registered,
-            "reconciles": (track_registered is None
-                           or track_registered == n_trk),
-        },
+        "det_reconciliation": _recon(
+            {z: occ["zones"][z]["det_persons"] for z in zone_names},
+            occ["outside"]["det_persons"], occ["global"]["det_persons"],
+            det_registered),
+        "track_reconciliation": _recon(
+            track_zone, track_outside, n_trk, track_registered),
         "dynamic_digest": dyn,
     }
 

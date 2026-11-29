@@ -356,6 +356,23 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   compare32 合并后全量本地回归通过（12 CI job 保留，合并 main 的
   PROGRESS 与 CI 冲突已双方保留）。M2/M4 仅可提前设计配置规则表，
   M3–M7 不放行；真实标定实测误差待与陈确认，检测覆盖率待 P1–P6。
+  2026-11-29 晚 PR #19 二轮限定整改（main 同步至 f2adf98）：P0.1
+  raw_calib/effective_calib 严格区分——标定阻断时计算模块实际禁用物理
+  标定（effective valid=False 携带阻断原因），非仅记录 applicable=false；
+  隔离反例（正对照全合法有实际密度 0.01 与物理速度 10.0 m/s；仅改
+  session/仅移除 session 绑定 → 密度与轨迹物理速度均 None、图像人数
+  不变、阻断原因明确、raw 指纹版本保留）。P0.2 窗口密度资格分层
+  `local_eligible`（密度局部）vs `scoring_eligible`（综合，叠加低覆盖
+  门控，低覆盖不得仅凭局部资格进入 CSI）；面积用未舍入正有限值计算、
+  展示才舍入（area_m2_unrounded）；新反例：低覆盖分子可靠/低覆盖真空场/
+  零有效帧窗口。P0.3 正式 summary 校验：timestamp_basis 必须声明
+  frame_index_over_fps（缺失/acquisition 不属本轮正式范围）、camera_binding
+  词表、必需计数 detected/tracked（缺登记值 reconciles=None 不声称完成
+  正式对账）；轨迹层对账显式校验 区域和+outside=global=登记。P1 证据链
+  分范围（model_subdir/shared/zones_override/全 manifest），字节级与 LF
+  归一化一致数分列；复算入口禁止默认覆盖既有证据（--force 显式）。
+  三模型复算 v3：比值与双层对账全等，model 5 项+shared 15 项字节级一致、
+  4 项 CRLF 检出差异（LF 一致）、0 内容不符。全量回归通过（12 CI job）。
 
 ## 三、已完成的前置工作（摘要）
 

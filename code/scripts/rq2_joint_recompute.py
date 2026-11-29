@@ -41,12 +41,24 @@ def main():
     ap.add_argument("--window-frames", type=int, default=300)
     ap.add_argument("--step-frames", type=int, default=300)
     ap.add_argument("--out", default=None, help="结果目录（默认 <sample_root>/_rq2_recompute）")
+    ap.add_argument("--force", action="store_true",
+                    help="允许覆盖结果目录中既有 recompute_index.json（默认"
+                         "禁止覆盖冻结实验既有证据，须换新目录或显式 --force）")
     args = ap.parse_args()
 
     root = Path(args.sample_root)
     out_dir = Path(args.out) if args.out else root / "_rq2_recompute"
     out_dir.mkdir(parents=True, exist_ok=True)
-    index = {"sample_root": str(root), "zones_file": args.zones,
+    if (out_dir / "recompute_index.json").exists() and not args.force:
+        raise ValueError(
+            f"结果目录已存在 recompute_index.json：{out_dir}（禁止默认覆盖"
+            f"冻结实验既有证据；请更换 --out 目录或显式 --force）")
+    index = {"sample_root": str(root),
+             "params": {"zones_file": args.zones, "calib": args.calib,
+                        "allow_defaults": args.allow_defaults,
+                        "coverage_min": args.coverage_min,
+                        "window_frames": args.window_frames,
+                        "step_frames": args.step_frames},
              "models": {}, "calibration_applicable": {}}
     for m in args.models.split(","):
         m = m.strip()
@@ -66,13 +78,13 @@ def main():
         index["models"][m] = {
             "result_file": str(out_path),
             "roi_version": meta["roi_version"],
+            "input_file_sha256": meta["input_files"],
             "manifest_sha256": (meta["manifest"] or {}).get("sha256"),
-            "manifest_verified": (meta["manifest"] or {}).get("verified"),
-            "manifest_mismatch": (meta["manifest"] or {}).get("mismatch"),
-            "manifest_mismatch_line_ending": (meta["manifest"] or {})
-            .get("mismatch_line_ending"),
-            "manifest_mismatch_files": (meta["manifest"] or {})
-            .get("mismatch_files"),
+            "manifest_model_subdir": (meta["manifest"] or {})
+            .get("model_subdir"),
+            "manifest_shared": (meta["manifest"] or {}).get("shared"),
+            "manifest_zones_override": (meta["manifest"] or {})
+            .get("zones_override"),
             "ratio": result["ratio"]["track_obs_to_det_ratio"],
             "det_global": dr["global"],
             "det_registered": dr["summary_registered"],

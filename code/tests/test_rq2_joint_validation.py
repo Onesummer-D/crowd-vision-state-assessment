@@ -108,6 +108,7 @@ def make_model_dir(root, n_frames=4, dets_rows=(), tracks_rows=(),
     summary = {"fps": FPS, "n_frames": n_frames,
                "video": {"path": "synthetic://joint-test"},
                "camera_binding": "bound" if camera else "unbound",
+               "timestamp_basis": "frame_index_over_fps",
                "image_width": 100, "image_height": 100,
                "coordinate_system": "image_px_top_left_y_down",
                "calibration": {"calibrated": calib is not None}}
@@ -513,6 +514,159 @@ def main():
         check("分辨率缩放系数语义：标定像素=0.5×数据像素 → 适用",
               rs["meta"]["calibration"]["applicable"] is True,
               str(rs["meta"]["calibration"]["blockers"]))
+
+    # ---- 本轮 P0.1：raw_calib 与 effective_calib 隔离反例 ----
+    with tempfile.TemporaryDirectory() as td:
+        def moving_trk(f, tid=1):
+            x = 10 + 10 * f
+            return [str(f), str(f / FPS), str(tid), str(x), "10",
+                    str(x + 20), "30", "0.9", "100", "100",
+                    "image_px_top_left_y_down"]
+
+        def legal_dir(name, calib):
+            return make_model_dir(
+                Path(td) / name, n_frames=4,
+                dets_rows=[box_det(f) for f in range(4)],
+                tracks_rows=[moving_trk(f) for f in range(4)],
+                status_rows=[[str(f), "valid"] for f in range(4)],
+                detected=4, tracked=4, session="sess_A",
+                calib=calib, zones=ZONES_CAM, camera="cam_01")
+
+        # 正对照：全部合法（相机/尺寸/坐标/ROI/GCP/版本/会话），有实际
+        # 密度与有效移动轨迹物理速度
+        rp0 = rj.joint_consume(rj.load_model_dir(legal_dir("pos", CALIB)))
+        d0 = rp0["det_occupancy"]["zones"]["A"]["density"]
+        sp0 = rp0["dynamic_digest"]["windows"][0]["zones"]["A"]["speed"]
+        check("正对照：合法实测标定有实际密度（0.01）",
+              d0["mean_per_m2"] == 0.01 and d0["scoring_eligible"] is True,
+              str(d0))
+        check("正对照：有效移动轨迹有物理速度",
+              sp0 is not None and sp0.get("pair_median_mps") == 10.0,
+              str(sp0))
+        det_mean0 = rp0["windows"][0]["det"]["A"]["mean_per_frame_valid"]
+
+        # 仅修改 session 为不匹配：物理指标全 None，图像人数不变
+        rp1 = rj.joint_consume(rj.load_model_dir(
+            legal_dir("sessbad", dict(CALIB, session_id="sess_B"))))
+        cal1 = rp1["meta"]["calibration"]
+        d1 = rp1["det_occupancy"]["zones"]["A"]["density"]
+        sp1 = rp1["dynamic_digest"]["windows"][0]["zones"]["A"]["speed"]
+        det_mean1 = rp1["windows"][0]["det"]["A"]["mean_per_frame_valid"]
+        check("仅 session 不匹配：检测密度 None 且原因明确",
+              d1["mean_per_m2"] is None
+              and "calibration_blocked" in (d1["reason"] or "")
+              and any("会话" in b for b in cal1["blockers"]),
+              str(d1["reason"]))
+        check("仅 session 不匹配：轨迹物理速度 None（禁用非仅记录）",
+              sp1 is None)
+        check("仅 session 不匹配：可靠图像人数不变 + raw 指纹保留",
+              det_mean1 == det_mean0 == 1.0
+              and cal1["raw_version"] == "calib-v1"
+              and cal1["sha256"] and cal1["effective"].startswith("disabled"))
+
+        # 仅移除必要 session 绑定（实测标定无 session）
+        rp2 = rj.joint_consume(rj.load_model_dir(
+            legal_dir("nosessbind", dict(CALIB, session_id=None))))
+        cal2 = rp2["meta"]["calibration"]
+        d2 = rp2["det_occupancy"]["zones"]["A"]["density"]
+        sp2 = rp2["dynamic_digest"]["windows"][0]["zones"]["A"]["speed"]
+        check("仅移除 session 绑定：密度/速度 None，人数不变",
+              d2["mean_per_m2"] is None and sp2 is None
+              and rp2["windows"][0]["det"]["A"]["mean_per_frame_valid"]
+              == det_mean0
+              and any("session" in b for b in cal2["blockers"]),
+              f"{d2['reason']} | {cal2['blockers']}")
+
+    # ---- 本轮 P0.2：窗口评分资格（局部资格 vs 综合资格）----
+    with tempfile.TemporaryDirectory() as td:
+        # 低覆盖但分子可靠：local_eligible=true，scoring_eligible=false
+        status_lc = [["0", "valid"], ["1", "invalid"], ["2", "valid"],
+                     ["3", "invalid"]]
+        d_lc = make_model_dir(
+            Path(td) / "lc", n_frames=4,
+            dets_rows=[box_det(0), box_det(2)],
+            tracks_rows=[box_trk(0), box_trk(2)],
+            status_rows=status_lc, detected=2, tracked=2,
+            session="sess_A", calib=CALIB, zones=ZONES_CAM, camera="cam_01")
+        r_lc = rj.joint_consume(rj.load_model_dir(d_lc),
+                                window_frames=4, step_frames=4)
+        w_lc = r_lc["windows"][0]
+        wd_lc = w_lc["window_density"]["A"]
+        check("低覆盖但分子可靠：局部资格 true、综合评分资格 false",
+              w_lc["degraded_low_coverage"] is True
+              and wd_lc["local_eligible"] is True
+              and wd_lc["scoring_eligible"] is False
+              and wd_lc["reason"] == "low_window_coverage"
+              and wd_lc["mean_per_m2"] == 0.01,   # 有效帧每帧 1 人 / 100㎡
+              str(wd_lc))
+
+        # 零有效帧窗口：密度 None 且非 0
+        status_zv = [["0", "invalid"], ["1", "invalid"],
+                     ["2", "invalid"], ["3", "invalid"]]
+        d_zv = make_model_dir(
+            Path(td) / "zv", n_frames=4,
+            dets_rows=[], tracks_rows=[],
+            status_rows=status_zv, detected=0, tracked=0)
+        r_zv = rj.joint_consume(rj.load_model_dir(d_zv, allow_defaults=False),
+                                window_frames=2, step_frames=2)
+        w_zv = [w for w in r_zv["windows"] if w["frames_valid"] == 0][0]
+        check("零有效帧窗口：window_density 为 None 非 0",
+              w_zv["window_density"] is None
+              or all(v["mean_per_m2"] is None
+                     for v in w_zv["window_density"].values()),
+              str(w_zv["window_density"]))
+
+        # 低覆盖真实真空场：密度 0.0 局部有效，综合资格 false
+        d_le = make_model_dir(
+            Path(td) / "le", n_frames=4, dets_rows=[], tracks_rows=[],
+            status_rows=status_lc, detected=0, tracked=0,
+            session="sess_A", calib=CALIB, zones=ZONES_CAM)
+        r_le = rj.joint_consume(rj.load_model_dir(d_le),
+                                window_frames=4, step_frames=4)
+        wd_le = r_le["windows"][0]["window_density"]["A"]
+        check("低覆盖真实空场：密度 0.0（真实零值），综合资格 false",
+              wd_le["mean_per_m2"] == 0.0
+              and wd_le["local_eligible"] is True
+              and wd_le["scoring_eligible"] is False,
+              str(wd_le))
+
+    # ---- 本轮 P0.3：正式 summary 声明 ----
+    def b_no_basis(td):
+        d = make_model_dir(td / "m", dets_rows=[box_det(0)],
+                           tracks_rows=[box_trk(0)],
+                           status_rows=ok_status, detected=1, tracked=1)
+        (d / "run_summary.json").write_text(json.dumps(
+            {"fps": FPS, "n_frames": 4, "video": {"path": "s"},
+             "camera_binding": "unbound", "detected_persons": 1,
+             "tracked_persons": 1, "image_width": 100,
+             "image_height": 100,
+             "coordinate_system": "image_px_top_left_y_down"}),
+            encoding="utf-8")
+        return rj.load_model_dir(d)
+    expect_reject("正式 summary 缺 timestamp_basis 拒绝", b_no_basis,
+                  "timestamp_basis")
+
+    def b_acq_basis(td):
+        d = make_model_dir(td / "m", dets_rows=[box_det(0)],
+                           tracks_rows=[box_trk(0)],
+                           status_rows=ok_status, detected=1, tracked=1,
+                           summary_extra={"timestamp_basis": "acquisition"})
+        return rj.load_model_dir(d)
+    expect_reject("acquisition 时间基不属本轮正式范围拒绝", b_acq_basis,
+                  "acquisition")
+
+    # 缺登记值（显式兼容模式）：不得声称完成正式登记对账
+    with tempfile.TemporaryDirectory() as td:
+        d_nc = make_model_dir(Path(td) / "nc", dets_rows=[box_det(0)],
+                              tracks_rows=[box_trk(0)],
+                              status_rows=None, detected=None, tracked=None)
+        r_nc = rj.joint_consume(rj.load_model_dir(d_nc, allow_defaults=True))
+        check("缺登记值：reconciles=None 不声称完成对账",
+              r_nc["det_reconciliation"]["reconciles"] is None
+              and r_nc["track_reconciliation"]["reconciles"] is None
+              and r_nc["det_reconciliation"]
+              ["zones_plus_outside_equals_global"] is True,
+              str(r_nc["det_reconciliation"]))
 
     print()
     if FAILS:

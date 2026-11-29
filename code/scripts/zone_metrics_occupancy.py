@@ -136,14 +136,17 @@ def window_density(density, valid_frames):
     base = {"mean_per_m2": None, "peak_per_m2": None,
             "degraded_lower_bound": False, "scoring_eligible": False,
             "reason": reason}
-    if not vf or density.get("area_m2") is None \
+    if not vf:
+        return base
+    # 计算使用未提前舍入的正有限面积（复审 P0.2），展示层才舍入
+    area = density.get("area_m2_unrounded")
+    if area is None or not math.isfinite(area) or area <= 0 \
             or density.get("reliable_frame_counts") is None:
         return base
     elig = density["reliable_frame_counts"]
     asg = density.get("assigned_frame_counts") or {}
     w_elig = sum(elig.get(str(f), 0) for f in vf)
     w_asg = sum(asg.get(str(f), 0) for f in vf)
-    area = density["area_m2"]
     if w_asg > 0 and w_elig == 0:
         base["reason"] = "numerator_insufficient"
         return base
@@ -157,6 +160,21 @@ def window_density(density, valid_frames):
     if base["degraded_lower_bound"]:
         base["reason"] = "partial_exclusion_lower_bound"
     return base
+
+
+def apply_window_scoring_gate(wd, valid_frame_coverage, coverage_min):
+    """综合窗口评分资格门控（复审 P0.2）：区分密度**局部可靠资格**
+    （local_eligible，仅密度自身门控）与**综合窗口评分资格**
+    （scoring_eligible，叠加窗口级低覆盖门控）。低覆盖窗口不得仅凭
+    密度局部资格进入 CSI（M4 综合门控前的 M1 侧语义防冲突）。
+    """
+    wd = dict(wd)
+    wd["local_eligible"] = wd["scoring_eligible"]
+    if wd["local_eligible"] and valid_frame_coverage is not None \
+            and valid_frame_coverage < coverage_min:
+        wd["scoring_eligible"] = False
+        wd["reason"] = "low_window_coverage"
+    return wd
 
 
 # ---------------------------------------------------------------- 主计算
@@ -340,7 +358,11 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                 if wmax < _EPS or near_zero or sign_flip:
                     ok = False
             if ok:
-                area_m2_raw[z.name] = zm.polygon_area(pts)
+                _a = zm.polygon_area(pts)
+                if not math.isfinite(_a) or _a <= 0:
+                    ok = False    # 正有限面积校验：退化/非有限面积不可用
+            if ok:
+                area_m2_raw[z.name] = _a
                 ground_polys[z.name] = pts
             else:
                 quality["roi_projection_singular"].append(z.name)
@@ -422,6 +444,7 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                "scoring_eligible": False,
                "area_m2": round(area_m2_raw[z.name], 6)
                if z.name in area_m2_raw else None,
+               "area_m2_unrounded": area_m2_raw.get(z.name),
                "mean_per_m2": None, "peak_per_m2": None,
                "reliable_frame_counts": None,
                "assigned_frame_counts": None,
@@ -547,6 +570,8 @@ def compute_occupancy(dets, zones, fps, n_frames=None, frame_status=None,
                                       default=0)}
                     zz["density"] = window_density(
                         zone_out[z.name]["density"], vf)
+                    zz["density"]["local_eligible"] = zz["density"][
+                        "scoring_eligible"]
                     w["zones"][z.name] = zz
             else:
                 w["valid_frame_coverage"] = 0.0
