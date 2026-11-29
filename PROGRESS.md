@@ -313,6 +313,66 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   评价方案；每模块含输入/输出/算法/文件范围/依赖/测试/验收/停工检查点，
   另设全局停工检查点 5 条。正式评分不进 main，待 PR #16 最终合并 +
   接口冻结 + 本设计审查通过后于 `rq2/csi-impl-v1` 实施。
+  2026-11-28 PR #18 复审 **ADJUST WITH PARTIAL ACCEPTANCE** 整改（设计修订
+  b61408e + M1 实现 PR #19）：设计稿 v2——量纲统一 0–100（越大越需关注，
+  U>L 有限否则拒绝评分）、指标方向矩阵（逆向比例/滞留改正向，速度反向，
+  方向按场景）、四轴分离（空间类型/瓶颈属性/活动阶段外部输入禁止循环
+  定义/系统模式）、数据质量仅门控不入评分维度、关键指标非补偿与高密度
+  独立约束分治、模块顺序改 M1→M2→M4→M3→M5→M6→M7→M8、M9 效度方案
+  （按场次分组防泄漏、3–4 评估者盲评 Fleiss' Kappa、消融/阈值校准/
+  确认策略比较、阶段三初校阶段五正式验证）；M8 Web 接口草案
+  `docs/CSI本地Web接口.md`（四态表达 ok/not_evaluable/no_data/fault、
+  null 语义、候选标注，待与夏确认）。M1 限定实现（`rq2/csi-impl-v1`，
+  PR #19 待独立复审不合并）：`zone_metrics_occupancy.py`——检测层人数
+  与物理密度（load_dets 硬校验 6 负向拒绝；退化框属交付缺陷显式拒绝；
+  密度门控 physical_ok+measured+分子分母一致+GCP 校准域凸包；奇异线穿区
+  密度不可用；截断/不可映射分子排除留痕；无 GT 检测覆盖率 N/A），8 手算
+  用例 + 6 负向 + 新增 CI job；全量回归通过，d08 真实 v1.2 样本复算与
+  §4.7.2 登记值逐模型全等。M2–M7 等待方法设计复审，未启动。
+  2026-11-29 PR #18 限定文档 8 条收尾完成并 squash 合并 main（merge SHA
+  `fe720efc`；八评分域 D1–D8 唯一标量、适用性按空间类型+活动阶段并签、
+  三机制分治、打断重累计+冻结恢复仅独立候选实验、null 等级+历史过期、
+  c04 窗口/单指标两情形、数量差不解释为真实人数低估率）。PR #19 M1
+  复审 **ADJUST WITH PARTIAL ACCEPTANCE** 定向整改（commit `8288cd3` + 合并
+  main `b6da60b`，**保持 HOLD 不合并**，待独立复审）——P0.1 密度有效域保守
+  规则：区域地面多边形全部顶点须落于 GCP 校准域凸包内否则该区域密度
+  None（reason roi_extends_beyond_calibration_domain），截断框落脚点一律
+  按 unreliable 排除分子，全排除→numerator_insufficient 降级（非真实空场），
+  case_occ_07 反例保留修正 + 新增 case_occ_09 全排除非空场；P0.2 正式输入
+  严格校验 `rq2_input_validation.py`（frame_status 覆盖/重复/越界、无效帧
+  残留、conf∈[0,1]、ts 固定帧率时间基、逐帧+summary 对账、相机/分辨率/
+  坐标系/会话一致性，历史兼容须 --allow-defaults 显式启用）；P0.3 轻量
+  联合消费 `rq2_joint_consume.py`（同目录 dets+tracks+frame_status+
+  run_summary+zones+calib，复用三模块不改已验收语义，输出同窗双源人数/
+  窗口两套统计/对齐动态窗口检测密度/逐帧 0/None+覆盖/比值分母 0→None/
+  区域区外全局登记对账/低覆盖降级参数化）；P0.4 新增 joint validation
+  自动化测试（同窗 6det/4trk 手算 0.666667、残留/缺失重复状态/越界帧/
+  非法 conf/错 ts/会话不匹配/标定域/低覆盖/窗口密度/真实空场/跨文件对账
+  等反例）+ CI job `rq2-joint-validation`。三模型 v1.2 真实样本按修正后代码
+  复算：比值 0.724759/0.794736/0.773564 与登记逐模型全等、区域+区外合计=
+  登记 detected、reconciles=True、1313 帧 5 窗口、窗口密度 None（未标定）、
+  roi_version a1bcd629efbf；v0.2 十四例、v1 四十八例、动态二十三例
+  （含 S1–S5）、occupancy 九正六负、契约十八例、joint validation、匹配、
+  compare32 合并后全量本地回归通过（12 CI job 保留，合并 main 的
+  PROGRESS 与 CI 冲突已双方保留）。M2/M4 仅可提前设计配置规则表，
+  M3–M7 不放行；真实标定实测误差待与陈确认，检测覆盖率待 P1–P6。
+  2026-11-29 晚 PR #19 二轮限定整改（main 同步至 f2adf98）：P0.1
+  raw_calib/effective_calib 严格区分——标定阻断时计算模块实际禁用物理
+  标定（effective valid=False 携带阻断原因），非仅记录 applicable=false；
+  隔离反例（正对照全合法有实际密度 0.01 与物理速度 10.0 m/s；仅改
+  session/仅移除 session 绑定 → 密度与轨迹物理速度均 None、图像人数
+  不变、阻断原因明确、raw 指纹版本保留）。P0.2 窗口密度资格分层
+  `local_eligible`（密度局部）vs `scoring_eligible`（综合，叠加低覆盖
+  门控，低覆盖不得仅凭局部资格进入 CSI）；面积用未舍入正有限值计算、
+  展示才舍入（area_m2_unrounded）；新反例：低覆盖分子可靠/低覆盖真空场/
+  零有效帧窗口。P0.3 正式 summary 校验：timestamp_basis 必须声明
+  frame_index_over_fps（缺失/acquisition 不属本轮正式范围）、camera_binding
+  词表、必需计数 detected/tracked（缺登记值 reconciles=None 不声称完成
+  正式对账）；轨迹层对账显式校验 区域和+outside=global=登记。P1 证据链
+  分范围（model_subdir/shared/zones_override/全 manifest），字节级与 LF
+  归一化一致数分列；复算入口禁止默认覆盖既有证据（--force 显式）。
+  三模型复算 v3：比值与双层对账全等，model 5 项+shared 15 项字节级一致、
+  4 项 CRLF 检出差异（LF 一致）、0 内容不符。全量回归通过（12 CI job）。
 
 ## 三、已完成的前置工作（摘要）
 

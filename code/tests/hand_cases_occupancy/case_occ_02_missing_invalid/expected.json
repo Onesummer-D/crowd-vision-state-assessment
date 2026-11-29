@@ -1,0 +1,9 @@
+{
+ "zones": {"A": {"det_persons": 4, "frames_with_det": 4,
+                   "occupancy": {"mean_per_frame_valid": 1.0, "peak": 1,
+                                  "valid_frame_coverage": 0.666667,
+                                  "frames_valid": 4, "frames_missing": 1,
+                                  "frames_invalid": 1}}},
+ "global": {"det_persons": 4, "zone_sum": 4, "reconciles": true},
+ "valid_frame_coverage": 0.666667
+}

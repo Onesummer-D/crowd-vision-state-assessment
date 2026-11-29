@@ -1,0 +1,36 @@
+{
+ "zones": {
+  "A": {
+   "det_persons": 1,
+   "density": {
+    "physical_ok": true,
+    "area_m2": 0.006667,
+    "mean_per_m2": 150.0,
+    "peak_per_m2": 150.0,
+    "excluded_from_numerator": 0,
+    "exclusion_reasons": {},
+    "domain_available": true
+   }
+  },
+  "B": {
+   "det_persons": 1,
+   "density": {
+    "physical_ok": false,
+    "area_m2": null,
+    "mean_per_m2": null,
+    "peak_per_m2": null,
+    "excluded_from_numerator": 0,
+    "exclusion_reasons": {},
+    "domain_available": true
+   }
+  }
+ },
+ "quality": {
+  "roi_projection_singular": [
+   "B"
+  ]
+ },
+ "global": {
+  "reconciles": true
+ }
+}

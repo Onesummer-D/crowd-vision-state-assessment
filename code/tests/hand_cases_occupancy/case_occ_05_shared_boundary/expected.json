@@ -1,0 +1,8 @@
+{
+ "zones": {
+  "west": {"det_persons": 2, "occupancy": {"mean_per_frame_valid": 2.0, "peak": 2}},
+  "east": {"det_persons": 1, "occupancy": {"mean_per_frame_valid": 1.0, "peak": 1}}
+ },
+ "outside": {"det_persons": 1},
+ "global": {"det_persons": 4, "zone_sum": 3, "reconciles": true}
+}
