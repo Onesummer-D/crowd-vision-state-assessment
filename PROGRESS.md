@@ -329,6 +329,33 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   密度不可用；截断/不可映射分子排除留痕；无 GT 检测覆盖率 N/A），8 手算
   用例 + 6 负向 + 新增 CI job；全量回归通过，d08 真实 v1.2 样本复算与
   §4.7.2 登记值逐模型全等。M2–M7 等待方法设计复审，未启动。
+  2026-11-29 PR #18 限定文档 8 条收尾完成并 squash 合并 main（merge SHA
+  `fe720efc`；八评分域 D1–D8 唯一标量、适用性按空间类型+活动阶段并签、
+  三机制分治、打断重累计+冻结恢复仅独立候选实验、null 等级+历史过期、
+  c04 窗口/单指标两情形、数量差不解释为真实人数低估率）。PR #19 M1
+  复审 **ADJUST WITH PARTIAL ACCEPTANCE** 定向整改（commit `8288cd3` + 合并
+  main `b6da60b`，**保持 HOLD 不合并**，待独立复审）——P0.1 密度有效域保守
+  规则：区域地面多边形全部顶点须落于 GCP 校准域凸包内否则该区域密度
+  None（reason roi_extends_beyond_calibration_domain），截断框落脚点一律
+  按 unreliable 排除分子，全排除→numerator_insufficient 降级（非真实空场），
+  case_occ_07 反例保留修正 + 新增 case_occ_09 全排除非空场；P0.2 正式输入
+  严格校验 `rq2_input_validation.py`（frame_status 覆盖/重复/越界、无效帧
+  残留、conf∈[0,1]、ts 固定帧率时间基、逐帧+summary 对账、相机/分辨率/
+  坐标系/会话一致性，历史兼容须 --allow-defaults 显式启用）；P0.3 轻量
+  联合消费 `rq2_joint_consume.py`（同目录 dets+tracks+frame_status+
+  run_summary+zones+calib，复用三模块不改已验收语义，输出同窗双源人数/
+  窗口两套统计/对齐动态窗口检测密度/逐帧 0/None+覆盖/比值分母 0→None/
+  区域区外全局登记对账/低覆盖降级参数化）；P0.4 新增 joint validation
+  自动化测试（同窗 6det/4trk 手算 0.666667、残留/缺失重复状态/越界帧/
+  非法 conf/错 ts/会话不匹配/标定域/低覆盖/窗口密度/真实空场/跨文件对账
+  等反例）+ CI job `rq2-joint-validation`。三模型 v1.2 真实样本按修正后代码
+  复算：比值 0.724759/0.794736/0.773564 与登记逐模型全等、区域+区外合计=
+  登记 detected、reconciles=True、1313 帧 5 窗口、窗口密度 None（未标定）、
+  roi_version a1bcd629efbf；v0.2 十四例、v1 四十八例、动态二十三例
+  （含 S1–S5）、occupancy 九正六负、契约十八例、joint validation、匹配、
+  compare32 合并后全量本地回归通过（12 CI job 保留，合并 main 的
+  PROGRESS 与 CI 冲突已双方保留）。M2/M4 仅可提前设计配置规则表，
+  M3–M7 不放行；真实标定实测误差待与陈确认，检测覆盖率待 P1–P6。
 
 ## 三、已完成的前置工作（摘要）
 
