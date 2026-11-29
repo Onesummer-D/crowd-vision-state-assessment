@@ -1,0 +1,67 @@
+{
+ "fps": 30.00738186164609,
+ "n_frames": 1313,
+ "video": "D:\\Onesummer_D\\Learning\\Competitons\\DaChuang\\data\\raw\\baseline_video_sample04.mp4",
+ "session_id": "sess_sample04_20260913",
+ "detected_persons": 5715,
+ "tracked_persons": 4142,
+ "source_id": "src_sample04_firefestival",
+ "camera_id": null,
+ "camera_binding": "unbound",
+ "timestamp_basis": "frame_index_over_fps",
+ "fps_source": "video_metadata",
+ "unassigned_dets": 1573,
+ "track_obs_to_det_ratio": 0.724759,
+ "ratio_semantics": "quantity_ratio（轨迹观测/检出数量比）；未经关联索引验证，不宣称实际关联覆盖率",
+ "model": "B0",
+ "run_version": "rq3_video_eval v1.2.0",
+ "contract": "RQ2-RQ3 轨迹数据接口契约 v1.2",
+ "image_width": 3840,
+ "image_height": 2160,
+ "coordinate_system": "image_px_top_left_y_down",
+ "weights": "weights\\yolov8n.pt",
+ "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+ "video_sha256": "08ce59bd6eadded491e0a6c25e77efa9c2ab4588f5bac66dd99ee87594c8db03",
+ "video_expected_frames": 1313,
+ "decoded_frames": 1313,
+ "frames_processed": 1313,
+ "missing_frames": 0,
+ "infer_fail_frames": 0,
+ "hook_missed_frames": 0,
+ "zero_det_frames": 145,
+ "eof_tail_read_attempts": 1,
+ "max_frames_arg": 0,
+ "det_hook_frames": 1313,
+ "dets_source": "BYTETracker.update input (post-NMS, pre-track)",
+ "dropped_track_rows": {
+  "unassigned_id": 130
+ },
+ "n_tracks": 245,
+ "n_short_lived_tracks_lt15": 140,
+ "track_break_gaps_gt1": 873,
+ "id_switch_candidates": [],
+ "processing": {
+  "tracker": "bytetrack.yaml",
+  "imgsz": 1280,
+  "conf": 0.25,
+  "nms_iou": 0.7,
+  "max_det": 300,
+  "classes_filter": [
+   0
+  ]
+ },
+ "infer_ms_per_frame_mean": 37.14,
+ "ground_truth": {
+  "status": "UNAVAILABLE",
+  "mae": "N/A",
+  "note": "P0 火把节视频人工计数已正式取消（2026-11-28 统筹复审裁定）；后续定量评价采用受控采集数据"
+ },
+ "calibration": {
+  "calibrated": false,
+  "calibration_id": null,
+  "note": "未标定：无实测标定（calibration_id=null）；物理面积/密度/绝对速度不可用；本交付物不含任何虚构标定参数，正式标定到位前禁止填充。"
+ },
+ "data_source": "baseline_video_sample04.mp4：项目组自采（2026-09-13 火把节场景），3840x2160 @ 30.00738186164609fps，1313 帧；历史固定视频（评审基线）",
+ "authorization": "已获授权；仅限本地推理，不得提交任何外部 AI 服务（授权红线）。轨迹衍生数据经负责人确认允许团队仓库共享（2026-11-28 裁定）。",
+ "disclaimer": "x/y 为原图像素坐标（左上原点、y 向下）；dets 层含未分配身份检出，tracks 层仅有效身份（track_id≥1）；帧质量以 frame_status 为准，missing/invalid 帧计数为空值（非真实零值）；轨迹数/断裂/疑似ID切换为启发式候选，非 MOT 指标；track_det_count_ratio 为数量比语义；未标定，物理尺度指标不可用；GT=UNAVAILABLE，MAE=N/A。"
+}
