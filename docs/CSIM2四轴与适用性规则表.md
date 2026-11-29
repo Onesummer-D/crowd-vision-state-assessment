@@ -1,9 +1,9 @@
-# CSI M2 四轴配置与指标适用性规则表（设计稿 v2，2026-11-29）
+# CSI M2 四轴配置与指标适用性规则表（设计稿 v3，2026-11-30 终审统一）
 
-状态：**规则表设计 v2**（按本轮复审 §二修订）。M2 实际模块实现等待
-M1 验收及规则表复审。候选阈值与参考界全部参数化，正式值未冻结。
-申报书公式与逐指标方向会签在 M3 编码前完成；方向未会签确认的指标
-暂不评分。
+状态：**规则表设计 v3**（按 2026-11-30 终审裁定 §三统一）。M2 实际模块
+实现等待两 PR 合并后按放行建立 rq2/csi-m2-m4-v1 分支实施。候选阈值与
+参考界全部参数化，正式值未冻结。申报书公式与逐指标方向会签在 M3 编码
+前完成；方向未会签确认的指标暂不评分；D8 拓扑会签前 diagnostic_only。
 
 依据：`docs/RQ2第三批CSI工程拆分.md` 〇.2/〇.2a/〇.3。
 
@@ -16,8 +16,17 @@ M1 验收及规则表复审。候选阈值与参考界全部参数化，正式�
 | 活动阶段 `activity_phase` | `entry` / `live` / `exit` | **外部排期或人工标注**输入 | 禁止由待判断的拥挤程度循环定义；缺失 → 按阶段定方向的指标 missing（direction 未就绪），不静默采用默认方向 |
 | 系统模式 `mode` | `debug` / `formal` | 运行配置 | debug 允许 synthetic 标定与重叠调试 ROI；formal 禁止 |
 
-**非法四轴配置 → `config_invalid`，该区域本窗口整体 unavailable**，
-不输出任何分值（不得以单指标 not_applicable 规避整体门控）。
+**主方向 `main_directions` 属于额外配置，不是第五轴**；仅 corridor 的
+D6 消费，随配置版本管理（见 §四）。
+
+**区域用途 `region_purpose`**（entry 阶段 D3/D7 判断依据）：外部配置，
+取值候选 `waiting`（等候/集结）/ `circulation`（通行）；缺失时 entry
+阶段 D3/D7 记 missing（`region_purpose_unconfigured`），不静默默认；
+live/exit 阶段不消费该配置。
+
+**非法四轴配置（含区域用途/主方向取值越出词表）→ `config_invalid`，
+该区域本窗口整体 fault→unavailable**（非法输入按 M4 优先级 A 拒绝，
+不输出任何分值；不得以单指标 not_applicable 规避整体门控）。
 
 ## 二、八个候选评分域：唯一标量与单位
 
@@ -47,7 +56,7 @@ D3 域内合成规则（候选）：N_stag 与 growth_per_s 各自 INMV 归一�
 | D5 方向集中度 | 适用 | 适用 | 有 | 瓶颈处高集中可能为有序排队（非风险），开放区对冲流为风险——与场景联动不单维度判读；阶段未定 → D5 missing |
 | D6 逆向比例 | **结构不适用**（唯一 not_applicable 情形） | 适用（关键） | 无 | corridor 缺主方向 → **missing（main_direction_unconfigured，触发配置门控），不算结构不适用** |
 | D7 停留 | 适用 | 适用 | 部分 | 同 D3 区域用途判断规则，不一律排除 |
-| D8 趋势 | 适用 | 适用 | 无 | 继承母指标适用性；母指标 missing → D8 同态 |
+| D8 趋势 | 适用（diagnostic_only） | 适用（diagnostic_only） | 无 | 继承母指标适用性；母指标 missing → D8 诊断同态不可用；**拓扑会签前不入评分分母** |
 
 **not_applicable 仅限真实结构不适用**（如非 corridor 的 D6）。
 配置未就绪（缺主方向、方向未会签、阶段缺失）与指标缺失一律按
@@ -79,20 +88,24 @@ not_applicable 规避。
 | D5 | 一般 | 样本不足 → missing |
 | D6 | 关键（corridor） | 非 corridor → not_applicable（结构）；corridor 缺主方向 → missing（门控） |
 | D7 | 一般 | 可靠口径缺失 → missing |
-| D8 | 一般 | coverage_gated → missing |
+| D8 | **diagnostic_only**（拓扑会签前不入评分分母） | coverage_gated → 诊断不可用 |
 
-## 六、D8 定位与避免重复计权
+## 六、D8 定位（终审：拓扑会签前 diagnostic_only）
 
-D8 **优先按"母域解释/修正成分"方案设计**：趋势只作为其母指标域的
-修正成分参与该域合成，不作为独立第九域与母指标重复计权；该定位
-**待负责人依据申报书会签确认，不擅自改变正式评分域数量**（会签前
-候选评分域数量维持 8）。
+D8 变化趋势拓扑**待负责人依据申报书会签**。会签完成前：
 
-1. D3（滞留增长）与 D7（停留时长）不得双重计权：D3 用人数与增长率，
-   D7 用时长中位；
-2. D8 仅修正其母域，母域已计入的原始量不得在 D8 再次计权；
-3. 同一数据源原始量（如 tracks 速度）不得在多个域重复作为独立标量
-   （速度只入 D4）。
+1. D8 仅作为**解释/诊断成分**输出，**不同时参与独立计权与母域合成**；
+2. 正式候选评分集合为 **D1–D7**；合成测试允许使用 D1–D7 候选集合及
+   D8 `diagnostic_only` 配置，须明确标注"非正式方法决定"；
+3. **未完成拓扑会签前不得输出正式 CSI**；
+4. D3 的分别归一化与域内合成属 M3 范围，在 M3 实施；M2/M4 只检查
+   D3 成分输入及质量；
+5. 防重复计权原则（会签后仍适用）：D3 用人数与增长率、D7 用时长中位，
+   不得双重计权；同一数据源原始量（如 tracks 速度）不得在多个域重复
+   作为独立标量（速度只入 D4）。
+
+会签后的 D8 最终形态（独立第九域 / 母域修正成分 / 其他）由负责人在
+会签中确定，规则表不作预设。
 
 ## 七、D5/D6 输入条件补充
 
@@ -105,19 +118,23 @@ D8 **优先按"母域解释/修正成分"方案设计**：趋势只作为其母�
 
 ## 八、决策用例（v2，实现后转为回归用例）
 
-1. **正常**：open 区 live 阶段，八域输入齐全 → 适用集含 D1–D5/D7/D8
-   （D6 结构不适用 not_applicable，不入分母）→ computable；
+1. **正常**：open 区 live 阶段，输入齐全 → 适用评分集 D1–D5/D7
+   （D6 非 corridor 结构不适用 not_applicable，不入分母；D8
+   diagnostic_only 不入分母）→ 交 M4 按优先级判定输出态；
 2. **关键主方向缺失**：corridor 未配置主方向 → D6 missing +
-   配置门控记录（main_direction_unconfigured），整体按 M4 优先级
-   B/C 判定，不得静默剔除 D6 后出分；
+   配置门控记录（main_direction_unconfigured）；D6 在单向 corridor
+   场景为关键域 → 按 M4 优先级 B 判 unavailable，不得静默剔除 D6
+   后出分；
 3. **方向未会签**：exit 阶段 D2 重标未会签 → D2 missing
    （direction_pending_signoff）；
 4. **阶段缺失**：activity_phase 缺失 → D2/D4/D5 missing（方向未就绪），
    D1/D3/D7 不受影响；
 5. **四轴非法**：activity_phase 取值非法 → 该区域整体 unavailable
    （config_invalid）；
-6. **entry 区域用途区分**：集结区 entry 滞留适用；通行区 entry 滞留
-   按诊断口径（不参与正式评分，登记原因）；
+6. **entry 区域用途区分**：集结区（region_purpose=waiting）entry 滞留
+   适用；通行区（region_purpose=circulation）entry 滞留按诊断口径
+   （不参与正式评分，登记原因）；region_purpose 缺失 → D3/D7 missing
+   （region_purpose_unconfigured）；
 7. **bottleneck 未确认**：D3 保持关键性，输出标注 bottleneck_unconfirmed；
 8. **corridor 完整**：corridor + 主方向已配置（版本传入动态计算）+
    live 阶段 → D6 适用且关键。
