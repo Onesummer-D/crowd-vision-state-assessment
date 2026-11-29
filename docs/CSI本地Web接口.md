@@ -62,14 +62,19 @@
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
   "window_id": {"index": 12, "frame_start": 120, "frame_end": 419,
-                 "start_ts": 4.0, "end_ts": 13.97},
+                 "start_ts": 4.0, "end_ts": 13.97,
+                 "last_valid_frame": 419, "last_valid_ts": 13.97},
   "time_basis": "video_relative",
   "generated_at": 1764348800,
-  "csi": {"value": 60.0, "candidate": true,
+  "csi": {"value": 63.22, "candidate": true,
           "scheme": "equal_weight",
           "participating_dims": ["density", "dwell", "trend"],
-          "weights": {"density": 1, "dwell": 1, "trend": 1,
-                       "note": "等权：各维度权重 1/N，CSI = 参与维度 INMV 算术平均"},
+          "weights": {"density": 0.333333, "dwell": 0.333333,
+                       "trend": 0.333333},
+          "weight_note": "等权 1/N（N=3），各维度权重 1/3，此处展示六位"
+                          "小数；CSI=Σ(weight_i × INMV_i)",
+          "rounding": "INMV 统一四舍五入保留 2 位小数；CSI 为参与维度"
+                       "INMV（已舍入）加权平均后再舍入 2 位",
           "constraint_flags": {"key_metric_noncompensation": true,
                                   "high_density_independent": false}},
   "level": {"candidate_state": "caution",
@@ -78,7 +83,7 @@
   "metrics": [
     {"dim": "density", "source": "dets",
      "raw": {"mean_per_m2": 1.85, "unit": "person/m2"},
-     "inmv": 92.0, "direction": "forward", "state": "valid",
+     "inmv": 91.67, "direction": "forward", "state": "valid",
      "normalization": {"L": 0.2, "U": 2.0, "saturated": false,
                         "basis": "candidate_P10_P90"}},
     {"dim": "dwell", "source": "tracks",
@@ -88,9 +93,14 @@
                         "basis": "candidate_P10_P90"}},
     {"dim": "trend", "source": "tracks",
      "raw": {"slope_per_min": 0.4, "unit": "person/min"},
-     "inmv": 38.0, "direction": "forward", "state": "valid",
+     "inmv": 48.0, "direction": "forward", "state": "valid",
      "normalization": {"L": -2.0, "U": 3.0, "saturated": false,
-                        "basis": "candidate_P10_P90"}}
+                        "basis": "candidate_P10_P90"}},
+    {"dim": "speed", "source": "tracks",
+     "raw": {"median_mps": 1.3, "unit": "m/s"},
+     "inmv": null, "direction": "reverse", "state": "not_applicable",
+     "not_applicable_reason": {"layer": "applicability",
+        "detail": "corridor_phase_speed_threshold_pending_signoff"}}
   ],
   "quality": {"usable": true, "valid_frame_coverage": 0.97,
               "det_coverage": "N/A", "track_obs_to_det_ratio": 0.802,
@@ -104,10 +114,16 @@
 }
 ```
 
-手算复核：参与维度 = metrics 列表 = [density, dwell, trend]，
-CSI = (92.0 + 50.0 + 38.0) / 3 = 60.0，与 `csi.value` 一致；
+手算复核：INMV 统一保留 2 位小数——density=(1.85−0.2)/(2.0−0.2)×100
+=91.67，dwell=(240−60)/(420−60)×100=50.00，trend=(0.4−(−2))/(3−(−2))×100
+=48.00；等权 1/3 下 CSI=(91.67+50.00+48.00)/3=63.2233…→**63.22**，与
+`csi.value` 一致。`participating_dims` 为有效参与子集 [density, dwell,
+trend]；`metrics` 同时保留未参与项（speed 为 not_applicable 及原因），
+不参与分子分母。示例场景自洽声明：east_corridor 为 corridor、live
+阶段、主方向已配置；speed 因 corridor 阶段速度下限未会签而
+not_applicable（`direction_pending_signoff` 类原因），不参与评分。
 `level.candidate_state` 为人群状态候选（caution），与 `status: "ok"`
-（数据/系统状态）分离表达。
+（计算/数据状态正常）分离表达、互不推断。
 
 ### 示例 B：标定无效窗口（not_evaluable，CSI 与 level 为 null）
 
@@ -123,7 +139,8 @@ CSI = (92.0 + 50.0 + 38.0) / 3 = 60.0，与 `csi.value` 一致；
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
   "window_id": {"index": 13, "frame_start": 420, "frame_end": 719,
-                 "start_ts": 14.0, "end_ts": 23.96},
+                 "start_ts": 14.0, "end_ts": 23.96,
+                 "last_valid_frame": 719, "last_valid_ts": 23.96},
   "time_basis": "video_relative",
   "generated_at": 1764348810,
   "not_evaluable_reason": {"layer": "quality",
@@ -137,10 +154,10 @@ CSI = (92.0 + 50.0 + 38.0) / 3 = 60.0，与 `csi.value` 一致；
      "missing_reason": {"layer": "quality",
                          "detail": "calibration_invalid: no_calibration"}},
     {"dim": "speed", "source": "tracks",
-     "raw": {"median_mps": 1.1, "unit": "m/s"},
-     "inmv": null, "direction": "reverse", "state": "degraded",
-     "degraded_reason": {"layer": "binding",
-                          "detail": "physical_speed_unavailable_without_calibration"}}
+     "raw": {"median_mps": null, "unit": "m/s"},
+     "inmv": null, "direction": "reverse", "state": "missing",
+     "missing_reason": {"layer": "quality",
+        "detail": "calibration_invalid: absolute_speed_unavailable"}}
   ],
   "quality": {"usable": false, "valid_frame_coverage": 0.95,
               "det_coverage": "N/A", "track_obs_to_det_ratio": 0.79,
@@ -155,19 +172,29 @@ CSI = (92.0 + 50.0 + 38.0) / 3 = 60.0，与 `csi.value` 一致；
 ```
 
 要点：标定无效时**不得出现**有效物理密度（density 的 raw/inmv 为
-null、state=missing）与正式 CSI（`csi: null`）；可靠人数与趋势仍按
-质量面板如实给出；`level: null`（人群状态不可评估），与
+null、state=missing）与正式 CSI（`csi: null`）；绝对速度同样不可用
+（raw/inmv 为 null），**禁止以像素速度或估计值冒充**；可靠人数与趋势仍
+按质量面板如实给出；`level: null`（人群状态不可评估），与
 `status: "not_evaluable"`（数据/系统状态）分离。
 
 ### 字段约定
 
 - 空值语义：`null` 一律表示"不可评估/不适用/未确认"三者之一，必须在
-  相邻字段给出原因（`missing_reason` / `degraded_reason` /
+  相邻字段给出原因（`missing_reason` / `not_applicable_reason` /
   `not_evaluable_reason` / `quality.calibration.reason` /
   `device_fault`）；**禁止用 0 或 -1 表达缺失**；
-- `csi.participating_dims` 必须与 `metrics[].dim` 列表**完全一致**
-  （等权方案下 CSI = 参与维度 INMV 算术平均）；`csi: null` 时
-  `participating_dims` 不存在；
+- `csi.participating_dims` 为**有效参与子集**（valid 且适用的维度），
+  `metrics` 保留全部维度项（含 missing / not_applicable 及原因），
+  不参与分子分母；`csi: null` 时 `participating_dims` 不存在；
+- INMV 统一四舍五入保留 2 位小数；CSI 由参与维度 INMV（已舍入）按
+  `weights` 加权平均后再舍入 2 位；`weight_note` 记录等权 1/N 语义，
+  与 `weights` 数值分离；
+- `status` 仅表示**计算或数据状态正常与否**（ok / not_evaluable /
+  no_data / fault），**不表示人群状态**；人群状态一律由 `level` 表达；
+- `window_id` 含窗口边界（frame_start/frame_end 与 start_ts/end_ts）、
+  **末次有效观测**（last_valid_frame/last_valid_ts：窗口内最后一个
+  有效帧，可与 frame_end 不同）与窗口序号；`generated_at` 为结果
+  生成时刻（Unix）；
 - `metrics[].raw`：原始值带单位；`inmv`：0–100 或 null；`state` 四值
   （not_applicable/valid/degraded/missing）；
 - `quality.det_coverage`：无人工 GT 时为字符串 `"N/A"`（不是 null——
@@ -182,17 +209,20 @@ null、state=missing）与正式 CSI（`csi: null`）；可靠人数与趋势仍
 | 端点 | 说明 |
 |---|---|
 | `GET /zones` | 区域列表（zone_id、类型、瓶颈属性、坐标系声明） |
-| `GET /result/latest?zone_id=` | 最新窗口结果（含 session_id、window_id；无则 no_data） |
-| `GET /result/window?zone_id=&index=` | 指定窗口结果（按 window_id.index 定位） |
-| `GET /series?zone_id=&metric=csi&from=&to=` | 历史序列（csi/level/单指标 INMV），分页 |
-| `GET /quality/latest?zone_id=` | 最新质量面板（覆盖率、标定状态、比值语义、not_evaluable 原因） |
+| `GET /result/latest?zone_id=&session_id=` | 最新窗口结果（含 zone_id、session_id、window_id 三元组；无则 no_data） |
+| `GET /result/window?zone_id=&session_id=&index=` | 指定窗口结果（按 window_id.index 定位） |
+| `GET /series?zone_id=&session_id=&metric=csi&from=&to=` | 历史序列（csi/level/单指标 INMV），分页 |
+| `GET /quality/latest?zone_id=&session_id=` | 最新质量面板（覆盖率、标定状态、比值语义、not_evaluable 原因） |
 | `GET /health` | 服务与数据目录健康；异常时 fault 结构 |
 
 - 所有结果端点的响应均携带 `session_id` / `zone_id` / `window_id`
-  三元组，历史查询按三元组过滤，禁止只按时间模糊匹配；
+  三元组，历史查询与最新结果查询**均以 session_id + zone_id 定位**
+  （session_id 必填，禁止只按时间模糊匹配跨会话取数）；
 - 错误与故障响应统一包 `{"status": "fault", "detail": ..., "at": ...}`;
-- 数据过期由前端依据 `generated_at` 与展示周期判定并标注，后端如实
-  提供 `generated_at`，不负责过期裁剪。
+- **离线回放 vs 实时过期**：离线回放模式展示全部历史窗口，不按
+  `generated_at` 裁剪；实时模式才应用数据过期判定（`generated_at`
+  超展示周期标注"数据过期"）。后端如实提供 `generated_at` 与
+  `window_id.last_valid_ts`，过期策略由前端按运行模式执行。
 
 ## 五、前端展示要求（四态 + 过期 + 质量面板）
 
