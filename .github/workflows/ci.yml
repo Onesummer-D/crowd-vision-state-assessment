@@ -56,10 +56,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: CSI M2 适用性决策用例（stdlib only，10 fixture：正常/无主方向/方向未会签/阶段缺失/四轴非法/entry区域用途×3/瓶颈未确认/主方向版本传入）
+      - name: CSI M2 适用性决策用例（stdlib only，10 fixture：正常/无主方向/方向未会签/阶段缺失/四轴非法/entry区域用途×3/瓶颈未确认/主方向版本传入 + m2-08 真实接线联调）
         run: python code/tests/test_csi_m2_applicability.py
-      - name: CSI M4 质量门控决策用例（stdlib only，14 fixture：正常/非关键缺失partial/真实空场/低覆盖/标定失配/关键主方向缺失/配置非法fault/适用集空/密度下界/有效集不足/高密度升级/并发缺失density_hint/degraded不触发/方向未会签partial + 机制2负向）
+      - name: CSI M4 质量门控决策用例（stdlib only，16 fixture：正常/非关键缺失partial/真实空场/低覆盖/标定失配/关键主方向缺失/配置非法fault/适用集空/密度下界/有效集不足/高密度升级/并发缺失density_hint/degraded不触发/方向未会签partial/资格false反例/配置未就绪反例 + 机制2负向）
         run: python code/tests/test_csi_m4_quality_gate.py
+      - name: CSI M1→M2→M4 真实接线联调（stdlib only，8 场景：实测标定移动轨迹/主方向翻转/主方向缺失/低覆盖/会话失配/无标定/样本不足/真实空场，实际调用 M1/M2/M4）
+        run: python code/tests/test_csi_m1_m2_m4_wiring.py
 
   rq2-joint-validation:
     runs-on: ubuntu-latest

@@ -6,8 +6,18 @@
 - docs/CSIM2四轴与适用性规则表.md（v3）
 - docs/CSIM4质量门控规则表.md（v3）
 - docs/CSIM2M4决策用例fixture规格.md（v1）
+
+PR #22 复审整改（P0.1/P0.2）：
+- 机制 2 候选阈值按**指标域及单位**独立配置（mech2_candidate_lines），
+  禁止用一个原始数值阈值跨密度、滞留与逆向比例；
+- coverage_min ∈ (0,1]；min_samples / min_valid_domains 为合法正整数
+  （拒绝布尔、非整数、NaN 与非法范围）；未知配置项显式拒绝；
+- 候选阈值默认关闭（None / 空表），不提前冻结正式值。
 """
 import math
+
+# ---- 规则配置版本（随配置变更留痕，进入 M2 输出与联合消费 meta）---------
+RULES_CONFIG_VERSION = "csi-rules-v3"
 
 # ---- 四轴词表（M2 v3 §一）----------------------------------------------
 ZONE_TYPES = ("open", "corridor")
@@ -20,20 +30,33 @@ REGION_PURPOSES = ("waiting", "circulation")
 SCORING_DOMAINS = ("D1", "D2", "D3", "D4", "D5", "D6", "D7")
 DIAGNOSTIC_DOMAINS = ("D8",)   # 拓扑会签前 diagnostic_only，不入评分分母
 
-# ---- 关键性（M4 v3 §五：D1 始终关键；D3 瓶颈或属性未确认时关键；
-#      D6 单向 corridor 关键；其余一般）----------------------------------
+# ---- 指标域单位（机制 2 候选阈值按域+单位独立配置）----------------------
+DOMAIN_UNITS = {
+    "D1": "人/m²",
+    "D2": "人/s（confirmed 合计）",
+    "D3": "N_stag(人) 与 growth_per_s(人/s) 成分（M4 不合成）",
+    "D4": "m/s",
+    "D5": "[0,1]",
+    "D6": "[0,1]",
+    "D7": "s",
+}
 
 # ---- 候选门控参数（全部未冻结）-----------------------------------------
 DEFAULT_PARAMS = {
-    "coverage_min": 0.8,          # 有效帧覆盖门槛
-    "min_valid_domains": 4,       # 有效集合候选最少域数
-    "min_samples": 5,             # 每指标最少有效样本数
-    "extreme_low": None,          # 机制 2 候选极端下界（待实测）
-    "extreme_high": None,         # 机制 2 候选极端上界（待实测）
-    "high_density_threshold": None,  # 机制 3 候选高密度阈值（待实测）
+    "coverage_min": 0.8,              # 有效帧覆盖门槛 ∈ (0,1]
+    "min_valid_domains": 4,           # 有效集合候选最少域数（正整数）
+    "min_samples": 5,                 # 每指标最少有效样本数（正整数）
+    # 机制 2 候选极端线：{域: {"low": None|数, "high": None|数,
+    #                         "unit": 单位串}}；默认空表 = 关闭
+    "mech2_candidate_lines": {},
+    # 机制 3 候选高密度阈值（人/m²，D1 单位固定）；None = 关闭
+    "high_density_threshold": None,
 }
 
-# 方向口径会签状态（M2 v3 §三：未会签指标记 config 未就绪，不得评分）
+_PARAM_KEYS = set(DEFAULT_PARAMS)
+
+
+# ---- 方向口径会签状态（M2 v3 §三：未会签指标记 config 未就绪，不得评分）
 DEFAULT_SIGNOFFS = {
     "D2_exit_relabel": False,        # exit 阶段通行量方向重标
     "D4_phase_speed_lower": False,   # corridor 分阶段速度下限
@@ -41,22 +64,85 @@ DEFAULT_SIGNOFFS = {
 }
 
 
+def _strict_positive_int(name, v):
+    """合法正整数：拒绝布尔、非整数、NaN/inf 与 <1（禁止静默截断）。"""
+    if isinstance(v, bool):
+        raise ValueError(f"门控参数非法：{name}={v!r}（须为正整数）")
+    if isinstance(v, int):
+        n = v
+    elif isinstance(v, float):
+        if not (math.isfinite(v) and v.is_integer()):
+            raise ValueError(
+                f"门控参数非法：{name}={v!r}（须为正整数，禁止静默截断）")
+        n = int(v)
+    else:
+        raise ValueError(f"门控参数非法：{name}={v!r}（须为正整数）")
+    if n < 1:
+        raise ValueError(f"门控参数非法：{name}={v!r}（须 ≥ 1）")
+    return n
+
+
+def _nonneg_finite(name, v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)) \
+            or not math.isfinite(v) or v < 0:
+        raise ValueError(f"门控参数非法：{name}={v!r}（须为非负有限数）")
+    return v
+
+
 def validate_params(params):
-    """门控参数结构校验：整数/浮点类型合法、阈值非负；非法 → ValueError
-    （M4 v3 §四-7：禁止静默截断，非法即拒绝）。"""
+    """门控参数结构校验（非法 → ValueError，由 M4 适配为优先级 A fault）。
+
+    - 未知配置项显式拒绝（不静默忽略）；
+    - coverage_min ∈ (0,1]；min_samples / min_valid_domains 合法正整数；
+    - 机制 2 候选线按域+单位独立配置，仅接受评分域，low < high；
+    - 机制 3 候选阈值 None 或正有限数（人/m²）。
+    """
     p = dict(DEFAULT_PARAMS)
     p.update(params or {})
-    for k in ("coverage_min", "min_samples", "min_valid_domains"):
-        v = p[k]
-        if not isinstance(v, (int, float)) or isinstance(v, bool) \
-                or not math.isfinite(v) or v < 0:
-            raise ValueError(f"门控参数非法：{k}={v!r}（须为非负有限数）")
-    for k in ("extreme_low", "extreme_high", "high_density_threshold"):
-        v = p[k]
-        if v is not None and (not isinstance(v, (int, float))
-                              or isinstance(v, bool)
-                              or not math.isfinite(v) or v < 0):
-            raise ValueError(f"门控参数非法：{k}={v!r}（须为 None 或非负有限数）")
+    unknown = set(p) - _PARAM_KEYS
+    if unknown:
+        raise ValueError(f"门控参数含未知配置项：{sorted(unknown)}")
+    cov = p["coverage_min"]
+    if isinstance(cov, bool) or not isinstance(cov, (int, float)) \
+            or not math.isfinite(cov) or not (0.0 < cov <= 1.0):
+        raise ValueError(f"门控参数非法：coverage_min={cov!r}（须在 (0,1]）")
+    p["coverage_min"] = float(cov)
+    p["min_samples"] = _strict_positive_int("min_samples", p["min_samples"])
+    p["min_valid_domains"] = _strict_positive_int(
+        "min_valid_domains", p["min_valid_domains"])
+    lines = p["mech2_candidate_lines"]
+    if lines is None:
+        lines = {}
+    if not isinstance(lines, dict):
+        raise ValueError("门控参数非法：mech2_candidate_lines 须为字典或 None")
+    norm_lines = {}
+    for d, line in lines.items():
+        if d not in SCORING_DOMAINS:
+            raise ValueError(
+                f"门控参数非法：mech2_candidate_lines 含未知域 {d!r}")
+        if not isinstance(line, dict):
+            raise ValueError(f"门控参数非法：mech2_candidate_lines[{d!r}]")
+        low, high = line.get("low"), line.get("high")
+        if low is not None:
+            low = _nonneg_finite(f"mech2_candidate_lines[{d}].low", low)
+        if high is not None:
+            high = _nonneg_finite(f"mech2_candidate_lines[{d}].high", high)
+        if low is not None and high is not None and low >= high:
+            raise ValueError(
+                f"门控参数非法：mech2_candidate_lines[{d}] 须 low < high")
+        unit = line.get("unit")
+        if not isinstance(unit, str) or not unit.strip():
+            raise ValueError(
+                f"门控参数非法：mech2_candidate_lines[{d}].unit 须为非空串")
+        norm_lines[d] = {"low": low, "high": high, "unit": unit}
+    p["mech2_candidate_lines"] = norm_lines
+    hdt = p["high_density_threshold"]
+    if hdt is not None:
+        if isinstance(hdt, bool) or not isinstance(hdt, (int, float)) \
+                or not math.isfinite(hdt) or hdt <= 0:
+            raise ValueError(
+                f"门控参数非法：high_density_threshold={hdt!r}"
+                "（须为 None 或正有限数，人/m²）")
     return p
 
 

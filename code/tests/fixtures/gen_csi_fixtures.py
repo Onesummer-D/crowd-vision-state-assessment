@@ -1,5 +1,12 @@
 # -*- coding: utf-8 -*-
-"""一次性生成 M2/M4 fixture（已由仓库内 JSON 取代，保留仅供追溯）。"""
+"""一次性生成 M2/M4 fixture（已由仓库内 JSON 取代，保留仅供追溯）。
+
+PR #22 复审整改版：m2-06c 修正（region_purpose 缺失保留适用性并标记
+config_not_ready）；M4 门控参数改 mech2_candidate_lines（按域+单位独立
+配置）+ high_density_threshold；m4-12 去掉 use_hint（gate 入口直接产出
+density_hint）；新增 m4-15（valid 但资格 false）与 m4-16（valid 但配置
+未就绪）隔离反例。共 10 个 M2 + 16 个 M4 fixture。
+"""
 import json
 from pathlib import Path
 
@@ -77,11 +84,12 @@ w(m2dir, "m2-06b", {"case_id": "m2-06b",
                  "diagnostic_only": [
                      {"domain": "D3", "reason": "entry_circulation_diagnostic"},
                      {"domain": "D7", "reason": "entry_circulation_diagnostic"}]}})
+# PR #22 复审修正：region_purpose 缺失保留适用性并标记 config_not_ready
 w(m2dir, "m2-06c", {"case_id": "m2-06c",
     "zone": dict(OPEN_LIVE, activity_phase="entry",
                  region_purpose=None),
     "signoffs": SIGNED,
-    "expected": {"applicable": ["D1", "D2", "D4", "D5"],
+    "expected": {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"],
                  "config_not_ready": [
                      {"domain": "D3", "reason": "region_purpose_unconfigured"},
                      {"domain": "D7", "reason": "region_purpose_unconfigured"}]}})
@@ -109,21 +117,37 @@ def st(status, reason=None, value=None, elig=False):
             "scoring_eligible": elig}
 
 
+def st_d3(status, reason=None, elig=False, n_stag=1.0, growth=0.1):
+    """D3 状态：M4 不合成，value 恒 None，原始成分 N_stag/growth_per_s
+    分列（PR #22 复审 P0.1）。"""
+    s = {"status": status, "reason": reason, "value": None,
+         "scoring_eligible": elig}
+    if status == "valid":
+        s["components"] = {"N_stag": n_stag, "growth_per_s": growth}
+    return s
+
+
 def all_valid(**vals):
-    return {d: st("valid", value=vals.get(d, 1.0), elig=True)
-            for d in ("D1", "D2", "D3", "D4", "D5", "D6", "D7")}
+    out = {}
+    for d in ("D1", "D2", "D3", "D4", "D5", "D6", "D7"):
+        if d == "D3":
+            out[d] = st_d3("valid", elig=True)
+        else:
+            out[d] = st("valid", value=vals.get(d, 1.0), elig=True)
+    return out
 
 
 PARAMS = {"coverage_min": 0.8, "min_valid_domains": 4, "min_samples": 5,
-          "extreme_low": None, "extreme_high": None,
-          "high_density_threshold": None}
+          "mech2_candidate_lines": {}, "high_density_threshold": None}
 HIGH = dict(PARAMS, high_density_threshold=4.0)
 
 app01 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"], "critical": ["D1"],
          "config_not_ready": []}
+V6 = ["D1", "D2", "D3", "D4", "D5", "D7"]
 w(m4dir, "m4-01", {"case_id": "m4-01", "applicability": app01,
     "indicator_states": all_valid(D1=0.5), "gating_params": PARAMS,
-    "expected": {"output_state": "computable", "n_valid": 6}})
+    "expected": {"output_state": "computable", "n_valid": 6,
+                 "valid_set": V6}})
 
 app02 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"],
          "critical": ["D1", "D3", "D6"], "config_not_ready": []}
@@ -132,6 +156,7 @@ s02["D5"] = st("missing", "insufficient_samples")
 w(m4dir, "m4-02", {"case_id": "m4-02", "applicability": app02,
     "indicator_states": s02, "gating_params": PARAMS,
     "expected": {"output_state": "partial", "n_valid": 6,
+                 "valid_set": ["D1", "D2", "D3", "D4", "D6", "D7"],
                  "missing": [{"domain": "D5",
                               "reason": "insufficient_samples"}]}})
 
@@ -140,13 +165,15 @@ s03["D4"] = st("missing", "insufficient_samples")
 s03["D5"] = st("missing", "insufficient_samples")
 w(m4dir, "m4-03", {"case_id": "m4-03", "applicability": app01,
     "indicator_states": s03, "gating_params": PARAMS,
-    "expected": {"output_state": "partial", "n_valid": 4, "d1_value": 0.0}})
+    "expected": {"output_state": "partial", "n_valid": 4, "d1_value": 0.0,
+                 "valid_set": ["D1", "D2", "D3", "D7"]}})
 
 s04 = all_valid()
 s04["D1"] = st("missing", "low_window_coverage")
 w(m4dir, "m4-04", {"case_id": "m4-04", "applicability": app01,
     "indicator_states": s04, "gating_params": PARAMS,
     "expected": {"output_state": "unavailable",
+                 "valid_set": ["D2", "D3", "D4", "D5", "D7"],
                  "missing": [{"domain": "D1",
                               "reason": "low_window_coverage"}]}})
 
@@ -155,7 +182,8 @@ s05["D1"] = st("missing", "calibration_blocked: 会话")
 s05["D4"] = st("missing", "calibration_blocked: 会话")
 w(m4dir, "m4-05", {"case_id": "m4-05", "applicability": app01,
     "indicator_states": s05, "gating_params": PARAMS,
-    "expected": {"output_state": "unavailable", "n_valid": 4}})
+    "expected": {"output_state": "unavailable", "n_valid": 4,
+                 "valid_set": ["D2", "D3", "D5", "D7"]}})
 
 app06 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"],
          "critical": ["D1", "D6"],
@@ -166,6 +194,7 @@ s06["D6"] = st("missing", None)
 w(m4dir, "m4-06", {"case_id": "m4-06", "applicability": app06,
     "indicator_states": s06, "gating_params": PARAMS,
     "expected": {"output_state": "unavailable",
+                 "valid_set": V6,
                  "missing": [{"domain": "D6",
                               "reason": "main_direction_unconfigured"}]}})
 
@@ -189,6 +218,7 @@ s09["D1"] = st("degraded", "partial_exclusion_lower_bound", 0.0075)
 w(m4dir, "m4-09", {"case_id": "m4-09", "applicability": app01,
     "indicator_states": s09, "gating_params": PARAMS,
     "expected": {"output_state": "unavailable",
+                 "valid_set": ["D2", "D3", "D4", "D5", "D7"],
                  "degraded": [{"domain": "D1",
                                "reason": "partial_exclusion_lower_bound"}]}})
 
@@ -198,28 +228,32 @@ for d in ("D4", "D5", "D7"):
 w(m4dir, "m4-10", {"case_id": "m4-10", "applicability": app01,
     "indicator_states": s10, "gating_params": PARAMS,
     "expected": {"output_state": "unavailable", "n_valid": 3,
+                 "valid_set": ["D1", "D2", "D3"],
                  "reason": "insufficient_valid_domains"}})
 
 s11 = all_valid(D1=5.0)
 w(m4dir, "m4-11", {"case_id": "m4-11", "applicability": app01,
     "indicator_states": s11, "gating_params": HIGH,
-    "expected": {"output_state": "computable",
-                 "mech3_fired": True, "csi_null": True}})
+    "expected": {"output_state": "computable", "mech3_fired": True,
+                 "valid_set": V6, "csi_null": True}})
 
 app12 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"],
          "critical": ["D1", "D3"], "config_not_ready": []}
 s12 = all_valid(D1=5.0)
-s12["D3"] = st("missing", "tracks_insufficient")
+s12["D3"] = st_d3("missing", "tracks_insufficient")
+# PR #22 复审：正式 gate 入口直接产出 density_hint（不再经 helper）
 w(m4dir, "m4-12", {"case_id": "m4-12", "applicability": app12,
-    "indicator_states": s12, "gating_params": HIGH, "use_hint": True,
+    "indicator_states": s12, "gating_params": HIGH,
     "expected": {"output_state": "unavailable", "mech3_fired": True,
-                 "density_hint": 5.0, "csi_null": True}})
+                 "density_hint": 5.0, "valid_set":
+                     ["D1", "D2", "D4", "D5", "D7"], "csi_null": True}})
 
 s13 = all_valid()
 s13["D1"] = st("degraded", "partial_exclusion_lower_bound", 5.0)
 w(m4dir, "m4-13", {"case_id": "m4-13", "applicability": app01,
     "indicator_states": s13, "gating_params": HIGH,
-    "expected": {"output_state": "unavailable", "mech3_fired": False}})
+    "expected": {"output_state": "unavailable", "mech3_fired": False,
+                 "valid_set": ["D2", "D3", "D4", "D5", "D7"]}})
 
 app14 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"], "critical": ["D1"],
          "config_not_ready": [
@@ -229,6 +263,29 @@ s14["D2"] = st("missing", None)
 w(m4dir, "m4-14", {"case_id": "m4-14", "applicability": app14,
     "indicator_states": s14, "gating_params": PARAMS,
     "expected": {"output_state": "partial", "n_valid": 5,
+                 "valid_set": ["D1", "D3", "D4", "D5", "D7"],
+                 "missing": [{"domain": "D2",
+                              "reason": "direction_pending_signoff"}]}})
+
+# ---- PR #22 复审新增隔离反例（仅改变资格/配置，其余不变）----
+# m4-15：D1 valid 且值有限，但 scoring_eligible=false（低覆盖）→ 不入 V，
+#         关键域不可评分 → unavailable（与原 missing 用例 m4-04 区分）
+s15 = all_valid(D1=0.5)
+s15["D1"] = st("valid", "low_window_coverage", 0.5, elig=False)
+w(m4dir, "m4-15", {"case_id": "m4-15", "applicability": app01,
+    "indicator_states": s15, "gating_params": PARAMS,
+    "expected": {"output_state": "unavailable",
+                 "reason": "critical_domain_not_valid",
+                 "valid_set": ["D2", "D3", "D4", "D5", "D7"],
+                 "missing": [{"domain": "D1",
+                              "reason": "low_window_coverage"}]}})
+
+# m4-16：D2 valid 但必要配置未就绪（方向未会签）→ 不入 V，非关键 → partial
+s16 = all_valid()
+w(m4dir, "m4-16", {"case_id": "m4-16", "applicability": app14,
+    "indicator_states": s16, "gating_params": PARAMS,
+    "expected": {"output_state": "partial",
+                 "valid_set": ["D1", "D3", "D4", "D5", "D7"],
                  "missing": [{"domain": "D2",
                               "reason": "direction_pending_signoff"}]}})
 

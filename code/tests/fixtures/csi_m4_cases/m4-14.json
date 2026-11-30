@@ -35,8 +35,12 @@
   "D3": {
    "status": "valid",
    "reason": null,
-   "value": 1.0,
-   "scoring_eligible": true
+   "value": null,
+   "scoring_eligible": true,
+   "components": {
+    "N_stag": 1.0,
+    "growth_per_s": 0.1
+   }
   },
   "D4": {
    "status": "valid",
@@ -67,13 +71,19 @@
   "coverage_min": 0.8,
   "min_valid_domains": 4,
   "min_samples": 5,
-  "extreme_low": null,
-  "extreme_high": null,
+  "mech2_candidate_lines": {},
   "high_density_threshold": null
  },
  "expected": {
   "output_state": "partial",
   "n_valid": 5,
+  "valid_set": [
+   "D1",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
   "missing": [
    {
     "domain": "D2",

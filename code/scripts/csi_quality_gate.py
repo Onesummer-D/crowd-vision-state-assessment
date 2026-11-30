@@ -1,23 +1,39 @@
 # -*- coding: utf-8 -*-
-"""CSI M4 质量门控模块（终审放行实施，rq2/csi-m2-m4-v1）。
+"""CSI M4 质量门控模块（PR #22 复审 P0.1 整改版，rq2/csi-m2-m4-v1）。
 
-职责（docs/CSIM4质量门控规则表.md v3）：
+职责（docs/CSIM4质量门控规则表.md v3 + PR #22 复审 P0.1）：
 - 输入 M2 适用性输出 + 各指标质量状态（M1 语义：valid/degraded/missing）
   + 候选门控参数；
 - 按门控优先级 A→B→C→D 判定输出态（fault/unavailable/partial/
   computable），未匹配可计算条件默认 unavailable；
-- 产出有效集合 V（degraded 默认不入 V）、质量原因码、机制 2/3 候选
-  触发证据；
+- 产出有效集合 V、质量原因码、机制 2/3 候选触发证据；
 - **只负责评分资格、有效集合、质量原因及候选触发证据；不计算 CSI 或
   实际人群等级**（csi/level 恒为 null；M3/M5/M6 继续 HOLD）。
+
+PR #22 复审整改要点（P0.1）：
+- 有效集合 V 采用**统一可靠资格判定**（五项全满足方可入 V）：
+  1) 指标属于适用集合 A；2) 必要配置已就绪（不在 config_not_ready）；
+  3) 指标状态为 valid；4) scoring_eligible 为**严格布尔 true**
+     （禁止 bool("false") 等宽松转换，非布尔输入按非法拒绝）；
+  5) 原始值有限且合法、必需输入成分完整（D3 分别检查 N_stag 与
+     growth_per_s 原始输入，M4 不提前归一化或合成）；
+- valid 但 value=None、资格 false 或必要配置未就绪的指标一律不得
+  进入 V；关键域不可评分 → unavailable；有效集合为空无条件不可评估；
+- 校验 A、V、关键集合的唯一性与子集关系（违反 → 优先级 A fault）；
+- 机制 2/3 **复用上述可靠资格**：低覆盖、降级（degraded）、配置未
+  就绪的指标均不得触发；机制 2 候选阈值按指标域及单位独立配置
+  （mech2_candidate_lines），不得用一个原始数值阈值跨密度、滞留与
+  逆向比例；未会签方向及尚未形成 D3 合成值时不虚构异常分值；
+- 有效高密度与其他关键域缺失并发时，正式 gate 入口（evaluate_gating）
+  **直接输出**独立 density_hint，不要求调用方额外调用 helper；
+  fault 状态不产生提示证据；CSI 及普通等级保持 null。
 
 三机制（禁止混用）：
 1. 机制 1 关键缺失禁止评分（优先级 A/B）；
 2. 机制 2 仅可靠 valid 关键指标严重异常触发（degraded 下界不触发）；
 3. 机制 3 有效高密度独立立即升级（不被普通平均或持续确认抵消；
    degraded 密度不得作为升级依据）。当前仅输出候选触发证据，不做
-   实际等级赋值；机制 3 与关键域缺失并发时 CSI/等级保持 null，
-   独立密度提示另列（density_hint），最终映射待 M5/M6。
+   实际等级赋值；最终映射待 M5/M6。
 
 用法（仓库根目录）：
     python code/tests/test_csi_m4_quality_gate.py
@@ -33,27 +49,56 @@ import csi_rules as cr               # noqa: E402
 VALID, DEGRADED, MISSING = "valid", "degraded", "missing"
 
 
+def _is_finite_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) \
+        and math.isfinite(v)
+
+
 def _norm_states(indicator_states):
-    """指标状态结构校验（非法即拒绝，禁止静默截断）。"""
+    """指标状态结构校验（非法即拒绝，禁止静默截断/宽松转换）。
+
+    scoring_eligible 必须为严格布尔（bool("false") 等宽松转换禁止）；
+    D3 允许携带 components={"N_stag", "growth_per_s"} 原始成分（M4 不
+    合成，仅查成分完整与质量）。非法 → ValueError（由 evaluate_gating
+    适配为优先级 A fault）。"""
     out = {}
     for d in cr.SCORING_DOMAINS:
         s = (indicator_states or {}).get(d)
         if s is None:
             out[d] = {"status": MISSING, "reason": "state_not_provided",
-                      "value": None, "scoring_eligible": False}
+                      "value": None, "components": None,
+                      "scoring_eligible": False}
             continue
         st = s.get("status")
         if st not in (VALID, DEGRADED, MISSING):
             raise ValueError(f"{d} 状态非法：{st!r}")
         v = s.get("value")
-        if v is not None and (not isinstance(v, (int, float))
-                              or isinstance(v, bool)
-                              or not math.isfinite(v)):
+        if v is not None and not _is_finite_num(v):
             raise ValueError(f"{d} value 非法：{v!r}")
-        out[d] = {"status": st, "reason": s.get("reason"),
-                  "value": v,
-                  "scoring_eligible": bool(s.get("scoring_eligible"))}
+        el = s.get("scoring_eligible", False)
+        if not isinstance(el, bool):
+            raise ValueError(
+                f"{d} scoring_eligible 非法：{el!r}（须为严格布尔）")
+        comp = s.get("components")
+        if comp is not None:
+            if not isinstance(comp, dict):
+                raise ValueError(f"{d} components 非法：{comp!r}")
+            for k, cv in comp.items():
+                if cv is not None and not _is_finite_num(cv):
+                    raise ValueError(f"{d} components[{k!r}] 非法：{cv!r}")
+        out[d] = {"status": st, "reason": s.get("reason"), "value": v,
+                  "components": comp, "scoring_eligible": el}
     return out
+
+
+def _components_complete(domain, st):
+    """必需输入成分完整性：D3 = N_stag 与 growth_per_s 分别有限；
+    其余域 = 标量 value 有限。"""
+    if domain == "D3":
+        comp = st.get("components") or {}
+        return _is_finite_num(comp.get("N_stag")) \
+            and _is_finite_num(comp.get("growth_per_s"))
+    return _is_finite_num(st.get("value"))
 
 
 def evaluate_gating(applicability, indicator_states, gating_params=None,
@@ -62,24 +107,30 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
 
     applicability：csi_applicability.evaluate_applicability 输出；
     indicator_states：{D1..D7: {"status", "reason", "value",
-                                 "scoring_eligible"}}；
+        "components"(D3 可选), "scoring_eligible"}}；
     gating_params：csi_rules.DEFAULT_PARAMS 同构（全部参数化，候选值）；
     fault_reasons：调用方契约硬失败原因列表（非空 → 优先级 A）。
 
     返回 {"output_state", "valid_set", "applicable", "critical", "missing",
           "degraded", "config_not_ready", "trigger_evidence",
           "density_hint", "csi", "level"}；csi/level 恒为 null（M4 不做
-          实际评分/等级）。
+          实际评分/等级）。density_hint 由本入口直接产出（有效高密度 ∧
+          关键缺失并发时），fault 状态不产生提示证据。
     """
-    params = cr.validate_params(gating_params)
-    states = _norm_states(indicator_states)
-
     base = {"valid_set": [], "applicable": [], "critical": [],
             "missing": [], "degraded": [], "config_not_ready": [],
             "trigger_evidence": {"mechanism2": None, "mechanism3": None},
             "density_hint": None, "csi": None, "level": None}
 
-    # ---- 优先级 A：非法输入 ------------------------------------------------
+    # ---- 优先级 A：非法输入（非法配置/状态统一结构化 fault）--------------
+    try:
+        params = cr.validate_params(gating_params)
+        states = _norm_states(indicator_states)
+    except ValueError as e:
+        base["output_state"] = "fault"
+        base["fault_reasons"] = list(fault_reasons or []) \
+            + [f"invalid_input: {e}"]
+        return base
     faults = list(fault_reasons or []) + list(
         (applicability or {}).get("config_invalid") or [])
     if faults:
@@ -95,19 +146,54 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
     base["config_not_ready"] = list(app.get("config_not_ready") or [])
     not_ready = {e["domain"]: e["reason"] for e in base["config_not_ready"]}
 
-    # ---- 有效集合 V：degraded 默认不入 V；config_not_ready 不入 V --------
+    # ---- 集合唯一性与子集关系校验（违反 → 优先级 A fault）----------------
+    if len(set(applicable)) != len(applicable) \
+            or any(d not in cr.SCORING_DOMAINS for d in applicable):
+        base["output_state"] = "fault"
+        base["fault_reasons"] = [
+            "applicability_set_invalid: 适用集合含重复或未知域"]
+        return base
+    if len(set(critical)) != len(critical) \
+            or any(d not in applicable for d in critical):
+        base["output_state"] = "fault"
+        base["fault_reasons"] = [
+            "applicability_set_invalid: 关键集合须为适用集合子集"]
+        return base
+
+    # ---- 统一可靠资格与有效集合 V ----------------------------------------
+    # 五项：∈A ∧ 配置就绪 ∧ status=valid ∧ scoring_eligible 严格 true ∧
+    #       原始值/成分有限完整。valid 但 value=None、资格 false 或配置
+    #       未就绪一律不得进入 V。
+    def _reliable(d):
+        st = states[d]
+        return d in applicable and d not in not_ready \
+            and st["status"] == VALID and st["scoring_eligible"] is True \
+            and _components_complete(d, st)
+
     for d in applicable:
         st = states[d]
-        if st["status"] == VALID:
+        if d in not_ready:
+            # 配置未就绪：保留适用性但不入 V，按 missing 语义登记原因
+            base["missing"].append({"domain": d, "reason": not_ready[d]})
+        elif st["status"] == VALID and not st["scoring_eligible"]:
+            # valid 但评分资格 false（低覆盖等）：不入 V，原因留痕
+            base["missing"].append(
+                {"domain": d,
+                 "reason": st["reason"] or "scoring_eligible_false"})
+        elif st["status"] == VALID and not _components_complete(d, st):
+            # valid 但原始值缺失/成分不完整：不入 V（禁止补 0）
+            base["missing"].append(
+                {"domain": d,
+                 "reason": st["reason"] or "incomplete_raw_inputs"})
+        elif st["status"] == VALID:
             base["valid_set"].append(d)
         elif st["status"] == DEGRADED:
-            base["degraded"].append({"domain": d,
-                                     "reason": st["reason"]})
+            base["degraded"].append({"domain": d, "reason": st["reason"]})
         else:
             base["missing"].append({"domain": d,
                                     "reason": st["reason"]
                                     or not_ready.get(d)})
-    # config_not_ready 域若不在 applicable/missing 中（如 circulation 诊断
+    # config_not_ready 域若不在 applicable 中（如 circulation 诊断
     # 剔除的 D3/D7），以 missing 语义登记其原因（M4 v3 §三）
     for d, reason in not_ready.items():
         if d not in applicable and all(m["domain"] != d
@@ -116,41 +202,51 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
 
     valid_set = set(base["valid_set"])
 
-    # ---- 机制 2/3 候选触发证据（仅 valid；degraded 不触发）---------------
-    mech2, mech3 = None, None
+    # ---- 机制 2/3 候选触发证据（复用统一可靠资格；degraded/低覆盖/
+    #      配置未就绪均不触发；按指标域及单位独立配置候选阈值）-----------
+    mech2 = None
     for d in critical:
-        st = states[d]
-        if st["status"] != VALID or st["value"] is None:
+        if not _reliable(d):
             continue
-        v = st["value"]
-        if params["extreme_low"] is not None and v < params["extreme_low"]:
-            mech2 = {"domain": d, "value": v, "line": params["extreme_low"],
-                     "direction": "low"}
+        line = params["mech2_candidate_lines"].get(d)
+        if line is None:
+            continue
+        v = states[d]["value"]
+        if not _is_finite_num(v):
+            continue    # 如 D3 尚无合成标量：不虚构异常分值
+        if line["low"] is not None and v < line["low"]:
+            mech2 = {"domain": d, "value": v, "line": line["low"],
+                     "direction": "low", "unit": line["unit"]}
             break
-        if params["extreme_high"] is not None \
-                and v > params["extreme_high"]:
-            mech2 = {"domain": d, "value": v, "line": params["extreme_high"],
-                     "direction": "high"}
+        if line["high"] is not None and v > line["high"]:
+            mech2 = {"domain": d, "value": v, "line": line["high"],
+                     "direction": "high", "unit": line["unit"]}
             break
-    d1 = states["D1"]
-    if d1["status"] == VALID and d1["value"] is not None \
-            and params["high_density_threshold"] is not None \
-            and d1["value"] > params["high_density_threshold"]:
-        mech3 = {"fired": True, "density": d1["value"],
+    mech3 = None
+    if _reliable("D1") and params["high_density_threshold"] is not None \
+            and states["D1"]["value"] > params["high_density_threshold"]:
+        mech3 = {"fired": True, "density": states["D1"]["value"],
                  "threshold": params["high_density_threshold"],
-                 "density_valid": True}
+                 "density_valid": True, "unit": cr.DOMAIN_UNITS["D1"]}
     base["trigger_evidence"]["mechanism2"] = mech2
     base["trigger_evidence"]["mechanism3"] = mech3
 
     # ---- 优先级 B/C/D ------------------------------------------------------
-    critical_valid = all(d in valid_set for d in critical)
     if not applicable:
         base["output_state"] = "unavailable"
         base["reason"] = "empty_applicable_set"
         return base
-    if not critical_valid:
+    if not base["valid_set"]:
+        base["output_state"] = "unavailable"
+        base["reason"] = "empty_valid_set"
+        return base
+    if not all(d in valid_set for d in critical):
         base["output_state"] = "unavailable"
         base["reason"] = "critical_domain_not_valid"
+        # 有效高密度 ∧ 关键域缺失并发：CSI/普通等级保持 null，独立密度
+        # 提示由正式 gate 入口直接另列（m4-12；fault 已提前返回）
+        if mech3 and mech3.get("fired"):
+            base["density_hint"] = _density_hint(mech3)
         return base
     if len(base["valid_set"]) < params["min_valid_domains"]:
         base["output_state"] = "unavailable"
@@ -161,6 +257,7 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
         base["degraded"]
     if non_critical_issue:
         base["output_state"] = "partial"
+        base["reason"] = None
         return base
     if valid_set == set(applicable):
         base["output_state"] = "computable"
@@ -168,18 +265,13 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
         return base
     base["output_state"] = "unavailable"   # 未匹配可计算条件默认 unavailable
     base["reason"] = "unmatched_computable_conditions"
+    # 有效高密度 ∧ 关键缺失并发（unavailable）：独立密度提示直接另列
+    if mech3 and mech3.get("fired"):
+        base["density_hint"] = _density_hint(mech3)
     return base
 
 
-def density_hint_if_orphan(gating_result):
-    """机制 3 并发关键缺失（m4-12）：CSI/普通等级保持 null，独立密度
-    提示另列。返回补充了 density_hint 的结果副本（不修改入参）。"""
-    r = dict(gating_result)
-    m3 = (r.get("trigger_evidence") or {}).get("mechanism3")
-    if m3 and m3.get("fired") and r.get("output_state") in (
-            "fault", "unavailable"):
-        r = dict(r)
-        r["density_hint"] = {"density": m3["density"],
-                             "threshold": m3["threshold"],
-                             "note": "独立密度提示；最终等级映射待 M5/M6"}
-    return r
+def _density_hint(mech3):
+    return {"density": mech3["density"], "threshold": mech3["threshold"],
+            "unit": mech3.get("unit"),
+            "note": "独立密度提示；最终等级映射待 M5/M6"}

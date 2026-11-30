@@ -28,6 +28,11 @@ zone_metrics_v1 + zone_metrics_dynamic（轨迹层），**不修改任何已验�
 - windows：对齐动态窗口的两套人数统计 + 统一路径窗口物理密度 +
   有效帧覆盖率 + 低覆盖降级标记；
 - ratio：轨迹观测/检出数量比（分母为 0 时 None，不宣称真实召回率）；
+- v1_track_segments：v1 驻留段透传（供窗口适配 D7 可靠停留口径消费，
+  PR #22 复审 P0.3，不改动 v1 计算语义）；
+- meta.main_direction_config / meta.csi_applicability：提供 zone_cfgs 时
+  由 M2 适用性实际传入主方向（vector 生效于 DynamicConfig，版本单独
+  登记），供窗口适配与 M4 门控消费。
 - det_occupancy / track_reference：检测层与轨迹层**分别**提供全局、
   区域与区外对账（不得以检测层自洽代替轨迹层对账）。
 
@@ -52,6 +57,8 @@ import zone_metrics_dynamic as zd      # noqa: E402
 import zone_metrics_occupancy as zo    # noqa: E402
 import rq2_input_validation as rv      # noqa: E402
 import rq3_track_contract_check as rc  # noqa: E402
+import csi_applicability as m2         # noqa: E402
+import csi_rules as cr                 # noqa: E402
 
 CONTRACT_VERSION = "1.2"
 ROI_VERSION_TAG = "zones_file_sha256"   # ROI 版本 = 区域文件内容指纹
@@ -276,8 +283,18 @@ def load_model_dir(model_dir, zones_path=None, calib_path=None,
 
 
 def joint_consume(loaded, coverage_min=0.8, window_frames=300,
-                  step_frames=300):
-    """执行双源消费并返回合并结果（见模块 docstring）。"""
+                  step_frames=300, zone_cfgs=None, min_samples=3):
+    """执行双源消费并返回合并结果（见模块 docstring）。
+
+    zone_cfgs（PR #22 复审 P0.3 接线）：{区域名: M2 四轴+额外配置 dict}。
+    提供时按链路 外部区域配置 → M2 适用性 → M1 动态计算 处理：逐区域
+    运行 csi_applicability.evaluate_applicability，将
+    main_direction_effective.vector **实际传入**
+    DynamicConfig.main_directions（不得仅登记配置而不生效），配置版本
+    单独进入 meta.main_direction_config；M2 适用性输出留存于
+    meta.csi_applicability 供窗口适配与 M4 门控消费。min_samples 为
+    每指标最少有效样本数候选配置，与门控参数保持一致（默认 3）。
+    """
     run_meta = loaded["run_meta"]
     fps = run_meta["fps"]
     n_frames = run_meta["n_frames"]
@@ -294,10 +311,29 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                     frame_status=frame_status, calibration=calib,
                     zones_meta=zones_meta, track_meta=loaded["track_meta"])
     frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows = v1
+
+    # ---- PR #22 复审 P0.3：M2 适用性 → 主方向实际传入动态计算 ----------
+    main_directions, md_versions, app_map = {}, {}, {}
+    if zone_cfgs:
+        for z in zone_names:
+            cfg = (zone_cfgs or {}).get(z)
+            if cfg is None:
+                continue
+            so = cfg.get("signoffs")
+            app = m2.evaluate_applicability(
+                {k: v for k, v in cfg.items() if k != "signoffs"}, so)
+            app_map[z] = app
+            md_eff = app.get("main_direction_effective")
+            if md_eff is not None:
+                main_directions[z] = md_eff["vector"]
+                md_versions[z] = md_eff["version"]
+
     dyn = zd.compute_dynamic(
         obs_rows, track_rows, frame_rows, zone_names, summary_rows, quality,
         zd.DynamicConfig(fps=fps, window_frames=window_frames,
-                         step_frames=step_frames, coverage_min=coverage_min))
+                         step_frames=step_frames, coverage_min=coverage_min,
+                         min_samples=min_samples,
+                         main_directions=main_directions or None))
 
     # per-frame 双源人数（0/None 语义：无效帧 None，真实空场 0）
     per_frame = []
@@ -404,7 +440,18 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
             if loaded.get("allow_defaults") else "formal_strict",
             "window_config": {"window_frames": window_frames,
                                "step_frames": step_frames,
-                               "coverage_min_candidate": coverage_min},
+                               "coverage_min_candidate": coverage_min,
+                               "min_samples_candidate": min_samples},
+            "main_direction_config": {
+                "effective": {z: list(v) for z, v in
+                              main_directions.items()},
+                "versions": md_versions,
+                "note": "主方向按地面坐标口径（单主方向边界，双向通道"
+                        "保持待验证范围）；配置版本单独登记，不新增"
+                        "DynamicConfig 版本参数",
+            },
+            "csi_applicability": app_map,
+            "csi_rules_config_version": cr.RULES_CONFIG_VERSION,
             "input_files": {k: (_sha256(p) if Path(p).exists() else None)
                             for k, p in loaded["input_files"].items()},
             "manifest": loaded["manifest"],
@@ -442,6 +489,11 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
         "track_reconciliation": _recon(
             track_zone, track_outside, n_trk, track_registered),
         "dynamic_digest": dyn,
+        # PR #22 复审 P0.3：v1 驻留段随结果透传（窗口适配 D7 可靠停留
+        # 口径消费；不改动 v1 计算语义）。列为 v1 track_summary 同构：
+        # (tid, zone, frames, dwell_s, entered, exited, start, end,
+        #  enter_class, exit_class, dwell_status)
+        "v1_track_segments": track_rows,
     }
 
 

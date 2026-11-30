@@ -63,15 +63,20 @@
   "coverage_min": 0.8,
   "min_valid_domains": 4,
   "min_samples": 5,
-  "extreme_low": null,
-  "extreme_high": null,
+  "mech2_candidate_lines": {},
   "high_density_threshold": 4.0
  },
- "use_hint": true,
  "expected": {
   "output_state": "unavailable",
   "mech3_fired": true,
   "density_hint": 5.0,
+  "valid_set": [
+   "D1",
+   "D2",
+   "D4",
+   "D5",
+   "D7"
+  ],
   "csi_null": true
  }
 }

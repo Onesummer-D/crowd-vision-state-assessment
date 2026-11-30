@@ -33,7 +33,7 @@ degraded_lower_bound）、`docs/CSIM2四轴与适用性规则表.md`（v3）。
 | 状态 | 定义 | 聚合行为 |
 |---|---|---|
 | `valid` | 输入齐全且通过质量门控 | 正常参与归一化与聚合 |
-| `degraded` | 可用但可靠性降级（下界/降级口径/低覆盖） | **默认不进入正式有效集合 V**；作机制 2 评估输入并标注 |
+| `degraded` | 可用但可靠性降级（下界/降级口径/低覆盖） | **不进入正式有效集合 V，也不参与机制 2/3 候选触发**；仅作质量面板标注 |
 | `missing` | 数据缺失/质量不足/不可评估 | 不参与分值；按关键性触发约束评估；**禁止补 0** |
 | `not_applicable` | 真实结构不适用（M2 v3 边界） | 不参与适用集合，分母不含；不算缺失 |
 
@@ -100,7 +100,10 @@ degraded_lower_bound）、`docs/CSIM2四轴与适用性规则表.md`（v3）。
 
 - **适用集合** A：按 M2 v3 判定的适用评分域（D1–D7 候选集；D8
   diagnostic_only 不入 A；not_applicable 仅限真实结构不适用）；
-- **有效集合** V：A 中状态为 valid 的域；**degraded 默认不入 V**；
+- **有效集合** V：A 中通过**统一可靠资格**（指标 ∈ A ∧ 必要配置就绪 ∧
+  status = valid ∧ scoring_eligible 为严格布尔 true ∧ 原始值有限合法且
+  必需成分完整）的域；**degraded 默认不入 V**；禁止 bool("false") 等
+  宽松转换；valid 但 value=None / 资格 false / 配置未就绪一律不入 V；
 - 有效比例 = |V| / |A|；候选最少域数参数化，**不冻结**；
 - 聚合等权在 V 上重新归一化（missing 维度不分摊权重）；
 - |V| = 0 或 A 为空，或未达候选最少域数 → 优先级 B（unavailable）。
@@ -111,7 +114,8 @@ degraded_lower_bound）、`docs/CSIM2四轴与适用性规则表.md`（v3）。
    → fault；关键输入缺失/关键域不可评分 → unavailable，不产生分值；
 2. **机制 2 —— 可靠关键指标异常约束**（聚合资格层）：仅 **valid**
    关键指标出现严重异常（越过候选极端线）时触发约束（限制最低等级
-   或独立升级，候选策略，不改变指标数值）；**degraded 下界不触发**；
+   或独立升级，候选策略，不改变指标数值）；**degraded 不参与机制 2**
+   （下界/降级口径既不是 V 成员也不构成异常证据）；
 3. **机制 3 —— 有效高密度独立立即升级**（聚合层开关，候选）：密度
    **valid** 且独立越过候选高密度阈值 → 独立立即升级；**不被普通
    平均或持续确认机制抵消**；不得定义为独立加权。
@@ -158,7 +162,14 @@ degraded_lower_bound）、`docs/CSIM2四轴与适用性规则表.md`（v3）。
     → CSI/普通等级保持 null（机制 1），独立密度提示另列，标注"最终
     映射待 M5/M6"；
 13. **高密度无效不触发**：密度 degraded_lower_bound 越阈值 → 机制 3
-    不触发（degraded 不得作为升级依据），按机制 2 评估或正常聚合，
-    输出标注"升级未触发：密度非 valid"；
+    不触发（degraded 不得作为升级依据）；**关键密度降级（degraded）
+    时整体 unavailable，机制 2/3 均不触发**，输出标注"升级未触发：
+    密度非 valid"；
 14. **方向未会签**：exit 阶段 D2 重标未会签 → D2 missing（一般指标）
-    → 关键域全 valid 时按 C（partial）评估，不升级为 unavailable。
+    → 关键域全 valid 时按 C（partial）评估，不升级为 unavailable；
+15. **valid 但资格 false 反例**（隔离）：状态 valid 而 scoring_eligible
+    = false（如低覆盖剥夺资格）→ 不入 V；关键域资格 false →
+    **B（unavailable）**，机制 2/3 不得触发（m4-15）；
+16. **配置未就绪反例**（隔离）：指标 valid 但必要配置未就绪
+    （config_not_ready 登记）→ 不入 V；关键域配置未就绪 →
+    **B（unavailable）**，不虚构异常分值（m4-16）。

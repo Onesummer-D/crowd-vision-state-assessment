@@ -1,18 +1,30 @@
 # -*- coding: utf-8 -*-
-"""CSI M2 指标适用性模块（终审放行实施，rq2/csi-m2-m4-v1）。
+"""CSI M2 指标适用性模块（PR #22 复审 P0.2 整改版，rq2/csi-m2-m4-v1）。
 
-职责（docs/CSIM2四轴与适用性规则表.md v3）：
+职责（docs/CSIM2四轴与适用性规则表.md v3 + PR #22 复审 P0.2）：
 - 输入区域四轴配置（+区域用途/主方向额外配置）与方向口径会签状态；
 - 输出适用集合 A、关键集合、结构不适用（not_applicable，仅限真实结构
-  不适用）、配置未就绪（config_not_ready）、非法配置（config_invalid）；
+  不适用）、配置未就绪（config_not_ready）、非法配置（config_invalid）、
+  D8 诊断口径声明及系统模式/规则配置版本/方向会签状态；
 - **不**做归一化、不聚合、不改动态指标实现。
+
+PR #22 复审整改要点（P0.2）：
+- entry 阶段 region_purpose 缺失：D3/D7 **保留适用性**并标记
+  config_not_ready（region_purpose_unconfigured），不再移出适用集合；
+- 配置缺失一律保留适用性 + config_not_ready，不借剔除缩小 A；
+- 瓶颈 true/unconfirmed 时 D3 保持适用且关键：**瓶颈诊断优先于通行
+  区域（circulation）entry 诊断口径**（仅 bottleneck=false 的通行区
+  entry 滞留按诊断口径剔除）；
+- D8 显式输出 diagnostic_only + topology_pending_signoff；
+- 输出 system_mode / rules_config_version / direction_signoffs；
+  mode=formal 仅为输入模式声明，**不**等同于正式评分许可
+  （formal_scoring_permitted 恒 False，方向口径与 D8 拓扑会签前不评分）；
+- 主方向零向量 / 非有限范数 / 空白版本 / 非法坐标 → config_invalid
+  （单主方向按地面坐标口径；双向通道保持待验证范围，不在本轮）。
 
 边界：
 - not_applicable 仅限真实结构不适用（非 corridor 的 D6）；
-- 缺主方向 / 方向未会签 / 阶段缺失 / 区域用途缺失一律记 config_not_ready，
-  不得借 not_applicable 规避关键门控；
 - 非法配置 → config_invalid（交 M4 优先级 A 判 fault）；
-- D8 拓扑会签前 diagnostic_only，不入评分分母；
 - bottleneck 未确认不解除 D3 关键性；
 - 主方向属额外配置（非第五轴），随版本管理。
 
@@ -35,7 +47,8 @@ def _validate_zone_cfg(z):
     """四轴 + 额外配置词表校验（非法 → config_invalid 列表）。
 
     activity_phase / region_purpose / main_directions 允许 None（缺失），
-    缺失按 config_not_ready 语义处理，不算非法。"""
+    缺失按 config_not_ready 语义处理，不算非法。主方向按地面坐标口径：
+    二维有限向量且**范数 > 0**（拒绝零向量），版本为非空字符串。"""
     bad = []
     if z.get("zone_type") not in cr.ZONE_TYPES:
         bad.append(f"zone_type: {z.get('zone_type')!r}")
@@ -57,9 +70,23 @@ def _validate_zone_cfg(z):
             and math.isfinite(v) for v in vec)
         if not ok:
             bad.append("main_directions.vector: 非法（须为二维有限向量）")
-        elif not (isinstance(md.get("version"), str) and md["version"]):
+        else:
+            norm = math.hypot(vec[0], vec[1])
+            if not math.isfinite(norm) or norm <= 0:
+                bad.append("main_directions.vector: 非法（零向量/非有限范数）")
+        if not (isinstance(md.get("version"), str) and md["version"]):
             bad.append("main_directions.version: 非法（须为非空字符串）")
     return bad
+
+
+def _base_result(config_invalid):
+    return {"applicable": [], "critical": [], "not_applicable": [],
+            "config_not_ready": [], "config_invalid": config_invalid,
+            "diagnostic_only": [],
+            "d8": {"domain": "D8", "status": "diagnostic_only",
+                   "reason": "topology_pending_signoff"},
+            "topology_pending_signoff": True,
+            "main_direction_effective": None}
 
 
 def evaluate_applicability(zone_cfg, signoffs=None):
@@ -70,23 +97,41 @@ def evaluate_applicability(zone_cfg, signoffs=None):
     signoffs：csi_rules.DEFAULT_SIGNOFFS 同构 dict。
 
     返回 {"applicable", "critical", "not_applicable", "config_not_ready",
-          "config_invalid", "main_direction_effective"}：
-    - applicable：适用评分域列表（D1–D7 子集；D8 恒不入）；
-    - critical：关键域子集（D1 恒在；D3 瓶颈或 unconfirmed；D6 corridor）；
-    - not_applicable：[{"domain", "reason": "structure"}]；
-    - config_not_ready：[{"domain", "reason"}]（该域不可评分但未缺数据结构）；
-    - config_invalid：[str]（非法配置项；非空时整体 fault，由 M4 判 A）；
+          "config_invalid", "diagnostic_only", "d8",
+          "topology_pending_signoff", "main_direction_effective",
+          "system_mode", "rules_config_version", "direction_signoffs",
+          "formal_scoring_permitted", "bottleneck_unconfirmed"}：
+    - applicable：适用评分域列表（D1–D7 子集；D8 恒不入）；配置缺失的域
+      **保留在适用集合**并同步登记 config_not_ready（不剔除缩小 A）；
+    - critical：关键域子集（D1 恒在；D3 瓶颈 true/unconfirmed 时关键；
+      D6 corridor 关键）；关键集合 ⊆ 适用集合；
+    - not_applicable：[{"domain", "reason": "structure"}]（仅限真实结构
+      不适用）；
+    - config_not_ready：[{"domain", "reason"}]；
+    - config_invalid：[str]（非空时整体 fault，由 M4 判 A）；
+    - diagnostic_only：通行区 entry 滞留等诊断口径剔除项（瓶颈诊断
+      优先：bottleneck true/unconfirmed 时 D3 不剔入此处）；
+    - d8 / topology_pending_signoff：D8 拓扑会签前 diagnostic_only；
     - main_direction_effective：实际应传入动态计算的主方向
-      {"vector", "version"} 或 None（m2-08 联调断言项）。
+      {"vector", "version"} 或 None（m2-08 联调断言项）；
+    - system_mode / rules_config_version / direction_signoffs：输出
+      系统模式、规则配置版本与方向会签状态；formal_scoring_permitted
+      恒 False——mode=formal 不直接等同正式评分许可。
     """
     z = dict(zone_cfg or {})
     so = cr.validate_signoffs(signoffs)
 
     config_invalid = _validate_zone_cfg(z)
+    base = _base_result(config_invalid)
+    base.update({
+        "system_mode": z.get("mode"),
+        "rules_config_version": cr.RULES_CONFIG_VERSION,
+        "direction_signoffs": so,
+        "formal_scoring_permitted": False,
+        "bottleneck_unconfirmed": z.get("bottleneck") == "unconfirmed",
+    })
     if config_invalid:
-        return {"applicable": [], "critical": [], "not_applicable": [],
-                "config_not_ready": [], "config_invalid": config_invalid,
-                "diagnostic_only": [], "main_direction_effective": None}
+        return base
 
     zone_type = z["zone_type"]
     bottleneck = z["bottleneck"]
@@ -96,7 +141,7 @@ def evaluate_applicability(zone_cfg, signoffs=None):
 
     applicable, critical = [], []
     not_applicable, config_not_ready = [], []
-    diagnostic_only = []   # 诊断口径（如通行区 entry 滞留；D8 恒不入）
+    diagnostic_only = []   # 诊断口径（通行区 entry 滞留；D8 单独声明）
 
     def _not_ready(domain, reason):
         config_not_ready.append({"domain": domain, "reason": reason})
@@ -112,18 +157,16 @@ def evaluate_applicability(zone_cfg, signoffs=None):
     elif phase == "exit" and not so["D2_exit_relabel"]:
         _not_ready("D2", "direction_pending_signoff")
 
-    # D3 滞留：适用（entry 按区域用途判断）；瓶颈或属性未确认时关键
-    d3_ok = True
-    if phase == "entry":
-        if purpose is None:
-            _not_ready("D3", "region_purpose_unconfigured")
-            d3_ok = False
-        elif purpose == "circulation":
-            # 通行性区域 entry 滞留按诊断口径：不入正式适用集合
-            diagnostic_only.append({"domain": "D3",
-                                    "reason": "entry_circulation_diagnostic"})
-            d3_ok = False
-    if d3_ok:
+    # D3 滞留：适用（配置缺失保留适用性并标记未就绪）；瓶颈
+    # true/unconfirmed 时关键且**优先于通行区 entry 诊断口径**
+    if phase == "entry" and purpose is None:
+        _not_ready("D3", "region_purpose_unconfigured")
+    if phase == "entry" and purpose == "circulation" \
+            and bottleneck == "false":
+        # 仅非瓶颈通行区：entry 滞留按诊断口径，不入正式适用集合
+        diagnostic_only.append({"domain": "D3",
+                                "reason": "entry_circulation_diagnostic"})
+    else:
         applicable.append("D3")
     if bottleneck in ("true", "unconfirmed"):
         critical.append("D3")
@@ -152,27 +195,22 @@ def evaluate_applicability(zone_cfg, signoffs=None):
     else:
         not_applicable.append({"domain": "D6", "reason": "structure"})
 
-    # D7 停留：同 D3 的 entry 区域用途判断
-    d7_ok = True
-    if phase == "entry":
-        if purpose is None:
-            _not_ready("D7", "region_purpose_unconfigured")
-            d7_ok = False
-        elif purpose == "circulation":
-            diagnostic_only.append({"domain": "D7",
-                                    "reason": "entry_circulation_diagnostic"})
-            d7_ok = False
-    if d7_ok:
+    # D7 停留：同 D3 的 entry 区域用途判断（配置缺失保留适用性）
+    if phase == "entry" and purpose is None:
+        _not_ready("D7", "region_purpose_unconfigured")
+    if phase == "entry" and purpose == "circulation" \
+            and bottleneck == "false":
+        diagnostic_only.append({"domain": "D7",
+                                "reason": "entry_circulation_diagnostic"})
+    else:
         applicable.append("D7")
 
-    # D8 diagnostic_only：不入适用集合（拓扑会签前）
     md_eff = None
     if md is not None:
         md_eff = {"vector": list(md["vector"]), "version": md["version"]}
-    return {"applicable": applicable, "critical": critical,
-            "not_applicable": not_applicable,
-            "config_not_ready": config_not_ready,
-            "config_invalid": config_invalid,
-            "diagnostic_only": diagnostic_only,
-            "main_direction_effective": md_eff,
-            "bottleneck_unconfirmed": bottleneck == "unconfirmed"}
+    base.update({"applicable": applicable, "critical": critical,
+                 "not_applicable": not_applicable,
+                 "config_not_ready": config_not_ready,
+                 "diagnostic_only": diagnostic_only,
+                 "main_direction_effective": md_eff})
+    return base
