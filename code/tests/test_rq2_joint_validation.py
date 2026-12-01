@@ -558,7 +558,10 @@ def main():
 
         # 正对照：全部合法（相机/尺寸/坐标/ROI/GCP/版本/会话），有实际
         # 密度与有效移动轨迹物理速度
-        rp0 = rj.joint_consume(rj.load_model_dir(legal_dir("pos", CALIB)))
+        # （显式 min_samples=3：本手算场景 1 人 3 对位移；共享配置默认
+        # 为 5，小样本场景须显式声明，不依赖默认）
+        rp0 = rj.joint_consume(rj.load_model_dir(legal_dir("pos", CALIB)),
+                               min_samples=3)
         d0 = rp0["det_occupancy"]["zones"]["A"]["density"]
         sp0 = rp0["dynamic_digest"]["windows"][0]["zones"]["A"]["speed"]
         check("正对照：合法实测标定有实际密度（0.01）",

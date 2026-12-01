@@ -25,6 +25,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "scripts"))
 import csi_quality_gate as m4      # noqa: E402
+import csi_rules as cr             # noqa: E402
 
 FIX = Path(__file__).resolve().parent / "fixtures" / "csi_m4_cases"
 FAILS = []
@@ -180,7 +181,8 @@ def main():
                 "scoring_eligible": True},
          "D2": {"status": "valid", "reason": None, "value": 1.0,
                 "scoring_eligible": True}},
-        {"mech2_candidate_lines": LINES, "min_valid_domains": 2})
+        {"mech2_candidate_lines": LINES, "min_valid_domains": 2,
+         "candidate_test_labeled": True})
     m2e = r["trigger_evidence"]["mechanism2"]
     check("机制2：valid 关键异常触发证据（按域+单位）",
           m2e is not None and m2e["domain"] == "D1"
@@ -193,7 +195,8 @@ def main():
                 "value": 9.9, "scoring_eligible": False},
          "D2": {"status": "valid", "reason": None, "value": 1.0,
                 "scoring_eligible": True}},
-        {"mech2_candidate_lines": LINES, "min_valid_domains": 2})
+        {"mech2_candidate_lines": LINES, "min_valid_domains": 2,
+         "candidate_test_labeled": True})
     check("机制2：degraded 下界不触发",
           r["trigger_evidence"]["mechanism2"] is None)
     r = m4.evaluate_gating(
@@ -203,7 +206,8 @@ def main():
                 "value": 9.9, "scoring_eligible": False},
          "D2": {"status": "valid", "reason": None, "value": 1.0,
                 "scoring_eligible": True}},
-        {"mech2_candidate_lines": LINES, "min_valid_domains": 2})
+        {"mech2_candidate_lines": LINES, "min_valid_domains": 2,
+         "candidate_test_labeled": True})
     check("机制2：低覆盖（资格 false）不触发",
           r["trigger_evidence"]["mechanism2"] is None)
     r = m4.evaluate_gating(
@@ -214,7 +218,8 @@ def main():
                 "scoring_eligible": True},
          "D2": {"status": "valid", "reason": None, "value": 1.0,
                 "scoring_eligible": True}},
-        {"mech2_candidate_lines": LINES, "min_valid_domains": 2})
+        {"mech2_candidate_lines": LINES, "min_valid_domains": 2,
+         "candidate_test_labeled": True})
     check("机制2：配置未就绪不触发",
           r["trigger_evidence"]["mechanism2"] is None)
     # 机制 2：D3 尚无合成标量（仅成分）时不虚构异常分值
@@ -228,9 +233,21 @@ def main():
                 "scoring_eligible": True}},
         {"mech2_candidate_lines": {"D3": {"low": None, "high": 0.5,
                                           "unit": "人 与 人/s"}},
-         "min_valid_domains": 2})
-    check("机制2：D3 未合成不虚构异常分值",
-          r["trigger_evidence"]["mechanism2"] is None)
+         "min_valid_domains": 2, "candidate_test_labeled": True})
+    check("机制2：D3 候选线显式拒绝（fault，不虚构标量阈值）",
+          r["output_state"] == "fault"
+          and any("D3" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    # D3 成分完整且 valid → 入有效集合（不合成、不归一化）——不含 D3 线
+    r = m4.evaluate_gating(
+        {"applicable": ["D1", "D3"], "critical": ["D1", "D3"],
+         "config_not_ready": []},
+        {"D1": {"status": "valid", "reason": None, "value": 1.0,
+                "scoring_eligible": True},
+         "D3": {"status": "valid", "reason": None, "value": None,
+                "components": {"N_stag": 50, "growth_per_s": 0.9},
+                "scoring_eligible": True}},
+        {"min_valid_domains": 2, "candidate_test_labeled": True})
     check("D3 成分完整且 valid → 入有效集合（不合成、不归一化）",
           r["valid_set"] == ["D1", "D3"]
           and r["output_state"] == "computable", str(r["valid_set"]))
@@ -244,7 +261,7 @@ def main():
                 "scoring_eligible": True}},
         {"mech2_candidate_lines": {"D6": {"low": None, "high": 0.5,
                                           "unit": "[0,1]"}},
-         "min_valid_domains": 2})
+         "min_valid_domains": 2, "candidate_test_labeled": True})
     check("机制2：阈值按域独立（D6 线不套 D1）",
           r["trigger_evidence"]["mechanism2"] is None)
     # 有效集合为空 → 无条件不可评估
@@ -259,8 +276,130 @@ def main():
           r["output_state"] == "unavailable"
           and r.get("reason") == "empty_valid_set", str(r.get("reason")))
 
+    # ---- 本轮裁定 §二：原始值范围合法性（负值/比例越界 → 结构化 fault，
+    #      不入 V、不触发机制 2/3；合法零值必须接受）----------------------
+    APP1 = {"applicable": ["D1"], "critical": ["D1"], "config_not_ready": []}
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": -0.1,
+                                         "scoring_eligible": True}})
+    check("负向：D1 原始值 -0.1（须非负）→ fault",
+          r["output_state"] == "fault"
+          and any("D1" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": 0.0,
+                                         "scoring_eligible": True}},
+                           {"min_valid_domains": 1})
+    check("合法零值：D1=0.0（真实空场）→ valid 入 V",
+          r["output_state"] == "computable"
+          and r["valid_set"] == ["D1"], str(r.get("output_state")))
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": 1.0,
+                                         "scoring_eligible": True},
+                                  "D5": {"status": "valid", "reason": None,
+                                         "value": 1.2,
+                                         "scoring_eligible": True}})
+    check("负向：D5 比例 1.2（须 ∈[0,1]）→ fault",
+          r["output_state"] == "fault"
+          and any("D5" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    r = m4.evaluate_gating(
+        {"applicable": ["D2", "D5"], "critical": ["D2"],
+         "config_not_ready": []},
+        {"D2": {"status": "valid", "reason": None, "value": 0.0,
+                "scoring_eligible": True},
+         "D5": {"status": "valid", "reason": None, "value": 0.0,
+                "scoring_eligible": True}},
+        {"min_valid_domains": 2})
+    check("合法零值：D2/D5=0.0（零流量/零比例）→ 接受",
+          r["output_state"] == "computable"
+          and r["valid_set"] == ["D2", "D5"], str(r.get("output_state")))
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": None, "components": None,
+                                         "scoring_eligible": True},
+                                  "D3": {"status": "valid", "reason": None,
+                                         "value": None,
+                                         "components": {"N_stag": -1,
+                                                        "growth_per_s": 0.5},
+                                         "scoring_eligible": True}})
+    check("负向：D3 N_stag=-1（须非负整数）→ fault",
+          r["output_state"] == "fault"
+          and any("D3" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": None, "components": None,
+                                         "scoring_eligible": True},
+                                  "D3": {"status": "valid", "reason": None,
+                                         "value": None,
+                                         "components": {"N_stag": 0.5,
+                                                        "growth_per_s": 0.5},
+                                         "scoring_eligible": True}})
+    check("负向：D3 N_stag=0.5（须整数，禁静默截断）→ fault",
+          r["output_state"] == "fault"
+          and any("D3" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    r = m4.evaluate_gating(
+        {"applicable": ["D3"], "critical": ["D3"], "config_not_ready": []},
+        {"D3": {"status": "valid", "reason": None, "value": None,
+                "components": {"N_stag": 5, "growth_per_s": -0.2},
+                "scoring_eligible": True}},
+        {"min_valid_domains": 1})
+    check("合法：D3 growth_per_s=-0.2（衰减允许负，须有限）→ valid 入 V",
+          r["output_state"] == "computable"
+          and r["valid_set"] == ["D3"], str(r.get("output_state")))
+
+    # ---- 本轮裁定 §二：mech2 候选线单位须与该域原始单位一致；候选阈值
+    #      仅在显式标注的合成候选测试开启（默认关闭）--------------------
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": 9.9,
+                                         "scoring_eligible": True}},
+                           {"mech2_candidate_lines":
+                            {"D1": {"low": None, "high": 5.0, "unit": "m/s"}},
+                            "candidate_test_labeled": True})
+    check("负向：mech2 单位不匹配（D1 写 m/s）→ fault",
+          r["output_state"] == "fault"
+          and any("unit" in f for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+    r = m4.evaluate_gating(APP1, {"D1": {"status": "valid", "reason": None,
+                                         "value": 9.9,
+                                         "scoring_eligible": True}},
+                           {"mech2_candidate_lines":
+                            {"D1": {"low": None, "high": 5.0, "unit": "人/m²"}},
+                            "candidate_test_labeled": False})
+    check("负向：未标注 candidate_test_labeled 设候选阈值 → fault（默认关闭）",
+          r["output_state"] == "fault"
+          and any("candidate_test_labeled" in f
+                  for f in r.get("fault_reasons", [])),
+          str(r.get("fault_reasons")))
+
+    # ---- 本轮裁定 §二：M2 透传进入最终门控结果（正式评分许可/会签状态/
+    #      规则版本/资格说明）；CSI/level 恒 null -----------------------------
+    r = m4.evaluate_gating(
+        {"applicable": ["D1", "D2"], "critical": ["D1"],
+         "config_not_ready": [], "formal_scoring_permitted": False,
+         "topology_pending_signoff": True,
+         "rules_config_version": cr.RULES_CONFIG_VERSION},
+        {"D1": {"status": "valid", "reason": None, "value": 1.0,
+                "scoring_eligible": True},
+         "D2": {"status": "valid", "reason": None, "value": 0.0,
+                "scoring_eligible": True}},
+        {"min_valid_domains": 2})
+    check("透传：formal_scoring_permitted=false / 会签状态 / 规则版本",
+          r["output_state"] == "computable"
+          and r["formal_scoring_permitted"] is False
+          and r["topology_pending_signoff"] is True
+          and r["rules_config_version"] == cr.RULES_CONFIG_VERSION,
+          f"got {r.get('formal_scoring_permitted')}/"
+          f"{r.get('topology_pending_signoff')}/"
+          f"{r.get('rules_config_version')}")
+    check("透传：资格说明（候选计算资格 ≠ 正式评分授权）",
+          "候选计算资格" in (r.get("eligibility_note") or ""),
+          str(r.get("eligibility_note")))
+    check("透传场景：csi/level 恒 null",
+          r["csi"] is None and r["level"] is None)
+
     print(f"\nM4 用例 {'全部通过' if not FAILS else '失败'}："
-          f"{len(files)} fixture + 13 负向/机制专项")
+          f"{len(files)} fixture + 专项负向/机制/范围合法性用例")
     return 1 if FAILS else 0
 
 

@@ -392,6 +392,38 @@ close_mosaic 重建免疫挂载修复（attach_augmentation + worker RNG 差异�
   负向（非法状态/非法参数/契约硬失败/机制 2 degraded 不触发）+
   csi-rules CI job（总数 13）。M3/M5/M6/M7 继续 HOLD；D8 拓扑与方向口径
   待会签；不重构第二批 B 计算语义。
+  2026-12-01 PR #22 复审裁定 ACCEPT WITH SCOPE 三组限定收尾（HEAD
+  `8268b4c` 统一可靠资格门控 + M2 修正 + M1→M2→M4 真实接线之上增量
+  整改，未重构已验收功能）：**§一 D7 停留时空因果**——正式评分输入一律
+  保守缺失（missing + dwell_online_basis_pending，scoring_eligible=false），
+  完整驻留段仅经 `offline_dwell_diagnostic`（新增按区域过滤，原实现未过滤
+  为裁定缺陷；窗口外段与 estimated 段不计入）作明确标注的离线诊断，禁止
+  仅截断结束时间后继承最终质量状态；S1 旧期望修正为六域有效 + 关键全
+  有效 → partial；新增反事实测试（相同前缀不同未来：滞留 A vs 跨入 B，
+  历史窗口 indicator_states 与门控结果完全一致；两区不同停留按区过滤
+  手算核验；低覆盖历史窗口全部域资格剥夺）。**§二 原始值及候选阈值合法
+  性**——D1/D2/D4/D7 非负有限、D5/D6 ∈[0,1]、D3 N_stag 非负整数、
+  growth_per_s 允许负但须有限（合法零值接受），越界统一结构化 fault 不
+  入 V、不触发机制 2/3；mech2 候选线 unit 必须与域真实单位一致，D3 无
+  会签合成标量显式拒绝候选线；候选阈值仅允许明确标注的合成候选测试
+  （candidate_test_labeled=true，默认关闭）；M2 的 formal_scoring_permitted
+  （恒 false）/topology_pending_signoff/rules_config_version 透传至最终门控
+  结果，computable/partial 仅候选计算资格（CSI/level 恒 null）。**§三 联合
+  配置一致性**——normalize_window_config 共享规范化入口，joint_consume
+  默认 min_samples 3→5 与 csi_rules 一致，同一实际参数驱动 dynamic/
+  adapter/gate，meta.window_config 记录实际窗口长/步长/覆盖率/样本数；
+  zone_cfgs 与真实 ROI 对账（未知区域显式拒绝、缺区域配置 →
+  region_config_missing 不可评估、zone_type 冲突 → config_invalid 且不得
+  借错误 open 配置解除 corridor 的 D6 关键性、主方向仅 corridor 生效、
+  拒绝零向量/空白版本/非法会签状态）；窗口级资格剥夺（usable=false 或
+  覆盖不足 → 全部域 scoring_eligible=false，值与原因保留）；S6 如实改名
+  「无标定合成样本（非 P0 真实 CSV 复算）」；规则配置版本升 csi-rules-v3.1。
+  全量本地回归通过（v0.2 十四例、v1 四十八例、动态二十三例、occupancy
+  九正六负、契约十八例、joint validation、M2 十例 + m2-08 真实接线、
+  M4 十六 fixture + 范围合法性/单位/标注/透传专项、M1→M2→M4 联调 8 场景
+  + D7 因果/配置一致性专项 51 项、v1.2 样本消费 5 例）。M3/M5/M6/M7 继续
+  HOLD（D8 拓扑/D3 域内合成/指标方向/D7 在线统计定义/非补偿口径待会签）；
+  正式阈值待 P1–P6 受控采集；Web 待夏确认。
 
 ## 三、已完成的前置工作（摘要）
 

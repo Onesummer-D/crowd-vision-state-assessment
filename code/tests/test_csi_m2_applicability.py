@@ -147,6 +147,31 @@ def main():
     check("负向：主方向 NaN 坐标 → config_invalid",
           any("main_directions.vector" in b for b in r["config_invalid"]),
           str(r["config_invalid"]))
+    # 本轮裁定 §三：主方向仅 corridor 生效——open 区域携带主方向属配置
+    # 错误，显式拒绝（不得静默忽略，也不得借错误 open 配置操纵 D6）
+    r = m2.evaluate_applicability(
+        {"zone_type": "open", "bottleneck": "false",
+         "activity_phase": "live", "mode": "formal",
+         "region_purpose": None,
+         "main_directions": {"vector": [1, 0], "version": "md-v1"}})
+    check("负向：open 区域配置主方向（仅 corridor 生效）→ config_invalid",
+          any("仅 corridor 生效" in b for b in r["config_invalid"])
+          and r["applicable"] == [] and r["critical"] == []
+          and r["main_direction_effective"] is None,
+          str(r["config_invalid"]))
+    # 本轮裁定 §二：正式评分许可/会签状态/规则版本随 M2 输出透传（M4
+    # 门控结果必须能读到同一实际值）
+    r = m2.evaluate_applicability(
+        {"zone_type": "corridor", "bottleneck": "false",
+         "activity_phase": "live", "mode": "formal",
+         "region_purpose": None, "main_directions": None})
+    check("透传字段齐备：formal_scoring_permitted/topology_pending_signoff/"
+          "rules_config_version",
+          r["formal_scoring_permitted"] is False
+          and r["topology_pending_signoff"] is True
+          and r["rules_config_version"] == cr.RULES_CONFIG_VERSION,
+          f"got {r['formal_scoring_permitted']}/"
+          f"{r['topology_pending_signoff']}/{r['rules_config_version']}")
 
     # P0.2：瓶颈 true/unconfirmed 时 D3 保持适用且关键，优先于通行区
     # entry 诊断口径（bottleneck=false 的 circulation 才剔入诊断）
@@ -198,9 +223,12 @@ def main():
               st6["status"] == "valid" and st6["value"] is not None
               and st6["samples"] == 30,
               str(st6))
-        check("m2-08 联调：门控有效集合实际成员 = 适用全集",
-              gating08["valid_set"] == app08["applicable"],
-              f"V={gating08['valid_set']}")
+        # 本轮裁定 §一：D7 保守缺失 → V = 适用集合 − {D7}，门控 partial
+        check("m2-08 联调：门控有效集合 = 适用全集 − {D7}，output=partial",
+              gating08["valid_set"] == [d for d in app08["applicable"]
+                                        if d != "D7"]
+              and gating08["output_state"] == "partial",
+              f"V={gating08['valid_set']} {gating08['output_state']}")
 
     print(f"\nM2 用例 {'全部通过' if not FAILS else '失败'}："
           f"{len(files)} fixture + 7 负向/优先级专项 + m2-08 真实接线")

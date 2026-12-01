@@ -67,7 +67,8 @@
   "min_valid_domains": 4,
   "min_samples": 5,
   "mech2_candidate_lines": {},
-  "high_density_threshold": 4.0
+  "high_density_threshold": 4.0,
+  "candidate_test_labeled": true
  },
  "expected": {
   "output_state": "unavailable",

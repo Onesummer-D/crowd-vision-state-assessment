@@ -75,6 +75,16 @@ def _norm_states(indicator_states):
         v = s.get("value")
         if v is not None and not _is_finite_num(v):
             raise ValueError(f"{d} value 非法：{v!r}")
+        # 原始值范围校验（本轮裁定 §二）：D1/D2/D4/D7 非负有限；
+        # D5/D6 ∈ [0,1]；合法零值接受（真实空场 0、零流量、零比例）。
+        # 越界 → 结构化 fault（不进入 V、不触发机制 2/3）。
+        if v is not None:
+            if d in ("D1", "D2", "D4", "D7") and v < 0:
+                raise ValueError(
+                    f"{d} 原始值越界：{v!r}（{cr.DOMAIN_UNITS[d]}，须非负）")
+            if d in ("D5", "D6") and not (0.0 <= v <= 1.0):
+                raise ValueError(
+                    f"{d} 原始值越界：{v!r}（比例域，须 ∈ [0,1]）")
         el = s.get("scoring_eligible", False)
         if not isinstance(el, bool):
             raise ValueError(
@@ -84,8 +94,17 @@ def _norm_states(indicator_states):
             if not isinstance(comp, dict):
                 raise ValueError(f"{d} components 非法：{comp!r}")
             for k, cv in comp.items():
-                if cv is not None and not _is_finite_num(cv):
+                if cv is None or not _is_finite_num(cv):
                     raise ValueError(f"{d} components[{k!r}] 非法：{cv!r}")
+            if d == "D3":
+                n_stag = comp.get("N_stag")
+                if n_stag is not None and (
+                        isinstance(n_stag, bool) or n_stag < 0
+                        or not float(n_stag).is_integer()):
+                    raise ValueError(
+                        f"D3 components['N_stag'] 越界：{n_stag!r}"
+                        "（滞留人数须为非负整数）")
+                # growth_per_s 允许负数（衰减），只要求有限（上面已校验）
         out[d] = {"status": st, "reason": s.get("reason"), "value": v,
                   "components": comp, "scoring_eligible": el}
     return out
@@ -144,6 +163,17 @@ def evaluate_gating(applicability, indicator_states, gating_params=None,
     base["applicable"] = applicable
     base["critical"] = critical
     base["config_not_ready"] = list(app.get("config_not_ready") or [])
+    # M2 透传（本轮裁定 §二）：正式评分许可、D8 拓扑会签状态与候选规则
+    # 版本进入最终门控结果；formal_scoring_permitted 恒 False 期间，
+    # computable/partial 仅表示候选计算资格，不代表正式评分授权。
+    base["formal_scoring_permitted"] = bool(
+        app.get("formal_scoring_permitted"))
+    base["topology_pending_signoff"] = bool(
+        app.get("topology_pending_signoff", True))
+    base["rules_config_version"] = app.get("rules_config_version")
+    base["eligibility_note"] = (
+        "computable/partial 仅表示当前候选计算资格，不代表正式评分授权"
+        "（D8 拓扑/D3 合成/方向口径会签前 formal_scoring_permitted=false）")
     not_ready = {e["domain"]: e["reason"] for e in base["config_not_ready"]}
 
     # ---- 集合唯一性与子集关系校验（违反 → 优先级 A fault）----------------

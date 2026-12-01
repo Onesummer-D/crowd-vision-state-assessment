@@ -7,14 +7,21 @@
     → csi_window_adapter（逐域消费真实 M1 输出）→ csi_quality_gate（M4）。
 
 覆盖八类场景：
-1. 合法实测标定接口模拟 + 移动轨迹（全域真实值）；
+1. 合法实测标定接口模拟 + 移动轨迹（六域真实值；D7 保守缺失）；
 2. 主方向相反时实际逆向比例变化（m2-08：真实 DynamicConfig 接线证据）；
 3. 必要主方向缺失（corridor 未配置主方向 → D6 未就绪，不产生提示证据）；
-4. 低覆盖但仍具有密度数值（密度值保留、资格被覆盖门控剥夺）；
+4. 低覆盖但仍具有密度数值（密度值保留、窗口级资格全部剥夺）；
 5. 标定会话失配（物理指标 missing，关键域不可得 → unavailable）；
-6. 无标定 P0 样本（密度 not_measured_calibration，不补 0）；
+6. 无标定合成样本（非 P0 真实 CSV 复算；密度 not_measured_calibration，
+   不补 0）；
 7. 样本数不足（min_samples 真实门控速度/方向）；
 8. 真实有效空场（密度 0.0 为真实值且可评分）。
+
+本轮裁定追加专项：
+- §一 D7 时空因果：离线诊断区域过滤手算；相同前缀不同未来（滞留 vs
+  跨区）历史窗口输出完全一致；
+- §三 配置一致性：默认 min_samples 与显式一致；zone_type 对账冲突/
+  缺区域配置/空白版本/未知区域显式拒绝。
 
 用法（仓库根目录）：
     python code/tests/test_csi_m1_m2_m4_wiring.py
@@ -99,11 +106,13 @@ def box_trk(f, tid, x1, y1="20", x2="40", y2="40", cam="cam_01"):
 
 
 def make_dir(root, dets_rows, trk_rows, n_frames=N_FRAMES, calib=CALIB,
-             session="sess_A", status_rows=None, bound=True):
+             session="sess_A", status_rows=None, bound=True,
+             zones_cam=None):
     """构造 v1.3 合法模型目录（相机绑定 + 实测标定）。
 
     bound=False：summary 声明 unbound，tracks 不带 camera_id（空场等
-    无轨迹场景，避免绑定契约误拒）。"""
+    无轨迹场景，避免绑定契约误拒）；zones_cam 可替换 ROI（多区域
+    反事实场景，默认单区全幅）。"""
     d = Path(root)
     d.mkdir(parents=True, exist_ok=True)
     _write_csv(d / "dets.csv",
@@ -150,7 +159,9 @@ def make_dir(root, dets_rows, trk_rows, n_frames=N_FRAMES, calib=CALIB,
     if session is not None:
         summary["session_id"] = session
     (d / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
-    (d / "zones.json").write_text(json.dumps(ZONES_CAM), encoding="utf-8")
+    (d / "zones.json").write_text(
+        json.dumps(zones_cam if zones_cam is not None else ZONES_CAM),
+        encoding="utf-8")
     if calib is not None:
         (d / "calib.json").write_text(json.dumps(calib), encoding="utf-8")
     return d
@@ -175,27 +186,36 @@ def moving_scene():
 def run_wiring(root, dets_rows, trk_rows, zone_cfg=ZONE_CFG_SIGNED,
                n_frames=N_FRAMES,
                calib=CALIB, session="sess_A", status_rows=None,
-               coverage_min=0.8, min_samples=3, w_index=1, bound=True):
+               coverage_min=0.8, min_samples=3, w_index=1, bound=True,
+               zone="A", zones_cam=None, zone_cfgs=None):
     """真实链路：建模 → 联合消费（M2 接线）→ 适配 → M4 门控。
 
+    zone/zones_cam/zone_cfgs：多区域与对账反例场景（默认单区 A）。
     返回 (joint_res, app, states, gating, window_index)。"""
     d = make_dir(root, dets_rows, trk_rows, n_frames=n_frames, calib=calib,
-                 session=session, status_rows=status_rows, bound=bound)
+                 session=session, status_rows=status_rows, bound=bound,
+                 zones_cam=zones_cam)
     loaded = rj.load_model_dir(d)
+    if zone_cfgs is None:
+        zone_cfgs = {"A": zone_cfg} if zone_cfg else None
     res = rj.joint_consume(loaded, coverage_min=coverage_min,
                            window_frames=WIN, step_frames=WIN,
-                           zone_cfgs={"A": zone_cfg} if zone_cfg else None,
+                           zone_cfgs=zone_cfgs,
                            min_samples=min_samples)
-    app = res["meta"]["csi_applicability"]["A"]
+    app = res["meta"]["csi_applicability"][zone]
     dyn_win = res["dynamic_digest"]["windows"][w_index]
-    wd = res["windows"][w_index]["window_density"]["A"]
+    wd = res["windows"][w_index]["window_density"][zone]
+    wc = cr.normalize_window_config({
+        "coverage_min": coverage_min, "min_samples": min_samples,
+        "window_frames": WIN, "step_frames": WIN})
     built = wa.build_indicator_states(
-        "A", app, dyn_win, wd, res["v1_track_segments"],
+        zone, app, dyn_win, wd, res["v1_track_segments"],
         session_id=res["meta"].get("session_id"),
         main_direction_version=res["meta"]["main_direction_config"]
-        ["versions"].get("A"),
+        ["versions"].get(zone),
         gating_params={"coverage_min": coverage_min,
-                       "min_samples": min_samples})
+                       "min_samples": min_samples},
+        window_config=wc)
     gating = m4.evaluate_gating(app, built["indicator_states"],
                                 {"coverage_min": coverage_min,
                                  "min_samples": min_samples})
@@ -253,18 +273,29 @@ def main():
               str(st["D3"]))
         check("S1 D2 消费 confirmed 流量", st["D2"]["status"] == "valid",
               str(st["D2"]))
-        check("S1 D7 可靠停留口径（observed/lower_bound）",
-              st["D7"]["status"] == "valid" and st["D7"]["samples"] == 3,
+        check("S1 D7 保守缺失（dwell_online_basis_pending，不继承未来观测）",
+              st["D7"]["status"] == "missing"
+              and st["D7"]["reason"] == "dwell_online_basis_pending"
+              and st["D7"]["scoring_eligible"] is False,
               str(st["D7"]))
-        check("S1 meta 保留窗口/会话/配置版本",
+        check("S1 meta 保留窗口/会话/配置版本/共享窗口配置",
               built["meta"]["window"]["frame_start"] == WIN
               and built["meta"]["main_direction_version"] == "md-v1"
-              and built["meta"]["gating_params"]["min_samples"] == 3,
+              and built["meta"]["gating_params"]["min_samples"] == 3
+              and built["meta"]["window_config"] == cr.normalize_window_config(
+                  {"coverage_min": 0.8, "min_samples": 3,
+                   "window_frames": WIN, "step_frames": WIN}),
               str(built["meta"]["window"]))
-        check("S1 门控：有效集合实际成员 = 适用全集，output=computable",
-              gating["valid_set"] == app["applicable"]
-              and gating["output_state"] == "computable",
+        # 本轮裁定 §一修正旧期望：D7 保守缺失 → 有效集合为适用集合减
+        # D7（六域有效）；关键 D1/D6 全有效但非关键 D7 缺失 → partial
+        check("S1 门控：有效集合 = 适用集合 − {D7}，output=partial",
+              gating["valid_set"] == ["D1", "D2", "D3", "D4", "D5", "D6"]
+              and gating["output_state"] == "partial",
               f"V={gating['valid_set']} state={gating['output_state']}")
+        check("S1 门控：D7 以 missing 明细留痕（dwell_online_basis_pending）",
+              ("D7", "dwell_online_basis_pending")
+              in {(m["domain"], m["reason"]) for m in gating["missing"]},
+              str(gating["missing"]))
         check("S1 无异常 → 机制2/3 均不触发",
               gating["trigger_evidence"]["mechanism2"] is None
               and (gating["trigger_evidence"]["mechanism3"] is None
@@ -347,6 +378,10 @@ def main():
               "D1" not in gating4["valid_set"]
               and gating4["output_state"] == "unavailable",
               f"V={gating4['valid_set']} {gating4['output_state']}")
+        check("S4 低覆盖窗口：全部域 scoring_eligible=False（窗口级资格剥夺）",
+              all(s["scoring_eligible"] is False for s in st4.values())
+              and built4["meta"]["window_ok"] is False,
+              str({k: s["scoring_eligible"] for k, s in st4.items()}))
         check("S4 机制2/3 不触发（低覆盖/降级无提示证据）",
               gating4["trigger_evidence"]["mechanism2"] is None
               and (gating4["trigger_evidence"]["mechanism3"] is None
@@ -378,7 +413,9 @@ def main():
                    or not gating5["trigger_evidence"]["mechanism3"]["fired"]),
               f"{gating5['output_state']} V={gating5['valid_set']}")
 
-        # ---- 场景 6：无标定 P0 样本 ------------------------------------
+        # ---- 场景 6：无标定合成样本（非 P0 真实 CSV 复算）----------------
+        # 裁定要求如实命名：本场景为合成轨迹去标定测试，不宣称消费过
+        # P0 火把节真实样本。
         res6, app6, built6, gating6, _ = run_wiring(
             td / "nocalib", dets, trks, calib=None)
         st6 = built6["indicator_states"]
@@ -442,8 +479,195 @@ def main():
               or not gating8["trigger_evidence"]["mechanism3"]["fired"],
               str(gating8["trigger_evidence"]))
 
+        # ---- 本轮裁定 §一：D7 时空因果反例 ------------------------------
+        # (a) 离线诊断必须按区域过滤（原实现缺陷），estimated 段不计入
+        #     可靠口径，窗口外段不计入
+        rows7 = [
+            (1, "A", 10, 2.0, True, True, 0, 9,
+             "confirmed", "confirmed", "observed"),
+            (2, "A", 10, 4.0, True, True, 0, 9,
+             "confirmed", "confirmed", "observed"),
+            (3, "B", 10, 100.0, True, True, 0, 9,
+             "confirmed", "confirmed", "observed"),
+            (4, "A", 10, 9.0, True, True, 10, 19,
+             "confirmed", "confirmed", "observed"),
+            (5, "A", 10, 1.0, True, True, 0, 9,
+             "confirmed", "confirmed", "estimated"),
+        ]
+        check("D7 离线诊断按区域过滤（A 中位 3.0/B 100.0，窗口外与 "
+              "estimated 不计）",
+              wa.offline_dwell_diagnostic(rows7, "A", 0, 9) == (3.0, 2)
+              and wa.offline_dwell_diagnostic(rows7, "B", 0, 9)
+              == (100.0, 1),
+              f"A={wa.offline_dwell_diagnostic(rows7, 'A', 0, 9)} "
+              f"B={wa.offline_dwell_diagnostic(rows7, 'B', 0, 9)}")
+        # (b) 相同前缀不同未来：窗口 0（历史）输出不得随未来输入变化。
+        #     两区 ROI：A 左半 [0,49]、B 右半 [50,100]；两数据集帧 0-9
+        #     完全相同，帧 10-19 未来不同（滞留 A vs 跨入 B）。
+        zones_ab = {"camera_id": "cam_01",
+                    "coordinate_system": "image_px_top_left_y_down",
+                    "zones": [{"name": "A", "type": "open",
+                               "x1": 0, "y1": 0, "x2": 49, "y2": 100},
+                              {"name": "B", "type": "open",
+                               "x1": 50, "y1": 0, "x2": 100, "y2": 100}]}
+        cfg_open = {"zone_type": "open", "bottleneck": "false",
+                    "activity_phase": "live", "mode": "formal",
+                    "region_purpose": None, "main_directions": None}
+
+        def _prefix_scene(future):
+            dets_p, trks_p = [], []
+            for f in range(N_FRAMES):
+                if f < 10:
+                    xs = (10 + 3 * f, 5 + 3 * f)      # 共同前缀（均在 A）
+                elif future == "stay":
+                    xs = (37, 32)                      # 滞留 A
+                else:                                   # cross：跨入 B
+                    xs = (42 + 3 * (f - 10), 37 + 3 * (f - 10))
+                for tid, x in ((1, xs[0]), (2, xs[1])):
+                    dets_p.append(box_det(f, x, "20", str(x + 20), "40"))
+                    trks_p.append(box_trk(f, tid, x, "20", str(x + 20),
+                                          "40"))
+            return dets_p, trks_p
+
+        dets_stay, trks_stay = _prefix_scene("stay")
+        dets_x, trks_x = _prefix_scene("cross")
+        _, _, b_stay, g_stay, _ = run_wiring(
+            td / "pfx_stay", dets_stay, trks_stay, w_index=0,
+            zones_cam=zones_ab, zone_cfgs={"A": cfg_open, "B": cfg_open})
+        _, _, b_x, g_x, _ = run_wiring(
+            td / "pfx_cross", dets_x, trks_x, w_index=0,
+            zones_cam=zones_ab, zone_cfgs={"A": cfg_open, "B": cfg_open})
+        check("D7 反事实：相同前缀不同未来（滞留 vs 跨区），历史窗口 "
+              "indicator_states 完全一致",
+              b_stay["indicator_states"] == b_x["indicator_states"])
+        check("D7 反事实：历史窗口门控结果（含 missing/证据/透传）完全一致",
+              g_stay == g_x)
+        # 直接对 joint 消费的 v1 驻留段做区域过滤手算核验
+        res_stay, _, _, _, _ = run_wiring(
+            td / "pfx_stay2", dets_stay, trks_stay, w_index=0,
+            zones_cam=zones_ab, zone_cfgs={"A": cfg_open, "B": cfg_open})
+        segA = wa.offline_dwell_diagnostic(
+            res_stay["v1_track_segments"], "A", 0, 9)
+        segB = wa.offline_dwell_diagnostic(
+            res_stay["v1_track_segments"], "B", 0, 9)
+        check("D7 反事实：滞留场景离线诊断仅 A 有可靠段（B 为空）",
+              segA[1] > 0 and segB == (None, 0),
+              f"A={segA} B={segB}")
+        res_x2, _, _, _, _ = run_wiring(
+            td / "pfx_cross2", dets_x, trks_x, w_index=0,
+            zones_cam=zones_ab, zone_cfgs={"A": cfg_open, "B": cfg_open})
+        segAx = wa.offline_dwell_diagnostic(
+            res_x2["v1_track_segments"], "A", 0, 9)
+        segBx = wa.offline_dwell_diagnostic(
+            res_x2["v1_track_segments"], "B", 0, 9)
+        check("D7 反事实：跨区场景历史窗口 B 本无观测（诊断为空），未来"
+              "窗口 B 有可靠段",
+              segBx == (None, 0)
+              and wa.offline_dwell_diagnostic(
+                  res_x2["v1_track_segments"], "B", 10, 19)[1] > 0
+              and wa.offline_dwell_diagnostic(
+                  res_x2["v1_track_segments"], "A", 0, 9)[1] > 0,
+              f"A={segAx} B={segBx}")
+        # (c) 低覆盖 + 样本不足窗口：历史窗口资格全部剥夺（不随未来恢复）
+        # 契约：无效帧不得残留 det/trk 行 → 只在偶数帧布设观测
+        dets_low = [r for r in dets_stay if int(r[0]) % 2 == 0]
+        trks_low = [r for r in trks_stay if int(r[0]) % 2 == 0]
+        _, _, built_low, _, _ = run_wiring(
+            td / "pfx_low", dets_low, trks_low,
+            w_index=0, zones_cam=zones_ab,
+            zone_cfgs={"A": cfg_open, "B": cfg_open},
+            status_rows=[[str(f), "valid" if f % 2 == 0 else "invalid"]
+                         for f in range(N_FRAMES)])
+        check("D7 反事实：低覆盖历史窗口全部域 scoring_eligible=False",
+              all(s["scoring_eligible"] is False
+                  for s in built_low["indicator_states"].values()),
+              str({k: s["scoring_eligible"]
+                   for k, s in built_low["indicator_states"].items()}))
+
+        # ---- 本轮裁定 §三：联合配置一致性 + zone_cfgs 对账 -------------
+        # (a) 默认 min_samples 与显式一致（共享规范化配置入口驱动全链路）
+        d_cfg = make_dir(td / "cfgcons", dets, trks)
+        loaded_cfg = rj.load_model_dir(d_cfg)
+        res_def = rj.joint_consume(loaded_cfg, coverage_min=0.8,
+                                   window_frames=WIN, step_frames=WIN,
+                                   zone_cfgs={"A": ZONE_CFG_SIGNED})
+        res_exp = rj.joint_consume(loaded_cfg, coverage_min=0.8,
+                                   window_frames=WIN, step_frames=WIN,
+                                   zone_cfgs={"A": ZONE_CFG_SIGNED},
+                                   min_samples=cr.DEFAULT_PARAMS[
+                                       "min_samples"])
+        check("S9 默认 min_samples = csi_rules 默认（5），显式传 5 全链路"
+              " 配置一致",
+              res_def["meta"]["window_config"]["min_samples_candidate"] == 5
+              == cr.DEFAULT_PARAMS["min_samples"]
+              and res_def["meta"]["window_config"]
+              == res_exp["meta"]["window_config"],
+              str(res_def["meta"]["window_config"]))
+        # (b) 区域类型冲突：配置 open vs ROI corridor → config_invalid → fault
+        _, app_ct, _, gating_ct, _ = run_wiring(
+            td / "typeconflict", dets, trks,
+            zone_cfg=dict(ZONE_CFG_SIGNED, zone_type="open"))
+        check("S10 zone_type 对账冲突（配置 open vs ROI corridor）→ "
+              "config_invalid，门控 fault",
+              any("zone_type" in b for b in app_ct["config_invalid"])
+              and gating_ct["output_state"] == "fault",
+              f"{app_ct['config_invalid']} {gating_ct['output_state']}")
+        # (c) 缺区域配置：两区 ROI 只配置 A → B region_config_missing
+        d_mc = make_dir(td / "misszone", dets, trks, zones_cam=zones_ab)
+        res_mc = rj.joint_consume(rj.load_model_dir(d_mc), coverage_min=0.8,
+                                  window_frames=WIN, step_frames=WIN,
+                                  zone_cfgs={"A": cfg_open})
+        app_mc = res_mc["meta"]["csi_applicability"]
+        gating_mc = m4.evaluate_gating(
+            app_mc["B"], {}, {"min_valid_domains": 1})
+        check("S11 缺区域配置（B 无配置）→ region_config_missing，门控 "
+              "unavailable（empty_applicable_set）",
+              app_mc["B"].get("region_config_missing") is True
+              and app_mc["B"]["config_not_ready"] ==
+              [{"domain": "ALL", "reason": "region_config_missing"}]
+              and gating_mc["output_state"] == "unavailable"
+              and gating_mc.get("reason") == "empty_applicable_set",
+              f"{app_mc['B'].get('config_not_ready')} "
+              f"{gating_mc.get('reason')}")
+        # (d) 空白主方向版本 → config_invalid → fault
+        _, app_bv, _, gating_bv, _ = run_wiring(
+            td / "badver", dets, trks,
+            zone_cfg=dict(ZONE_CFG_SIGNED,
+                          main_directions={"vector": [1, 0], "version": ""}))
+        check("S12 空白主方向版本 → config_invalid，门控 fault",
+              any("main_directions.version" in b
+                  for b in app_bv["config_invalid"])
+              and gating_bv["output_state"] == "fault",
+              f"{app_bv['config_invalid']} {gating_bv['output_state']}")
+        # (e) 非法会签状态（非布尔）→ 显式拒绝（ValueError）
+        try:
+            rj.joint_consume(loaded_cfg, coverage_min=0.8,
+                             window_frames=WIN, step_frames=WIN,
+                             zone_cfgs={"A": dict(ZONE_CFG_SIGNED,
+                                                  signoffs={
+                                                      "D2_exit_relabel":
+                                                      "yes"})})
+            check("S13 非法会签状态（非布尔）→ 显式拒绝", False, "未拒绝")
+        except ValueError:
+            check("S13 非法会签状态（非布尔）→ 显式拒绝", True)
+        # (f) 未知区域 → 显式拒绝（ValueError）
+        try:
+            rj.joint_consume(loaded_cfg, coverage_min=0.8,
+                             window_frames=WIN, step_frames=WIN,
+                             zone_cfgs={"ZZ": ZONE_CFG_SIGNED})
+            check("S14 zone_cfgs 含未知区域 ZZ → 显式拒绝", False, "未拒绝")
+        except ValueError:
+            check("S14 zone_cfgs 含未知区域 ZZ → 显式拒绝", True)
+        # (g) corridor 不得借错误 open 配置解除 D6 关键性（与 S10 同源，
+        #     显式断言关键集合随对账拒绝清空而非被操纵）
+        check("S15 对账冲突时适用/关键集合清空（不得借 open 配置操纵 "
+              "D6 关键性）",
+              app_ct["applicable"] == [] and app_ct["critical"] == [],
+              f"{app_ct['applicable']} {app_ct['critical']}")
+
     print(f"\nM1→M2→M4 联调 {'全部通过' if not FAILS else '失败'}："
-          "8 场景（实际调用 M1/M2/M4，无 missing 预注入）")
+          "8 场景 + D7 因果/配置一致性专项（实际调用 M1/M2/M4，"
+          "无 missing 预注入）")
     return 1 if FAILS else 0
 
 

@@ -109,7 +109,8 @@ w(m2dir, "m2-08", {"case_id": "m2-08",
     "expected": {"applicable": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"],
                  "critical": ["D1", "D6"],
                  "main_direction_effective": {"vector": [1, 0],
-                                              "version": "md-v1"}}})
+                                              "version": "md-v1",
+                                              "coordinate_frame": "ground"}}})
 
 # ---------------- M4 ----------------
 def st(status, reason=None, value=None, elig=False):
@@ -139,7 +140,9 @@ def all_valid(**vals):
 
 PARAMS = {"coverage_min": 0.8, "min_valid_domains": 4, "min_samples": 5,
           "mech2_candidate_lines": {}, "high_density_threshold": None}
-HIGH = dict(PARAMS, high_density_threshold=4.0)
+# 合成候选测试显式标注（本轮裁定 §二：未会签异常方向仅允许明确标注的
+# 合成候选测试，默认关闭）；m4-15/16 为手工追加 fixture，不在本脚本内
+HIGH = dict(high_density_threshold=4.0, candidate_test_labeled=True)
 
 app01 = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"], "critical": ["D1"],
          "config_not_ready": []}

@@ -283,18 +283,37 @@ def load_model_dir(model_dir, zones_path=None, calib_path=None,
 
 
 def joint_consume(loaded, coverage_min=0.8, window_frames=300,
-                  step_frames=300, zone_cfgs=None, min_samples=3):
+                  step_frames=300, zone_cfgs=None, min_samples=None):
     """执行双源消费并返回合并结果（见模块 docstring）。
 
-    zone_cfgs（PR #22 复审 P0.3 接线）：{区域名: M2 四轴+额外配置 dict}。
-    提供时按链路 外部区域配置 → M2 适用性 → M1 动态计算 处理：逐区域
-    运行 csi_applicability.evaluate_applicability，将
+    zone_cfgs（PR #22 复审 P0.3 接线 + 本轮裁定 §三 对账）：
+    {区域名: M2 四轴+额外配置 dict}。提供时按链路 外部区域配置 → M2
+    适用性 → M1 动态计算 处理：逐区域运行
+    csi_applicability.evaluate_applicability，将
     main_direction_effective.vector **实际传入**
     DynamicConfig.main_directions（不得仅登记配置而不生效），配置版本
     单独进入 meta.main_direction_config；M2 适用性输出留存于
-    meta.csi_applicability 供窗口适配与 M4 门控消费。min_samples 为
-    每指标最少有效样本数候选配置，与门控参数保持一致（默认 3）。
+    meta.csi_applicability 供窗口适配与 M4 门控消费。
+    **对账规则**：zone_cfgs 不得含未知区域（显式拒绝）；真实 ROI 中
+    存在但缺少配置的区域 → region_config_missing（该域不可评估）；
+    配置 zone_type 与真实 ROI zone_type 冲突 → config_invalid（不得借
+    错误 open 配置解除 corridor 的 D6 关键性）；主方向仅 corridor
+    生效（M2 拒绝）；非法会签状态显式拒绝（M2 validate_signoffs）。
+
+    窗口/门控参数经 csi_rules.normalize_window_config 共享规范化入口
+    （本轮裁定 §三）：min_samples 默认取 csi_rules 默认（5），同一实际
+    参数驱动 dynamic、adapter 与 gate；meta.window_config 记录实际
+    窗口长度、步长、覆盖率门槛与样本数。
     """
+    wc = cr.normalize_window_config({
+        "coverage_min": coverage_min,
+        "min_samples": cr.DEFAULT_PARAMS["min_samples"]
+        if min_samples is None else min_samples,
+        "window_frames": window_frames, "step_frames": step_frames})
+    coverage_min = wc["coverage_min"]
+    min_samples = wc["min_samples"]
+    window_frames = wc["window_frames"]
+    step_frames = wc["step_frames"]
     run_meta = loaded["run_meta"]
     fps = run_meta["fps"]
     n_frames = run_meta["n_frames"]
@@ -312,12 +331,41 @@ def joint_consume(loaded, coverage_min=0.8, window_frames=300,
                     zones_meta=zones_meta, track_meta=loaded["track_meta"])
     frame_rows, track_rows, summary_rows, zone_names, quality, obs_rows = v1
 
-    # ---- PR #22 复审 P0.3：M2 适用性 → 主方向实际传入动态计算 ----------
+    # ---- PR #22 复审 P0.3 + 本轮裁定 §三：M2 适用性 → 主方向实际
+    # 传入动态计算 + zone_cfgs 对账 --------------------------------------
     main_directions, md_versions, app_map = {}, {}, {}
     if zone_cfgs:
+        unknown = sorted(set(zone_cfgs) - set(zone_names))
+        if unknown:
+            raise ValueError(
+                f"zone_cfgs 含未知区域 {unknown}（显式拒绝；区域配置"
+                f"必须与真实 ROI 一致）")
+        roi_type = {zz.name: zz.zone_type for zz in zones}
         for z in zone_names:
             cfg = (zone_cfgs or {}).get(z)
             if cfg is None:
+                # 缺少区域配置：该域明确不可评估（配置未就绪），不静默
+                app_map[z] = {
+                    "applicable": [], "critical": [], "not_applicable": [],
+                    "config_not_ready": [{"domain": "ALL",
+                                          "reason": "region_config_missing"}],
+                    "config_invalid": [], "diagnostic_only": [],
+                    "region_config_missing": True,
+                    "topology_pending_signoff": True,
+                    "formal_scoring_permitted": False,
+                    "main_direction_effective": None}
+                continue
+            if cfg.get("zone_type") != roi_type.get(z):
+                # 区域类型冲突：显式拒绝（不得借错误 open 配置解除
+                # corridor 的 D6 关键性）
+                app_map[z] = {
+                    "applicable": [], "critical": [], "not_applicable": [],
+                    "config_not_ready": [],
+                    "config_invalid": [
+                        f"zone_type 对账冲突：配置 {cfg.get('zone_type')!r}"
+                        f" vs 真实 ROI {roi_type.get(z)!r}"],
+                    "diagnostic_only": [],
+                    "main_direction_effective": None}
                 continue
             so = cfg.get("signoffs")
             app = m2.evaluate_applicability(

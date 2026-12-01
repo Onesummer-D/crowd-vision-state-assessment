@@ -14,8 +14,9 @@
 - D4 速度：person_median_mps（含 n_persons 样本数）；
 - D5 方向集中度：resultant_R（含 n_moving_pairs）；
 - D6 逆向比例：reverse_ratio（仅 corridor 声明主方向时存在）；
-- D7 停留：v1 驻留段可靠口径（dwell_status ∈ observed/lower_bound，
-  estimated 不得作为可靠停留下界）的窗口中位停留；
+- D7 停留：**保守缺失**（dwell_online_basis_pending，scoring_eligible
+  =false）——完整驻留段存在时空因果问题，仅 offline_dwell_diagnostic
+  （区域过滤、明确标注离线诊断）可用，正式评分待在线口径会签；
 - D8 仅诊断信息（trend），不入评分状态。
 
 缺少可靠字段或必要条件时明确 missing（带原因码），不补 0。
@@ -56,15 +57,23 @@ def _finite(v):
         and math.isfinite(v)
 
 
-def reliable_dwell_median(track_rows, frame_start, frame_end):
-    """窗口 [frame_start, frame_end] 内可靠停留口径中位时长。
+def offline_dwell_diagnostic(track_rows, zone, frame_start, frame_end):
+    """**离线诊断**（不参与正式评分）：窗口 [frame_start, frame_end] 内
+    指定区域的可靠口径（dwell_status ∈ observed/lower_bound）中位停留。
 
-    只统计与窗口有交集的驻留段中 dwell_status 为 observed/lower_bound
-    的段（estimated 不计入可靠下界）；无可靠段 → (None, 0)。"""
+    按**区域过滤**（本轮裁定 §一：原实现未按 zone 过滤）；使用完整驻留
+    段时长与最终质量状态，仅用于明确标注的离线诊断，**禁止**作为窗口
+    评分输入（不得仅截断结束时间后继承最终质量状态）。历史窗口的正式
+    输出不得随未来输入变化——正式 D7 评分输入采用保守缺失方案
+    （dwell_online_basis_pending，见 build_indicator_states）。
+
+    返回 (median, n)；无可靠段 → (None, 0)。"""
     dwells = []
     for r in track_rows:
         # track_rows: (tid, zone, frames, dwell, entered, exited,
         #              start, end, enter_class, exit_class, dwell_status)
+        if r[1] != zone:
+            continue
         if r[10] not in RELIABLE_DWELL_STATUS:
             continue
         if r[7] < frame_start or r[6] > frame_end:
@@ -95,15 +104,22 @@ def _state(status, reason=None, value=None, eligible=False,
 def build_indicator_states(zone, applicability, dyn_window,
                            window_density, track_rows,
                            session_id=None, main_direction_version=None,
-                           gating_params=None):
+                           gating_params=None, window_config=None):
     """逐域消费真实 M1 窗口输出，构造 M4 indicator_states。
 
     zone：区域名；applicability：M2 该区域输出；dyn_window：
     compute_dynamic 的单个窗口 dict；window_density：occupancy 统一
     窗口密度（window_density + apply_window_scoring_gate 输出，允许
-    None）；track_rows：v1 驻留段（D7）；session_id / 
-    main_direction_version：留痕元数据；gating_params：记录候选配置
-    版本一致性。
+    None）；track_rows：v1 驻留段（仅供 offline_dwell_diagnostic 离线
+    诊断，正式 D7 为保守缺失）；session_id / main_direction_version：
+    留痕元数据；gating_params：记录候选配置版本一致性；
+    window_config：共享规范化窗口配置（window_frames/step_frames/
+    coverage_min/min_samples，csi_rules.normalize_window_config 输出）。
+
+    窗口级资格剥夺（本轮裁定 §三）：窗口不可用（usable=False）或
+    valid_frame_coverage < coverage_min 时，**全部域** scoring_eligible
+    强制 false（保留实测值与原因，适配器不得将不可靠窗口标记为
+    valid 资格）。
 
     返回 {"indicator_states": {D1..D7}, "meta": {...}}；meta 保留原始
     值、单位、样本数、原因、区域/会话/窗口与配置版本。
@@ -219,14 +235,21 @@ def build_indicator_states(zone, applicability, dyn_window,
             unit=cr.DOMAIN_UNITS["D6"],
             samples=direction.get("n_moving_pairs"))
 
-    # ---- D7 停留（v1 可靠口径中位，estimated 不计入）--------------------
-    med, n_rel = reliable_dwell_median(track_rows or [], fs, fe)
-    if med is None:
-        states["D7"] = _state("missing", "dwell_reliable_insufficient",
-                              unit=cr.DOMAIN_UNITS["D7"], samples=0)
-    else:
-        states["D7"] = _state("valid", None, value=med, eligible=True,
-                              unit=cr.DOMAIN_UNITS["D7"], samples=n_rel)
+    # ---- D7 停留（保守缺失方案，本轮裁定 §一）---------------------------
+    # 完整驻留段存在时空因果问题（未按区域过滤、使用完整段时长与最终
+    # 质量状态，可能引入窗口结束后的观测）。正式评分输入一律
+    # missing + dwell_online_basis_pending，scoring_eligible=false；
+    # 完整段仅用于 offline_dwell_diagnostic（区域过滤、明确标注的离线
+    # 诊断），不得仅截断结束时间后继承最终质量状态。
+    states["D7"] = _state("missing", "dwell_online_basis_pending",
+                          unit=cr.DOMAIN_UNITS["D7"], samples=0)
+
+    # ---- 窗口级资格剥夺（低覆盖/不可用窗口不得标记 valid 资格）----------
+    window_ok = dyn_window.get("usable") is not False and (
+        coverage is None or coverage >= params["coverage_min"])
+    if not window_ok:
+        for st in states.values():
+            st["scoring_eligible"] = False
 
     meta = {
         "zone": zone,
@@ -236,6 +259,8 @@ def build_indicator_states(zone, applicability, dyn_window,
                    "usable": dyn_window.get("usable")},
         "main_direction_version": main_direction_version,
         "rules_config_version": cr.RULES_CONFIG_VERSION,
+        "window_config": dict(window_config or {}),
+        "window_ok": window_ok,
         "gating_params": {
             "coverage_min": params["coverage_min"],
             "min_samples": params["min_samples"],

@@ -13,11 +13,21 @@ PR #22 复审整改（P0.1/P0.2）：
 - coverage_min ∈ (0,1]；min_samples / min_valid_domains 为合法正整数
   （拒绝布尔、非整数、NaN 与非法范围）；未知配置项显式拒绝；
 - 候选阈值默认关闭（None / 空表），不提前冻结正式值。
+
+PR #22 本轮裁定整改（§二/§三）：
+- 指标原始值范围：D1/D2/D4/D7 非负有限；D5/D6 ∈ [0,1]；D3 N_stag
+  非负整数、growth_per_s 有限（允许负）——范围校验在 M4 _norm_states；
+- mech2 候选线 unit 必须与 DOMAIN_UNITS[域] 一致（不得仅非空串），
+  D3 尚无会签合成标量 → 显式拒绝 D3 候选线；
+- 候选阈值（mech2 线/高密度阈值）仅在显式标注的合成候选测试开启：
+  params 须含 candidate_test_labeled=true，否则拒绝；默认关闭；
+- normalize_window_config：共享规范化窗口/门控配置入口，同一实际
+  参数驱动 dynamic、adapter 与 gate（joint_consume 默认经此入口）。
 """
 import math
 
 # ---- 规则配置版本（随配置变更留痕，进入 M2 输出与联合消费 meta）---------
-RULES_CONFIG_VERSION = "csi-rules-v3"
+RULES_CONFIG_VERSION = "csi-rules-v3.1"
 
 # ---- 四轴词表（M2 v3 §一）----------------------------------------------
 ZONE_TYPES = ("open", "corridor")
@@ -51,6 +61,9 @@ DEFAULT_PARAMS = {
     "mech2_candidate_lines": {},
     # 机制 3 候选高密度阈值（人/m²，D1 单位固定）；None = 关闭
     "high_density_threshold": None,
+    # 合成候选测试显式标注（本轮裁定：未会签异常方向仅允许明确标注的
+    # 合成候选测试，默认关闭）：设置任何候选阈值时必须为 true
+    "candidate_test_labeled": False,
 }
 
 _PARAM_KEYS = set(DEFAULT_PARAMS)
@@ -94,14 +107,22 @@ def validate_params(params):
 
     - 未知配置项显式拒绝（不静默忽略）；
     - coverage_min ∈ (0,1]；min_samples / min_valid_domains 合法正整数；
-    - 机制 2 候选线按域+单位独立配置，仅接受评分域，low < high；
-    - 机制 3 候选阈值 None 或正有限数（人/m²）。
+    - 机制 2 候选线按域+单位独立配置，仅接受评分域，low < high，
+      unit 必须与 DOMAIN_UNITS[域] 一致；D3 尚无会签合成标量，拒绝
+      D3 候选线（不虚构标量阈值）；
+    - 机制 3 候选阈值 None 或正有限数（人/m²）；
+    - 设置任何候选阈值（机制 2 线非空或机制 3 阈值非 None）时
+      candidate_test_labeled 必须为 true（合成候选测试显式标注）。
     """
     p = dict(DEFAULT_PARAMS)
     p.update(params or {})
     unknown = set(p) - _PARAM_KEYS
     if unknown:
         raise ValueError(f"门控参数含未知配置项：{sorted(unknown)}")
+    labeled = p["candidate_test_labeled"]
+    if not isinstance(labeled, bool):
+        raise ValueError(
+            f"门控参数非法：candidate_test_labeled={labeled!r}（须为布尔）")
     cov = p["coverage_min"]
     if isinstance(cov, bool) or not isinstance(cov, (int, float)) \
             or not math.isfinite(cov) or not (0.0 < cov <= 1.0):
@@ -120,6 +141,10 @@ def validate_params(params):
         if d not in SCORING_DOMAINS:
             raise ValueError(
                 f"门控参数非法：mech2_candidate_lines 含未知域 {d!r}")
+        if d == "D3":
+            raise ValueError(
+                "门控参数非法：D3 尚无会签合成标量，不接受 D3 候选阈值"
+                "（禁止虚构 D3 标量）")
         if not isinstance(line, dict):
             raise ValueError(f"门控参数非法：mech2_candidate_lines[{d!r}]")
         low, high = line.get("low"), line.get("high")
@@ -131,9 +156,10 @@ def validate_params(params):
             raise ValueError(
                 f"门控参数非法：mech2_candidate_lines[{d}] 须 low < high")
         unit = line.get("unit")
-        if not isinstance(unit, str) or not unit.strip():
+        if unit != DOMAIN_UNITS[d]:
             raise ValueError(
-                f"门控参数非法：mech2_candidate_lines[{d}].unit 须为非空串")
+                f"门控参数非法：mech2_candidate_lines[{d}].unit 必须与该域"
+                f"原始字段单位一致（{DOMAIN_UNITS[d]!r}），实际 {unit!r}")
         norm_lines[d] = {"low": low, "high": high, "unit": unit}
     p["mech2_candidate_lines"] = norm_lines
     hdt = p["high_density_threshold"]
@@ -143,7 +169,38 @@ def validate_params(params):
             raise ValueError(
                 f"门控参数非法：high_density_threshold={hdt!r}"
                 "（须为 None 或正有限数，人/m²）")
+    if (norm_lines or hdt is not None) and not labeled:
+        raise ValueError(
+            "门控参数非法：设置候选阈值（机制 2 线/机制 3 阈值）时"
+            "candidate_test_labeled 必须为 true（合成候选测试显式标注，"
+            "默认关闭）")
     return p
+
+
+def normalize_window_config(params=None):
+    """共享规范化窗口/门控配置入口（本轮裁定 §三）：同一实际参数驱动
+    dynamic、adapter 与 gate。返回 {"coverage_min", "min_samples",
+    "window_frames", "step_frames"}；全部经显式校验，非法即拒绝
+    （禁止静默截断）。"""
+    p = dict(params or {})
+    unknown = set(p) - {"coverage_min", "min_samples",
+                        "window_frames", "step_frames"}
+    if unknown:
+        raise ValueError(f"窗口配置含未知配置项：{sorted(unknown)}")
+    gp = validate_params({"coverage_min": p.get("coverage_min", 0.8),
+                          "min_samples": p.get("min_samples",
+                                                DEFAULT_PARAMS["min_samples"]),
+                          "min_valid_domains": DEFAULT_PARAMS[
+                              "min_valid_domains"],
+                          "mech2_candidate_lines": None,
+                          "high_density_threshold": None,
+                          "candidate_test_labeled": False})
+    wf = p.get("window_frames", 300)
+    sf = p.get("step_frames", 300)
+    return {"coverage_min": gp["coverage_min"],
+            "min_samples": gp["min_samples"],
+            "window_frames": _strict_positive_int("window_frames", wf),
+            "step_frames": _strict_positive_int("step_frames", sf)}
 
 
 def validate_signoffs(signoffs):

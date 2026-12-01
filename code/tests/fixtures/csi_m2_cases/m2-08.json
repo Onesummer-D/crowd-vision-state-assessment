@@ -38,7 +38,8 @@
     1,
     0
    ],
-   "version": "md-v1"
+   "version": "md-v1",
+   "coordinate_frame": "ground"
   }
  }
 }

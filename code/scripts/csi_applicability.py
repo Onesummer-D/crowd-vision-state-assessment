@@ -139,6 +139,13 @@ def evaluate_applicability(zone_cfg, signoffs=None):
     purpose = z.get("region_purpose")
     md = z.get("main_directions")
 
+    # 主方向仅在 corridor 生效（本轮裁定 §三）：open 区域携带主方向属
+    # 配置错误，显式拒绝（不得静默忽略，也不得借此操纵 D6 适用性）
+    if zone_type == "open" and md is not None:
+        base["config_invalid"] = [
+            "main_directions: 仅 corridor 生效（open 区域不得配置主方向）"]
+        return base
+
     applicable, critical = [], []
     not_applicable, config_not_ready = [], []
     diagnostic_only = []   # 诊断口径（通行区 entry 滞留；D8 单独声明）
@@ -207,7 +214,9 @@ def evaluate_applicability(zone_cfg, signoffs=None):
 
     md_eff = None
     if md is not None:
-        md_eff = {"vector": list(md["vector"]), "version": md["version"]}
+        # 地面坐标口径明确标注（单主方向边界，双向为候选）
+        md_eff = {"vector": list(md["vector"]), "version": md["version"],
+                  "coordinate_frame": "ground"}
     base.update({"applicable": applicable, "critical": critical,
                  "not_applicable": not_applicable,
                  "config_not_ready": config_not_ready,
