@@ -1,22 +1,26 @@
-# CSI M2/M4 实施准备（仅准备，不实现代码）
+# CSI M2/M4 实施准备（2026-11-30 已按放行实施）
 
-状态：**准备文档**（2026-11-29 复审裁定批准 M2/M4 文件拆分、依赖、测试
-入口与逐模块实施计划的准备）。本文档不含任何实现代码；正式实施须待
-M1 验收、规则表（M2 v2 / M4 v2）复审通过、PR #16 联合验收及接口冻结
-后按裁定放行。
+状态：**已实施**（2026-11-30 终审裁定放行 M2/M4 实际代码实现，分支
+`rq2/csi-m2-m4-v1`）。本准备文档保留作为实施对照；实际文件以
+实现 PR 为准（csi_applicability.py / csi_quality_gate.py / csi_rules.py + csi_window_adapter.py +
+`code/tests/fixtures/csi_m2_cases|csi_m4_cases/` 26 个 fixture（10 M2 + 16 M4） +
+`test_csi_m2_applicability.py` / `test_csi_m4_quality_gate.py` +
+csi-rules CI job）。规则表版本以 v3 为准。
 
-依据：`docs/CSIM2四轴与适用性规则表.md`（v2）、
-`docs/CSIM4质量门控规则表.md`（v2）、
+依据：`docs/CSIM2四轴与适用性规则表.md`（v3）、
+`docs/CSIM4质量门控规则表.md`（v3）、
+`docs/CSIM2M4决策用例fixture规格.md`（v1）、
 `docs/RQ2第三批CSI工程拆分.md`。
 
 ## 一、模块拆分（文件范围草案）
 
 | 模块 | 草案文件 | 职责 | 明确不做 |
 |---|---|---|---|
-| M2 适用性 | `code/scripts/csi_applicability.py` | 四轴（区域类型/瓶颈属性/运行阶段/方向状态）判定；适用集合 A 计算；not_applicable 仅限真实结构不适用；D8 母域成分方案接口（待会签） | 不做归一化、不做聚合、不改动态指标实现 |
-| M2 决策用例数据 | `code/tests/fixtures/csi_m2_cases/` | 8 条 v2 决策用例的合成输入与期望适用集合 | — |
+| M2 适用性 | `code/scripts/csi_applicability.py` | 四轴（区域类型/瓶颈属性/运行阶段/系统模式）判定；适用集合 A 计算；not_applicable 仅限真实结构不适用；配置缺失保留适用性并记 config_not_ready；D8 显式 diagnostic_only + topology_pending_signoff | 不做归一化、不做聚合、不改动态指标实现 |
+| M2 决策用例数据 | `code/tests/fixtures/csi_m2_cases/` | 10 条 v2 决策用例（m2-01..08，m2-06 三子例）的合成输入与期望适用集合 | — |
 | M4 门控 | `code/scripts/csi_quality_gate.py` | 指标状态四值判定；门控优先级 A/B/C/D；三机制（输入门控/异常约束/高密度升级） | 不做 INMV 归一化（M3）、不做聚合（M5） |
-| M4 决策用例数据 | `code/tests/fixtures/csi_m4_cases/` | 12 条 v2 决策用例的合成输入与期望输出态 | — |
+| M4 决策用例数据 | `code/tests/fixtures/csi_m4_cases/` | 16 条 v2 决策用例（m4-01..16）的合成输入与期望输出态 | — |
+| 窗口指标适配 | `code/scripts/csi_window_adapter.py` | M1 真实窗口输出 → M4 indicator_states 逐域适配（不重算密度/不补 0/D3 成分分列） | 不做归一化（M3）、不合成 D3 |
 | 规则表数据 | `code/scripts/csi_rules_data.py`（或 JSON） | 四轴词表、阈值参数（全部参数化，正式值未冻结） | 不硬编码正式阈值 |
 
 命名均为草案，实施时可在审查中调整；拆分原则：M2/M4 纯判定逻辑与
@@ -50,9 +54,10 @@ M4 门控（指标状态四值 → 优先级 A/B/C/D → 输出态 + 三机制�
 
 | 测试文件 | 覆盖 |
 |---|---|
-| `code/tests/test_csi_m2_applicability.py` | M2 决策用例 8 条 v2 转回归；not_applicable 仅限结构不适用；方向未会签/阶段缺失记 missing/config；非法四轴 → config_invalid |
-| `code/tests/test_csi_m4_quality_gate.py` | M4 决策用例 12 条 v2 转回归；门控优先级顺序（A 短路、B 阻断 C/D）；低覆盖关键密度 → unavailable；标定失配 → unavailable；机制 2/3 语义（3 非加权、不被确认抵消、degraded 不触发升级） |
-| CI job | 新增 `csi-rules` job 运行上述两个入口；保留现有全部 job |
+| `code/tests/test_csi_m2_applicability.py` | M2 决策用例 10 fixture 转回归；not_applicable 仅限结构不适用；方向未会签/阶段缺失记 config_not_ready；非法四轴 → config_invalid；m2-08 真实接线联调（主方向实际传入 DynamicConfig 并产生真实逆向比例） |
+| `code/tests/test_csi_m4_quality_gate.py` | M4 决策用例 16 fixture 转回归；门控优先级顺序（A 短路、B 阻断 C/D）；统一可靠资格（valid ∧ 严格资格 ∧ 成分完整）；低覆盖关键密度 → unavailable；标定失配 → unavailable；机制 2/3 语义（3 非加权、不被确认抵消、degraded 不参与机制 2/3）；m4-15/16 资格 false/配置未就绪隔离反例 |
+| `code/tests/test_csi_m1_m2_m4_wiring.py` | M1→M2→M4 真实接线联调 8 场景（实测标定移动轨迹/主方向翻转/主方向缺失/低覆盖有密度值/会话失配/无标定/样本不足/真实空场），实际调用 M1/M2/M4，不预写 missing 注入 |
+| CI job | 新增 `csi-rules` job 运行上述三个入口；保留现有全部 13 个 job |
 
 回归要求：每个用例必须覆盖实际错误输出（输出态、原因码、CSI null），
 不得仅检查质量标记存在。
@@ -61,13 +66,13 @@ M4 门控（指标状态四值 → 优先级 A/B/C/D → 输出态 + 三机制�
 
 ### M2 适用性模块
 
-- **输入**：区域配置（类型/瓶颈属性/阶段）、方向状态、规则表参数；
+- **输入**：区域配置（类型/瓶颈属性/阶段/系统模式）、方向会签状态、规则表参数；
 - **输出**：适用集合 A（域列表 + 各域适用性状态及原因码）；
 - **算法规则**：按 M2 v2 规则表逐域判定；not_applicable 仅限真实结构
   不适用（corridor 缺主方向、方向未会签、阶段缺失 → missing/config
   门控）；bottleneck 未确认保持关键性；
 - **依赖**：仅规则表数据与输入配置校验；
-- **测试用例**：8 条 v2 决策用例；
+- **测试用例**：10 条 v2 决策用例（m2-01..08，m2-06 三子例）；
 - **验收标准**：用例全过；非法配置显式 config_invalid 不静默回退；
 - **停工检查点**：用例无法与规则表逐条对应时停工复审。
 
@@ -80,7 +85,7 @@ M4 门控（指标状态四值 → 优先级 A/B/C/D → 输出态 + 三机制�
 - **算法规则**：优先级 A→B→C→D 顺序判定；三机制按 M4 v2 第七节；
   低覆盖致关键密度不可评分 → B；标定失配致关键域缺失 → B；
 - **依赖**：M2 完成；
-- **测试用例**：12 条 v2 决策用例 + 契约硬失败注入；
+- **测试用例**：16 条 v2 决策用例（m4-01..16）+ 契约硬失败注入 + 资格 false/配置未就绪隔离反例；
 - **验收标准**：用例全过；fault/unavailable 时不产生任何分值；
   partial 分值带完整缺失标注；
 - **停工检查点**：任一门控分支无法归因到具体优先级时停工复审。

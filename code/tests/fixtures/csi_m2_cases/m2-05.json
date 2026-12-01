@@ -1,0 +1,19 @@
+{
+ "case_id": "m2-05",
+ "zone": {
+  "zone_type": "open",
+  "bottleneck": "false",
+  "activity_phase": "rushing",
+  "mode": "formal",
+  "region_purpose": null,
+  "main_directions": null
+ },
+ "signoffs": {
+  "D2_exit_relabel": true,
+  "D4_phase_speed_lower": true,
+  "D5_phase_read": true
+ },
+ "expected": {
+  "config_invalid_contains": "activity_phase"
+ }
+}

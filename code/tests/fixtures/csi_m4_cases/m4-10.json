@@ -1,0 +1,82 @@
+{
+ "case_id": "m4-10",
+ "applicability": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "critical": [
+   "D1"
+  ],
+  "config_not_ready": []
+ },
+ "indicator_states": {
+  "D1": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D2": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D3": {
+   "status": "valid",
+   "reason": null,
+   "value": null,
+   "scoring_eligible": true,
+   "components": {
+    "N_stag": 1.0,
+    "growth_per_s": 0.1
+   }
+  },
+  "D4": {
+   "status": "missing",
+   "reason": "insufficient_samples",
+   "value": null,
+   "scoring_eligible": false
+  },
+  "D5": {
+   "status": "missing",
+   "reason": "insufficient_samples",
+   "value": null,
+   "scoring_eligible": false
+  },
+  "D6": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D7": {
+   "status": "missing",
+   "reason": "insufficient_samples",
+   "value": null,
+   "scoring_eligible": false
+  }
+ },
+ "gating_params": {
+  "coverage_min": 0.8,
+  "min_valid_domains": 4,
+  "min_samples": 5,
+  "mech2_candidate_lines": {},
+  "high_density_threshold": null
+ },
+ "expected": {
+  "output_state": "unavailable",
+  "n_valid": 3,
+  "valid_set": [
+   "D1",
+   "D2",
+   "D3"
+  ],
+  "reason": "insufficient_valid_domains"
+ }
+}

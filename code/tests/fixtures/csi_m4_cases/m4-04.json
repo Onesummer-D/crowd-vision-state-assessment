@@ -1,0 +1,88 @@
+{
+ "case_id": "m4-04",
+ "applicability": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "critical": [
+   "D1"
+  ],
+  "config_not_ready": []
+ },
+ "indicator_states": {
+  "D1": {
+   "status": "missing",
+   "reason": "low_window_coverage",
+   "value": null,
+   "scoring_eligible": false
+  },
+  "D2": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D3": {
+   "status": "valid",
+   "reason": null,
+   "value": null,
+   "scoring_eligible": true,
+   "components": {
+    "N_stag": 1.0,
+    "growth_per_s": 0.1
+   }
+  },
+  "D4": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D5": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D6": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  },
+  "D7": {
+   "status": "valid",
+   "reason": null,
+   "value": 1.0,
+   "scoring_eligible": true
+  }
+ },
+ "gating_params": {
+  "coverage_min": 0.8,
+  "min_valid_domains": 4,
+  "min_samples": 5,
+  "mech2_candidate_lines": {},
+  "high_density_threshold": null
+ },
+ "expected": {
+  "output_state": "unavailable",
+  "valid_set": [
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "missing": [
+   {
+    "domain": "D1",
+    "reason": "low_window_coverage"
+   }
+  ]
+ }
+}

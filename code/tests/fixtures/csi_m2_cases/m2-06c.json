@@ -1,0 +1,36 @@
+{
+ "case_id": "m2-06c",
+ "zone": {
+  "zone_type": "open",
+  "bottleneck": "false",
+  "activity_phase": "entry",
+  "mode": "formal",
+  "region_purpose": null,
+  "main_directions": null
+ },
+ "signoffs": {
+  "D2_exit_relabel": true,
+  "D4_phase_speed_lower": true,
+  "D5_phase_read": true
+ },
+ "expected": {
+  "applicable": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "config_not_ready": [
+   {
+    "domain": "D3",
+    "reason": "region_purpose_unconfigured"
+   },
+   {
+    "domain": "D7",
+    "reason": "region_purpose_unconfigured"
+   }
+  ]
+ }
+}
