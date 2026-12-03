@@ -64,6 +64,8 @@ jobs:
         run: python code/tests/test_csi_m1_m2_m4_wiring.py
       - name: CSI M3 INMV 归一化决策用例（stdlib only，PR #23 签认终审 ACCEPT 第一批限定：n01–n06 中点/饱和/方向/U≤L/None与零/注入 + D1真实0与None、D3合成62.5与负增长50与缺成分、D4偏离率与μ=0与缺参考与口径不符、D6越界与双向、资格边界 V_score⊆V 与 fault 无分值，各组附手算依据）
         run: python code/tests/test_csi_inmv.py
+      - name: CSI D7 在线停留下界候选统计（stdlib only，D7 第一批限定实施：五条验收条件手算/前缀因果性反例/实际 M1 模块接线，合成输入非真实采集）
+        run: python code/tests/test_csi_dwell_online.py
 
   rq2-joint-validation:
     runs-on: ubuntu-latest
