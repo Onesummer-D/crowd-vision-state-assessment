@@ -58,6 +58,21 @@ P0.3 集合级资格边界（evaluate_scores，PR #24 复审整改）：
 - reference_config_version 必须为非空字符串并在快照一致留痕；
 - V_score ⊆ 原始 V（硬断言）；输出各域缺失原因与归一化参数快照。
 
+P0.A 原始单位合同（PR #24 第二轮复审整改）：evaluate_scores 对进入
+原始 valid_set 的已实现域，严格核对原始状态 unit 与 cr.DOMAIN_UNITS
+一致（参考单位正确不等于原始单位正确；缺单位/单位错误 → 结构化
+拒绝评分）；M4 合法的 empty_applicable_set / unavailable（A、V、
+critical 均空）返回空评分集合，不放宽其他非法集合检查；结构不适用
+及诊断域先判定适用集合再执行 pending 处理，保留 M4 原始原因。
+
+P0.B 数值与嵌套闭包（第二轮复审整改）：无法安全表示的原始值、参考
+参数与权重（超出浮点范围的超大整数）统一结构化拒绝（10**400 不作
+为成功饱和输出的验收依据）；config_not_ready/missing/degraded 容器
+类型、域成员、必要字段与唯一性显式校验（None、合法空容器与错误类
+型区分，禁止 or [] 静默吞掉非法配置）；D4 快照仅复制已校验的必要
+字段（admission/scope 子集），未校验的附加 NaN/Inf/非 JSON 值不得
+进入成功输出。
+
 用法（仓库根目录）：
     python code/tests/test_csi_inmv.py
 """
@@ -110,6 +125,16 @@ def _to_float(v):
     return float(v)
 
 
+def _representable(v):
+    """可安全进入浮点运算与 JSON 输出的有限值：拒绝布尔、NaN、Inf 及
+    超出浮点表示范围的超大整数（如 10**400——结构化拒绝而非饱和成功）。"""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return abs(v) <= sys.float_info.max
+    return isinstance(v, float) and math.isfinite(v)
+
+
 def _missing(domain, reason):
     return {"domain": domain, "score": None, "missing": True,
             "reason": reason, "raw": None, "normalized": None,
@@ -138,6 +163,9 @@ def _validate_scalar(domain, value, unit, lo=None, hi=None):
     if not _is_finite_num(value):
         return (f"value_invalid: {domain} 原始值非法（须为有限数，"
                 f"拒绝布尔/NaN/Inf/非法类型）：{value!r}")
+    if not _representable(value):
+        return (f"value_unrepresentable: {domain} 原始值超出浮点表示范围"
+                f"（{value!r}），无法可靠归一，结构化拒绝评分")
     if lo is not None and value < lo:
         return f"value_out_of_range: {domain}={value!r}（{unit}，须 ≥ {lo}）"
     if hi is not None and value > hi:
@@ -159,6 +187,9 @@ def _validate_bounds(bound, expected_unit, label):
         if not _is_finite_num(v):
             return None, (f"reference_invalid: {label}.{tag}={v!r} 非法"
                           f"（须为有限数，拒绝布尔/NaN/Inf）")
+        if not _representable(v):
+            return None, (f"reference_invalid: {label}.{tag}={v!r} 超出"
+                          f"浮点表示范围，无法可靠归一，结构化拒绝评分")
     low, high = _to_float(bound["low"]), _to_float(bound["high"])
     if not low < high:
         return None, (f"reference_invalid: {label} 参考界须 U > L，"
@@ -222,8 +253,8 @@ def score_d1(value, reference):
 
 
 def _validate_n_stag(v):
-    """N_stag：非负整数（拒绝布尔、负值、非整数、NaN/Inf；超大整数
-    不触发 OverflowError，由端点比较兜住）。"""
+    """N_stag：非负整数（拒绝布尔、负值、非整数、NaN/Inf；超出浮点
+    表示范围的超大整数结构化拒绝，不触发 OverflowError）。"""
     if v is None:
         return "value_missing: D3.N_stag 为 None（成分缺失，不按 0）"
     if isinstance(v, bool) or not isinstance(v, (int, float)):
@@ -231,6 +262,9 @@ def _validate_n_stag(v):
                 f"拒绝布尔/非法类型）")
     if isinstance(v, float) and not math.isfinite(v):
         return (f"value_invalid: D3.N_stag={v!r} 非法（NaN/Inf 拒绝）")
+    if not _representable(v):
+        return (f"value_unrepresentable: D3.N_stag={v!r} 超出浮点表示范围，"
+                "结构化拒绝评分")
     if isinstance(v, float) and not v.is_integer():
         return f"value_invalid: D3.N_stag={v!r} 非法（须为整数人数）"
     if v < 0:
@@ -251,6 +285,9 @@ def _validate_d3_weights(weights):
         if not _is_finite_num(v) or not 0.0 < v < 1.0:
             return None, (f"reference_invalid: D3 权重 {tag}={v!r} 非法"
                           f"（须在 (0,1) 开区间，拒绝布尔/NaN/Inf）")
+        if not _representable(v):
+            return None, (f"reference_invalid: D3 权重 {tag}={v!r} 超出"
+                          f"浮点表示范围，结构化拒绝评分")
     if _to_float(wn) + _to_float(wg) != 1.0:
         return None, ("reference_invalid: D3 合成权重和须精确等于 1"
                       f"（等权候选 0.5/0.5），实际 {wn!r}+{wg!r}"
@@ -359,6 +396,9 @@ def _validate_d4_reference(reference, current_scope):
     if not _is_finite_num(mu) or mu <= 0:
         return (f"reference_invalid: D4 参考 mu={mu!r} 非法"
                 f"（须为有限正数，μ=0/负值/NaN/Inf/布尔均拒绝）")
+    if not _representable(mu):
+        return (f"reference_invalid: D4 参考 mu={mu!r} 超出浮点表示范围，"
+                "无法可靠归一，结构化拒绝评分")
     mu = _to_float(mu)
     if reference.get("unit") != cr.DOMAIN_UNITS["D4"]:
         return (f"reference_invalid: D4 参考 unit 错误（须为该域原始字段单位"
@@ -425,8 +465,13 @@ def score_d4(value, reference, current_scope=None):
                         "scale": "0–100（INMV）",
                         "mu": mu,
                         "reference_version": reference["version"],
-                        "reference_admission": dict(reference["admission"]),
-                        "reference_scope": dict(reference["scope"]),
+                        # 仅复制已校验的必要字段：未经校验的附加字段
+                        # （含 NaN/Inf/非 JSON 值）不得进入成功输出
+                        "reference_admission": {
+                            "basis": reference["admission"]["basis"],
+                            "evidence": reference["admission"]["evidence"]},
+                        "reference_scope": {k: reference["scope"][k]
+                                            for k in D4_SCOPE_KEYS},
                         "unit": cr.DOMAIN_UNITS["D4"],
                         "saturated": sat}}
     return _finalize("D4", score, res)
@@ -519,8 +564,11 @@ def evaluate_scores(gating, indicator_states=None, references=None,
         return out
 
     # ---- P0.1.1 集合结构硬校验（非法 → ValueError）----------------------
-    applicable = _validate_domain_list("applicable",
-                                       gating.get("applicable"), False)
+    # 合法空适用集合：仅允许 M4 的 empty_applicable_set / 其他 unavailable
+    # 输出（A、V、critical 均为空）返回空评分集合；不得放宽其他检查
+    applicable = _validate_domain_list(
+        "applicable", gating.get("applicable"),
+        allow_empty=(state == "unavailable"))
     critical = _validate_domain_list("critical", gating.get("critical"))
     raw_v = _validate_domain_list("valid_set", gating.get("valid_set"))
     app_set, crit_set = set(applicable), set(critical)
@@ -528,17 +576,44 @@ def evaluate_scores(gating, indicator_states=None, references=None,
         raise ValueError("gating.critical 须为 applicable 的子集")
     if not set(raw_v) <= app_set:
         raise ValueError("gating.valid_set 须为 applicable 的子集（V ⊆ A）")
-    not_ready = gating.get("config_not_ready") or []
-    if not isinstance(not_ready, list) \
-            or any(not isinstance(e, dict) or not e.get("domain")
-                   for e in not_ready):
-        raise ValueError("gating.config_not_ready 须为 [{domain, reason}] 列表")
-    not_ready_set = {e["domain"] for e in not_ready}
+
+    def _entry_list(key, require_reason):
+        """config_not_ready / missing / degraded 容器显式校验：区分缺失
+        （按空容器）、合法空容器与错误类型/非法成员（禁止 or [] 静默吞
+        掉非法配置）；返回 [(domain, reason)]。"""
+        if key not in gating:
+            return []
+        v = gating[key]
+        if v is None:
+            raise ValueError(f"gating.{key} 为 None（须为列表，显式区分 "
+                             f"None、合法空容器与错误类型）")
+        if not isinstance(v, list):
+            raise ValueError(f"gating.{key} 须为列表，实际 "
+                             f"{type(v).__name__}")
+        seen = set()
+        for e in v:
+            if not isinstance(e, dict):
+                raise ValueError(f"gating.{key} 成员须为字典，实际 {e!r}")
+            d = e.get("domain")
+            if not isinstance(d, str) or d not in cr.SCORING_DOMAINS:
+                raise ValueError(f"gating.{key} 成员 domain 非法：{d!r}"
+                                 f"（须为已知评分域，避免不可哈希成员）")
+            if d in seen:
+                raise ValueError(f"gating.{key} 成员 domain 重复：{d!r}")
+            seen.add(d)
+            reason = e.get("reason")
+            if require_reason and (not isinstance(reason, str)
+                                   or not reason.strip()):
+                raise ValueError(f"gating.{key}[{d!r}].reason 缺失或非法"
+                                 f"（须为非空字符串）")
+        return [(e["domain"], e.get("reason")) for e in v]
+
+    not_ready = _entry_list("config_not_ready", True)
+    not_ready_set = {d for d, _ in not_ready}
     if not_ready_set & set(raw_v):
         raise ValueError("配置未就绪域不得进入 valid_set")
-    missing_gate = gating.get("missing") or []
-    if not isinstance(missing_gate, list):
-        raise ValueError("gating.missing 须为列表")
+    missing_gate = _entry_list("missing", False)
+    degraded_gate = _entry_list("degraded", False)
     out["applicable"] = applicable
     out["critical"] = critical
     out["raw_valid_set"] = raw_v
@@ -576,6 +651,15 @@ def evaluate_scores(gating, indicator_states=None, references=None,
     if "D6" in ctx and not isinstance(ctx["D6"], dict):
         raise ValueError("domain_context['D6'] 须为字典")
 
+    if not applicable:
+        # M4 合法空适用集合（unavailable 且 A、V、critical 均为空）→ 空
+        # 评分集合：不逐域登记 not_applicable_or_diagnostic，不产生
+        # 分值/CSI/level；集合与参考结构校验不放宽，仅返回留痕。
+        out["eligibility_note"] = ("合法空适用集合：unavailable 且 A/V/"
+                                   "critical 均为空（M4 empty_applicable_set"
+                                   " 语义），返回空评分集合")
+        return out
+
     # ---- P0.1.2 参与域资格复核 + P0.1.3 矛盾拒绝 -------------------------
     # 重新核对实际参与归一化的指标：status=valid 且 scoring_eligible 严格
     # True；门控结果与传入指标状态明显矛盾（旧 gate 配新状态）→ 拒绝。
@@ -598,38 +682,51 @@ def evaluate_scores(gating, indicator_states=None, references=None,
         return res
 
     reason_map = {}
-    for m in missing_gate:
-        if isinstance(m, dict) and m.get("domain"):
-            reason_map[m["domain"]] = m.get("reason")
-    for m in gating.get("degraded") or []:
-        if isinstance(m, dict) and m.get("domain"):
-            reason_map.setdefault(m["domain"], m.get("reason"))
+    for d, rsn in missing_gate:
+        reason_map[d] = rsn
+    for d, rsn in degraded_gate:
+        reason_map.setdefault(d, rsn)
 
     for d in cr.SCORING_DOMAINS:
+        if d not in app_set:
+            # 先判定适用集合：结构不适用/诊断项（不改变原始适用集合），
+            # 与"适用但缺失"区分；D2/D5/D7 若不在适用集合亦以此登记
+            res = _missing(d, "not_applicable_or_diagnostic: 该域不在原始"
+                              "适用集合（结构不适用或诊断项），M3 不改变"
+                              "原始适用集合")
+            out["scores"][d] = res
+            out["missing"].append({"domain": d, "reason": res["reason"]})
+            continue
         if d in PENDING_DOMAINS:
-            # 强制 pending/missing：不评分、不得借归一化恢复资格；
-            # 即使原始 V 实际包含 D2/D5/D7 也一律不评分（反例见测试）
+            # 适用集合判定后再执行 pending 处理：强制 pending/missing，
+            # 不评分、不得借归一化恢复资格；即使原始 V 实际包含
+            # D2/D5/D7 也一律不评分（反例见测试）
             res = _missing(d, PENDING_DOMAINS[d])
             out["scores"][d] = res
             out["missing"].append({"domain": d, "reason": res["reason"]})
             continue
         if d not in set(raw_v):
-            # 区分：不在适用集合=结构不适用/诊断项（不改变原始适用集合），
-            # 在适用集合但不在 V=资格/质量缺失（保留 M4 原因）
-            if d in app_set:
-                reason = (f"eligibility: 适用但未入 M4 原始 valid_set"
-                          f"（归一化资格上界），M3 不得恢复门控未通过指标；"
-                          f"M4 原因={reason_map.get(d)}")
-            else:
-                reason = ("not_applicable_or_diagnostic: 该域不在原始适用"
-                          "集合（结构不适用或诊断项），M3 不改变原始"
-                          "适用集合")
-            res = _missing(d, reason)
+            # 适用但不在 V=资格/质量缺失（保留 M4 原始原因）
+            res = _missing(d, f"eligibility: 适用但未入 M4 原始 valid_set"
+                              f"（归一化资格上界），M3 不得恢复门控未通过"
+                              f"指标；M4 原因={reason_map.get(d)}")
             out["scores"][d] = res
             out["missing"].append({"domain": d, "reason": res["reason"]})
             continue
         st = states[d]
-        if d == "D1":
+        # P0.A：原始单位核对（不得将参考单位正确视为原始单位正确）；
+        # D3 使用现行 adapter 复合单位及成分结构，不另创新单位协议
+        want_unit = cr.DOMAIN_UNITS[d]
+        raw_unit = st.get("unit")
+        if raw_unit is None:
+            res = _missing(d, "unit_missing: 原始状态缺少单位标注"
+                              "（调用方须按同快照契约携带 unit），结构化"
+                              "拒绝评分")
+        elif raw_unit != want_unit:
+            res = _missing(d, f"unit_mismatch: 原始状态单位错误（须 "
+                              f"{want_unit!r}，实际 {raw_unit!r}），结构化"
+                              "拒绝评分")
+        elif d == "D1":
             res = score_d1(st.get("value"), bounds.get("D1"))
         elif d == "D3":
             res = score_d3(st.get("components"), bounds.get("D3"),
