@@ -552,6 +552,7 @@ def evaluate_scores(gating, indicator_states=None, references=None,
 
     out = {"output_state": state, "raw_gate_state": state,
            "scores": {}, "V_score": [], "missing": [],
+           "not_applicable_or_diagnostic": [],
            "reference_config_version": None,
            "normalization_snapshot": {},
            "diagnostic_only": {"D8": "diagnostic_only（M3 不消费趋势域）"},
@@ -626,9 +627,16 @@ def evaluate_scores(gating, indicator_states=None, references=None,
         if not isinstance(version, str) or not version.strip():
             raise ValueError("reference_config_version 必须为非空字符串"
                              "（参考配置版本留痕）")
-        bounds = references.get("bounds") or {}
-        if not isinstance(bounds, dict):
-            raise ValueError("references.bounds 须为字典")
+        # 显式区分缺键（按空参考界处理）、合法空字典与非法类型（[]、
+        # False、0、显式 None 等一律拒绝，禁止 or {} 静默吞非法配置）
+        if "bounds" not in references:
+            bounds = {}
+        else:
+            bounds = references["bounds"]
+            if not isinstance(bounds, dict):
+                raise ValueError(f"references.bounds 须为字典（显式区分缺键、"
+                                 f"合法空字典与非法类型），实际 "
+                                 f"{type(bounds).__name__}")
     else:
         version, bounds = None, {}
     out["reference_config_version"] = version
@@ -695,7 +703,10 @@ def evaluate_scores(gating, indicator_states=None, references=None,
                               "适用集合（结构不适用或诊断项），M3 不改变"
                               "原始适用集合")
             out["scores"][d] = res
-            out["missing"].append({"domain": d, "reason": res["reason"]})
+            # 结构不适用/诊断域单独登记，不进入实际缺失集合（保留适用
+            # 集合及域级原因供诊断）
+            out["not_applicable_or_diagnostic"].append(
+                {"domain": d, "reason": res["reason"]})
             continue
         if d in PENDING_DOMAINS:
             # 适用集合判定后再执行 pending 处理：强制 pending/missing，

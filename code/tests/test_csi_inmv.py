@@ -504,6 +504,39 @@ def main():
           "D6" not in r3["V_score"]
           and "direction_not_admitted" in r3["scores"]["D6"]["reason"])
 
+    # == 终审最小修正：references.bounds 显式区分 ========================
+    # 缺键、合法空字典与非法类型（[]、False、0、显式 None）显式区分，
+    # 禁止 or {} 静默吞非法配置
+    gB = m4.evaluate_gating(APP, states_all, dict(cr.DEFAULT_PARAMS))
+    for bad in ([], False, 0, None):
+        refs_bad = refs_full()
+        refs_bad["bounds"] = bad
+        expect_value_error(
+            lambda rb=refs_bad: m3.evaluate_scores(
+                gB, states_all, rb, current_scopes={"D4": D4_SCOPE},
+                domain_context={"D6": D6_CTX}),
+            f"终审修正：bounds={bad!r}（非法类型）→ ValueError")
+    refs_ok_empty = refs_full()
+    refs_ok_empty["bounds"] = {}
+    r_ok_empty = m3.evaluate_scores(gB, states_all, refs_ok_empty,
+                                    current_scopes={"D4": D4_SCOPE},
+                                    domain_context={"D6": D6_CTX})
+    check("终审修正：bounds 合法空字典 → bounds 内域退出 V_score（D4 参考不在 bounds 内仍评分）",
+          set(r_ok_empty["V_score"]) == {"D4"}
+          and all(r_ok_empty["scores"][d]["missing"]
+                  for d in ("D1", "D3", "D6")),
+          str(r_ok_empty["V_score"]))
+    refs_no_key = refs_full()
+    del refs_no_key["bounds"]
+    r_no_key = m3.evaluate_scores(gB, states_all, refs_no_key,
+                                  current_scopes={"D4": D4_SCOPE},
+                                  domain_context={"D6": D6_CTX})
+    check("终审修正：bounds 缺键 → 同合法空字典语义（D4 仍评分）",
+          set(r_no_key["V_score"]) == {"D4"}
+          and all(r_no_key["scores"][d]["missing"]
+                  for d in ("D1", "D3", "D6")),
+          str(r_no_key["V_score"]))
+
     # == P0.A 原始单位合同 ================================================
     st_badunit = base_states()
     st_badunit["D1"] = dict(stu("D1", value=2.0), unit="m/s")
@@ -771,6 +804,11 @@ def main():
           r_o["scores"]["D6"]["missing"]
           and "not_applicable_or_diagnostic" in r_o["scores"]["D6"]["reason"]
           and "D6" not in r_o["V_score"], str(r_o["scores"]["D6"]))
+    check("接线：open 区 D6 登记 not_applicable_or_diagnostic、不进 missing",
+          any(e["domain"] == "D6"
+              for e in r_o["not_applicable_or_diagnostic"])
+          and not any(e["domain"] == "D6" for e in r_o["missing"]),
+          str(r_o["not_applicable_or_diagnostic"]) + " | " + str(r_o["missing"]))
     check("接线：open 区 D1/D3/D4 正常评分",
           set(r_o["V_score"]) == {"D1", "D3", "D4"}, str(r_o["V_score"]))
 
@@ -829,6 +867,11 @@ def main():
           r_en["scores"]["D7"]["missing"]
           and "not_applicable_or_diagnostic"
           in r_en["scores"]["D7"]["reason"], str(r_en["scores"]["D7"]))
+    check("接线：entry 通行区 D7 登记 not_applicable_or_diagnostic、不进 missing",
+          any(e["domain"] == "D7"
+              for e in r_en["not_applicable_or_diagnostic"])
+          and not any(e["domain"] == "D7" for e in r_en["missing"]),
+          str(r_en["not_applicable_or_diagnostic"]) + " | " + str(r_en["missing"]))
 
     # == 汇总 =============================================================
     print(f"\n共 {len(FAILS)} 项失败" if FAILS else "\n全部通过")
