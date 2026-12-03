@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""CSI M3 INMV 归一化模块（PR #23 签认终审 ACCEPT · M3 第一批限定实施）。
+"""CSI M3 INMV 归一化模块（PR #24 复审 ADJUST 限定整改版）。
 
-授权范围（《PR #23 签认终审 ACCEPT》§三 + docs/CSI指标公式对照.md v4）：
+授权范围（《PR #23 签认终审 ACCEPT》§三 + 《PR #24 M3 独立复审裁定》
+ADJUST 整改 + docs/CSI指标公式对照.md v4）：
 - 仅实现 D1/D3/D4/D6 候选归一化纯函数、集合级只读消费入口及相关测试；
 - D2/D5/D7 强制 pending/missing，D8 仅诊断；不产生 CSI 或 level；
 - 不实现聚合、等级映射或正式评分接线；formal_scoring_permitted 仍由
@@ -20,23 +21,42 @@ P0.1 归一化基础：
   计算（空场 0 若处于 [L,U] 内按公式给分，L 的选取负责表达"空场
   不关注"）；None 不按 0。
 - D3 滞留（N_stag 人 + growth_per_s 人/s）：两成分分别正向归一化
-  后等权候选合成；缺任意成分 → D3 整体 missing；保留成分原始值、
-  归一化值、单位、参考界及权重快照；预留成分级异常证据所需信息，
-  本轮不实现机制 2 触发与下限映射。
+  （0–1）后等权候选合成（域分值 0–100）；缺任意成分 → D3 整体
+  missing；保留成分原始值、归一化值、单位、参考界及权重快照；预留
+  成分级异常证据所需信息，本轮不实现机制 2 触发与下限映射。
 - D4 速度（person_median_mps，m/s）：阶段参考偏离率
-  clip((μ−v)/μ, 0, 1) × 100；μ 有限且 > 0；参考与当前统计口径、
-  空间、阶段和用途必须匹配，参考须具备版本与已准入证据；缺参考
-  或参考不匹配 → missing；区分正常通行、正常排队、稳定观演三种
-  参考准入语义；本轮仅消费显式外部参考，不实现参考采集或准入算法。
+  clip((μ−v)/μ, 0, 1) × 100；μ 有限且 > 0；参考与当前统计口径
+  （caliber=person_median_mps）、空间、阶段（entry/live/exit）和用途
+  必须匹配，参考须具备版本与已准入证据；缺参考或参考不匹配 →
+  missing；区分正常通行、正常排队、稳定观演三种参考准入语义；本轮
+  仅消费显式外部参考，不实现参考采集或准入算法。
 - D6 通道秩序（reverse_ratio，[0,1]）：正向；仅明确单向主方向的
   corridor；主方向存在不等于已证明单向通行；双向或方向属性未知
   时不评分。
 
-P0.3 资格边界（集合级只读消费入口 evaluate_scores）：
-- M4 原始 valid_set 是归一化资格的上界；M3 不得恢复原始门控未通过
-  的指标；D2/D5/D7 强制 pending/missing，D8 仅诊断；
-- 最终 V_score 必须是原始 V 的子集；输出各域缺失原因、参考配置
-  版本与归一化参数快照；fault 不生成分值；不产生 CSI 或 level。
+P0.2 数值闭包（PR #24 复审整改）：
+- 端点优先比较、区间内部再做浮点比例，极端大整数不触发
+  OverflowError；无法可靠计算的极端范围结构化拒绝；
+- 全部成功输出有限且严格处于 [0,100]；快照与输出可通过
+  json.dumps(..., allow_nan=False) 序列化；
+- D3 权重按明确合同严格校验（每权重 ∈ (0,1) 且总和**精确等于** 1，
+  禁止容差放行总和 >1 的权重），快照保留实际使用权重。
+
+P0.3 集合级资格边界（evaluate_scores，PR #24 复审整改）：
+- 结构硬校验：合法 output_state、集合类型与域成员唯一性、
+  V ⊆ A、critical ⊆ A、配置未就绪域不得进入 V（非法 → ValueError）；
+- 参与归一化的指标重新核对原始状态（status=valid 且
+  scoring_eligible 严格 True），门控结果与传入指标状态矛盾 →
+  ValueError（如旧 gate 配新状态）；明确同区域、同窗口、同快照的
+  调用契约（绑定身份由调用方保证，M3 不宣称跨窗绑定）；
+- 分别保留 A、critical、原始 V（raw_valid_set）、最终 V_score 与
+  raw_gate_state；不得将 M4 的 computable 直接解释为归一化后全部
+  可算；区分结构不适用、诊断项与缺失项，不改变原始适用集合；
+- M4 原始 valid_set 是归一化资格的上界；D2/D5/D7 即使出现在原始 V
+  也强制 pending/missing；fault 不生成分值；unavailable 可保留符合
+  资格的单域候选诊断，但不得产生 CSI/level；
+- reference_config_version 必须为非空字符串并在快照一致留痕；
+- V_score ⊆ 原始 V（硬断言）；输出各域缺失原因与归一化参数快照。
 
 用法（仓库根目录）：
     python code/tests/test_csi_inmv.py
@@ -55,29 +75,57 @@ PENDING_DOMAINS = {
     "D5": "direction_mapping_pending_signoff（D5 可执行映射未会签，仅诊断）",
     "D7": "dwell_online_basis_pending（D7 在线口径待独立实现验收，会签前恒 missing）",
 }
+SCORED_DOMAINS = ("D1", "D3", "D4", "D6")
+_GATE_STATES = ("fault", "unavailable", "partial", "computable")
 
 # ---- D4 参考准入语义（区分正常通行/正常排队/稳定观演，禁止混用）----------
 D4_SEMANTICS = ("normal_circulation", "normal_queuing", "stable_viewing")
 D4_SCOPE_KEYS = ("caliber", "space", "phase", "purpose")
+D4_CALIBER = "person_median_mps"
 
 # ---- D3 成分口径 ---------------------------------------------------------
 D3_COMPONENTS = ("N_stag", "growth_per_s")
 D3_COMPONENT_UNITS = {"N_stag": "人", "growth_per_s": "人/s"}
 
-# ---- D6 单向准入断言（显式字符串，缺省不评分）---------------------------
-D6_SINGLE = "single_main_direction"
+# ---- D6 上下文合同（三者缺一不可，缺省保守拒绝评分）----------------------
+D6_CONTEXT_REQUIRED = {"zone_type": "corridor",
+                       "main_direction": "configured_single",
+                       "direction_admission": "single_main_direction"}
 
 
 def _is_finite_num(v):
-    """严格有限数：拒绝布尔、非数值类型、NaN 与 Inf。"""
-    return isinstance(v, (int, float)) and not isinstance(v, bool) \
-        and math.isfinite(v)
+    """严格有限数：拒绝布尔、非数值类型、NaN 与 Inf。
+
+    整数精确判定（不转 float，超大整数不触发 OverflowError）。"""
+    if isinstance(v, bool):
+        return False
+    if isinstance(v, int):
+        return True
+    return isinstance(v, float) and math.isfinite(v)
+
+
+def _to_float(v):
+    """安全转 float：超出浮点范围的整数抛 OverflowError，由调用方
+    先行端点比较兜住（见 _positive_normalize）。"""
+    return float(v)
 
 
 def _missing(domain, reason):
     return {"domain": domain, "score": None, "missing": True,
             "reason": reason, "raw": None, "normalized": None,
             "snapshot": None}
+
+
+def _finalize(domain, score, result):
+    """数值闭包守卫：成功输出必须有限且严格处于 [0,100]，否则结构化
+    拒绝（不得泄漏 NaN/Inf 或越界值，保证 allow_nan=False 可序列化）。"""
+    if not isinstance(score, float) or not math.isfinite(score) \
+            or not 0.0 <= score <= 100.0:
+        return _missing(domain,
+                        f"numeric_error: 归一化结果非法或越界（{score!r}），"
+                        "结构化拒绝评分")
+    result["score"] = score
+    return result
 
 
 def _validate_scalar(domain, value, unit, lo=None, hi=None):
@@ -111,7 +159,7 @@ def _validate_bounds(bound, expected_unit, label):
         if not _is_finite_num(v):
             return None, (f"reference_invalid: {label}.{tag}={v!r} 非法"
                           f"（须为有限数，拒绝布尔/NaN/Inf）")
-    low, high = float(bound["low"]), float(bound["high"])
+    low, high = _to_float(bound["low"]), _to_float(bound["high"])
     if not low < high:
         return None, (f"reference_invalid: {label} 参考界须 U > L，"
                       f"实际 L={low!r} U={high!r}（L=U 或倒置均拒绝评分）")
@@ -125,13 +173,24 @@ def _validate_bounds(bound, expected_unit, label):
 def _positive_normalize(x, low, high):
     """0–100 正向映射 + 饱和：100 × clip((x − L)/(U − L), 0, 1)。
 
-    返回 (score, saturated)；saturated ∈ {None, "low", "high"}。
+    端点优先做精确比较（超大整数/极端浮点不触发 OverflowError/NaN）；
+    仅区间内部做浮点比例（此时 x 已被 low/high 夹住，转换安全）；跨度
+    溢出时二等比缩放使分母可表示（缩放不改变比值）。返回
+    (score, saturated)；saturated ∈ {None, "low", "high"}。
     真实零值按公式计算（不强制结果为 0）。"""
-    t = (x - low) / (high - low)
-    if t <= 0.0:
+    if x <= low:
         return 0.0, "low"
-    if t >= 1.0:
+    if x >= high:
         return 100.0, "high"
+    xf = _to_float(x)    # low < x < high，x 在浮点范围内，转换安全
+    span = high - low
+    if math.isinf(span):
+        # 极端参考界（|L|+|U| 超浮点上限）：等比缩放后计算，避免 inf/NaN
+        t = (xf / 2.0 - low / 2.0) / (high / 2.0 - low / 2.0)
+    else:
+        t = (xf - low) / span
+    if not math.isfinite(t):
+        return float("nan"), None    # 由 _finalize 结构化拒绝，不泄漏
     return 100.0 * t, None
 
 
@@ -144,12 +203,13 @@ def _score_positive(domain, value, reference, unit, lo=None, hi=None):
     if berr:
         return _missing(domain, berr)
     low, high = bounds
-    score, sat = _positive_normalize(float(value), low, high)
-    return {"domain": domain, "score": score, "missing": False,
-            "reason": None, "raw": float(value), "normalized": score,
-            "snapshot": {"direction": "positive",
-                         "reference_bounds": {"low": low, "high": high},
-                         "unit": unit, "saturated": sat}}
+    score, sat = _positive_normalize(value, low, high)
+    res = {"domain": domain, "missing": False, "reason": None,
+           "raw": value, "normalized": score,
+           "snapshot": {"direction": "positive", "scale": "0–100（INMV）",
+                        "reference_bounds": {"low": low, "high": high},
+                        "unit": unit, "saturated": sat}}
+    return _finalize(domain, score, res)
 
 
 def score_d1(value, reference):
@@ -162,14 +222,16 @@ def score_d1(value, reference):
 
 
 def _validate_n_stag(v):
-    """N_stag：非负整数（拒绝布尔、负值、非整数、NaN/Inf）。"""
+    """N_stag：非负整数（拒绝布尔、负值、非整数、NaN/Inf；超大整数
+    不触发 OverflowError，由端点比较兜住）。"""
     if v is None:
         return "value_missing: D3.N_stag 为 None（成分缺失，不按 0）"
-    if isinstance(v, bool) or not isinstance(v, (int, float)) \
-            or not math.isfinite(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
         return (f"value_invalid: D3.N_stag={v!r} 非法（须为非负整数，"
-                f"拒绝布尔/NaN/Inf/非法类型）")
-    if not float(v).is_integer():
+                f"拒绝布尔/非法类型）")
+    if isinstance(v, float) and not math.isfinite(v):
+        return (f"value_invalid: D3.N_stag={v!r} 非法（NaN/Inf 拒绝）")
+    if isinstance(v, float) and not v.is_integer():
         return f"value_invalid: D3.N_stag={v!r} 非法（须为整数人数）"
     if v < 0:
         return f"value_out_of_range: D3.N_stag={v!r}（人，须非负）"
@@ -177,7 +239,9 @@ def _validate_n_stag(v):
 
 
 def _validate_d3_weights(weights):
-    """D3 合成权重校验：默认等权 1/2（候选）；显式注入须合法且和为 1。"""
+    """D3 合成权重合同校验：默认等权 1/2（候选）；显式注入须每权重
+    为 (0,1) 内有限数且总和**精确等于** 1（无容差，禁止总和 >1 的
+    权重进入合成）。返回 (weights_dict, None) 或 (None, 原因)。"""
     if weights is None:
         return {"N_stag": 0.5, "growth_per_s": 0.5}, None
     if not isinstance(weights, dict):
@@ -187,23 +251,25 @@ def _validate_d3_weights(weights):
         if not _is_finite_num(v) or not 0.0 < v < 1.0:
             return None, (f"reference_invalid: D3 权重 {tag}={v!r} 非法"
                           f"（须在 (0,1) 开区间，拒绝布尔/NaN/Inf）")
-    if abs(float(wn) + float(wg) - 1.0) > 1e-9:
-        return None, ("reference_invalid: D3 合成权重和须为 1"
-                      f"（等权候选 0.5/0.5），实际 {wn!r}+{wg!r}")
-    return {"N_stag": float(wn), "growth_per_s": float(wg)}, None
+    if _to_float(wn) + _to_float(wg) != 1.0:
+        return None, ("reference_invalid: D3 合成权重和须精确等于 1"
+                      f"（等权候选 0.5/0.5），实际 {wn!r}+{wg!r}"
+                      "（禁止容差放行总和大于 1 的权重）")
+    return {"N_stag": _to_float(wn), "growth_per_s": _to_float(wg)}, None
 
 
 def score_d3(components, reference, weights=None):
-    """D3 滞留域内合成：两成分分别正向归一化后加权合成（默认等权）。
+    """D3 滞留域内合成：两成分分别正向归一化（0–1）后加权合成（0–100）。
 
     components：{"N_stag": 非负整数（人）, "growth_per_s": 有限数
         （人/s，允许负增长=衰减）}；缺任意成分 → D3 整体 missing；
     reference：{"N_stag": {low,high,unit}, "growth_per_s":
         {low,high,unit}}（成分级参考界，全部显式注入）；
-    weights：可选，默认等权 1/2（候选，未冻结）。
+    weights：可选，默认等权 1/2（候选，未冻结；严格合同校验）。
 
-    输出保留成分原始值、归一化值、单位、参考界及权重快照，并预留
-    成分级异常证据所需信息（本轮不实现机制 2 触发与下限映射）。"""
+    输出保留成分原始值、归一化值（0–1）、单位、参考界及实际使用权重
+    快照（域分值尺度 0–100 明确标注），并预留成分级异常证据所需信息
+    （本轮不实现机制 2 触发与下限映射）。"""
     if not isinstance(components, dict):
         return _missing("D3", "value_invalid: D3 components 须为字典"
                              "（含 N_stag 与 growth_per_s 原始成分）")
@@ -230,26 +296,49 @@ def score_d3(components, reference, weights=None):
             return _missing("D3", f"reference_invalid: D3 成分 {c} 参考界"
                                   f"非法，D3 整体 missing（{berr}）")
         low, high = bounds
-        score_c, sat = _positive_normalize(float(v), low, high)
-        f = score_c / 100.0    # 成分归一化值为 0–1，加权合成后再 ×100
-        comp_raw[c] = float(v)
+        score_c, sat = _positive_normalize(v, low, high)
+        f = score_c / 100.0    # 成分归一化值尺度 0–1
+        comp_raw[c] = v
         comp_norm[c] = f
-        snaps[c] = {"raw": float(v), "normalized": f, "unit": unit,
+        snaps[c] = {"raw": v, "normalized": f, "scale": "0–1（成分级）",
+                    "unit": unit,
                     "reference_bounds": {"low": low, "high": high},
                     "saturated": sat, "weight": w[c]}
     composite = w["N_stag"] * comp_norm["N_stag"] \
         + w["growth_per_s"] * comp_norm["growth_per_s"]
     score = 100.0 * composite
-    return {"domain": "D3", "score": score, "missing": False,
-            "reason": None, "raw": comp_raw,
-            "normalized": {"N_stag": comp_norm["N_stag"],
-                           "growth_per_s": comp_norm["growth_per_s"],
-                           "composite": score},
-            "snapshot": {"direction": "positive（成分级分别归一化后合成）",
-                         "components": snaps, "weights": dict(w),
-                         "component_evidence_reserved": True,
-                         "note": "成分级异常证据信息已预留；机制 2 触发与"
-                                 "下限映射不在本批（M3 第一批限定实施）"}}
+    res = {"domain": "D3", "missing": False, "reason": None,
+           "raw": comp_raw,
+           "normalized": {"N_stag": comp_norm["N_stag"], "scale": "0–1",
+                          "growth_per_s": comp_norm["growth_per_s"],
+                          "scale_growth": "0–1",
+                          "composite": score, "scale_composite": "0–100（INMV）"},
+           "snapshot": {"direction": "positive（成分级分别归一化后合成）",
+                        "components": snaps, "weights": dict(w),
+                        "component_scale": "0–1（成分归一化值）",
+                        "composite_scale": "0–100（域分值 INMV）",
+                        "component_evidence_reserved": True,
+                        "note": "成分级异常证据信息已预留；机制 2 触发与"
+                                "下限映射不在本批（M3 第一批限定实施）"}}
+    return _finalize("D3", score, res)
+
+
+def _validate_d4_scope(scope, label):
+    """D4 口径四要素校验：caliber 必须 person_median_mps；phase 必须
+    entry/live/exit；space/purpose 非空字符串。返回原因或 None。"""
+    if not isinstance(scope, dict):
+        return f"{label} 须为字典（统计口径/空间/阶段/用途四要素）"
+    for k in D4_SCOPE_KEYS:
+        if not isinstance(scope.get(k), str) or not scope[k].strip():
+            return (f"{label}[{k!r}] 缺失或非法"
+                    f"（统计口径/空间/阶段/用途须为非空字符串）")
+    if scope["caliber"] != D4_CALIBER:
+        return (f"{label}.caliber 口径错误（须为 {D4_CALIBER!r}，实际 "
+                f"{scope['caliber']!r}）")
+    if scope["phase"] not in cr.ACTIVITY_PHASES:
+        return (f"{label}.phase 非法（须 ∈ {cr.ACTIVITY_PHASES}，实际 "
+                f"{scope['phase']!r}）")
+    return None
 
 
 def _validate_d4_reference(reference, current_scope):
@@ -257,8 +346,11 @@ def _validate_d4_reference(reference, current_scope):
 
     参考必须显式外部提供并具备：mu（有限且 > 0）、单位一致、版本留痕、
     已准入证据（admission.basis 区分正常通行/正常排队/稳定观演、
-    evidence 非空留痕）、口径四要素（统计口径/空间/阶段/用途）；当前
-    窗口口径必须与参考完全匹配。本轮不实现参考采集或准入算法。"""
+    evidence 非空留痕；外部准入声明不得冒充真实采集验证，合成参考由
+    调用方在 version/evidence 明确标注 candidate/synthetic）、口径
+    四要素（caliber=person_median_mps、space、phase ∈ entry/live/exit、
+    purpose）；当前窗口口径必须与参考完全匹配。本轮不实现参考采集
+    或准入算法。"""
     if reference is None:
         return "reference_missing: D4 阶段参考未提供（缺参考不伪造，不评分）"
     if not isinstance(reference, dict):
@@ -267,6 +359,7 @@ def _validate_d4_reference(reference, current_scope):
     if not _is_finite_num(mu) or mu <= 0:
         return (f"reference_invalid: D4 参考 mu={mu!r} 非法"
                 f"（须为有限正数，μ=0/负值/NaN/Inf/布尔均拒绝）")
+    mu = _to_float(mu)
     if reference.get("unit") != cr.DOMAIN_UNITS["D4"]:
         return (f"reference_invalid: D4 参考 unit 错误（须为该域原始字段单位"
                 f" {cr.DOMAIN_UNITS['D4']!r}，实际 {reference.get('unit')!r}）")
@@ -286,22 +379,20 @@ def _validate_d4_reference(reference, current_scope):
     if not isinstance(evidence, str) or not evidence.strip():
         return ("reference_invalid: D4 参考准入证据留痕为空"
                 "（evidence 须为非空字符串）")
-    scope = reference.get("scope")
-    if not isinstance(scope, dict):
-        return ("reference_invalid: D4 参考缺口径四要素 scope"
-                "（统计口径/空间/阶段/用途须齐全）")
-    for k in D4_SCOPE_KEYS:
-        if not isinstance(scope.get(k), str) or not scope[k].strip():
-            return (f"reference_invalid: D4 参考 scope[{k!r}] 缺失或非法"
-                    f"（统计口径/空间/阶段/用途须为非空字符串）")
+    err = _validate_d4_scope(reference.get("scope"), "D4 参考 scope")
+    if err:
+        return f"reference_invalid: {err}"
+    scope = reference["scope"]
     if scope["purpose"] != basis:
         return ("reference_invalid: D4 参考 scope.purpose 与准入语义 basis "
                 "不一致（稳定观演参考不得套用于通行判读等）")
     if current_scope is None:
         return ("reference_scope_mismatch: 当前窗口口径未提供（统计口径/空间/"
                 "阶段/用途须与参考匹配方可评分）")
-    if not isinstance(current_scope, dict) \
-            or any(current_scope.get(k) != scope[k] for k in D4_SCOPE_KEYS):
+    err = _validate_d4_scope(current_scope, "当前窗口口径")
+    if err:
+        return f"reference_scope_mismatch: {err}"
+    if any(current_scope[k] != scope[k] for k in D4_SCOPE_KEYS):
         return ("reference_scope_mismatch: 当前窗口口径与参考口径不匹配"
                 "（统计口径/空间/阶段/用途必须一致，缺参考或不匹配不评分）")
     return None
@@ -320,116 +411,236 @@ def score_d4(value, reference, current_scope=None):
     err = _validate_d4_reference(reference, current_scope)
     if err:
         return _missing("D4", err)
-    mu = float(reference["mu"])
-    # clip((μ−v)/μ, 0, 1)×100 ≡ 对 (μ−v) 在 [0, μ] 上做正向映射
-    score, sat = _positive_normalize(mu - float(value), 0.0, mu)
-    return {"domain": "D4", "score": score, "missing": False,
-            "reason": None, "raw": float(value), "normalized": score,
-            "snapshot": {"direction": "reverse（阶段参考偏离率）",
-                         "formula": "clip((mu-v)/mu, 0, 1) * 100",
-                         "mu": mu,
-                         "reference_version": reference["version"],
-                         "reference_admission": dict(reference["admission"]),
-                         "reference_scope": dict(reference["scope"]),
-                         "unit": cr.DOMAIN_UNITS["D4"],
-                         "saturated": sat}}
+    mu = _to_float(reference["mu"])
+    # clip((μ−v)/μ, 0, 1)×100 ≡ 对 (μ−v) 在 [0, μ] 上做正向映射；
+    # 端点优先比较避免超大值减法溢出
+    if value >= mu:
+        score, sat = 0.0, "low"
+    else:
+        score, sat = _positive_normalize(mu - _to_float(value), 0.0, mu)
+    res = {"domain": "D4", "missing": False, "reason": None,
+           "raw": value, "normalized": score,
+           "snapshot": {"direction": "reverse（阶段参考偏离率）",
+                        "formula": "clip((mu-v)/mu, 0, 1) * 100",
+                        "scale": "0–100（INMV）",
+                        "mu": mu,
+                        "reference_version": reference["version"],
+                        "reference_admission": dict(reference["admission"]),
+                        "reference_scope": dict(reference["scope"]),
+                        "unit": cr.DOMAIN_UNITS["D4"],
+                        "saturated": sat}}
+    return _finalize("D4", score, res)
 
 
-def score_d6(value, reference, direction_admission=None):
+def score_d6(value, reference, context=None):
     """D6 通道秩序正向归一化（reverse_ratio ∈ [0,1]）。
 
-    仅明确单向主方向的 corridor 评分（direction_admission 须为显式
-    断言 "single_main_direction"）；双向或方向属性未知时不评分——
-    主方向存在不等于已证明单向通行。"""
-    if direction_admission != D6_SINGLE:
+    context 合同（三者缺一不可，缺省保守拒绝评分）：
+      {"zone_type": "corridor",
+       "main_direction": "configured_single",
+       "direction_admission": "single_main_direction"}
+    即：明确 corridor 上下文 + 已配置主方向 + 显式单向通行准入断言。
+    主方向存在不等于已证明单向通行；双向或方向属性未知时不评分。"""
+    if not isinstance(context, dict):
         return _missing("D6",
-                          "direction_not_admitted: D6 仅评分明确单向主方向"
-                          " corridor；实际准入状态 "
-                          f"{direction_admission!r}（双向/未知/未断言均不评分）")
+                          "direction_not_admitted: D6 上下文缺失（须显式提供"
+                          " corridor/已配置主方向/单向准入断言，保守拒绝评分）")
+    for k, want in D6_CONTEXT_REQUIRED.items():
+        if context.get(k) != want:
+            return _missing("D6",
+                            f"direction_not_admitted: D6 仅评分明确单向主方向 "
+                            f"corridor；{k}={context.get(k)!r}（须 {want!r}；"
+                            "双向/未知/缺信息均不评分）")
     return _score_positive("D6", value, reference,
                            unit=cr.DOMAIN_UNITS["D6"], lo=0.0, hi=1.0)
 
 
+def _validate_domain_list(name, value, allow_empty=True):
+    """集合级结构校验：须为列表、成员均为已知评分域且唯一。"""
+    if not isinstance(value, list):
+        raise ValueError(f"gating.{name} 须为列表，实际 {type(value).__name__}")
+    if not allow_empty and not value:
+        raise ValueError(f"gating.{name} 不得为空列表")
+    if any(not isinstance(d, str) or d not in cr.SCORING_DOMAINS
+           for d in value):
+        raise ValueError(f"gating.{name} 含未知或非法域成员：{value!r}")
+    if len(set(value)) != len(value):
+        raise ValueError(f"gating.{name} 含重复域成员：{value!r}")
+    return list(value)
+
+
 def evaluate_scores(gating, indicator_states=None, references=None,
                     current_scopes=None, domain_context=None):
-    """M3 集合级只读消费入口（P0.3 资格边界）。
+    """M3 集合级只读消费入口（P0.1/P0.3 资格边界，PR #24 复审整改版）。
 
     gating：csi_quality_gate.evaluate_gating 输出（只读，M4 原始
-        valid_set 是归一化资格上界）；fault 不生成分值；
+        valid_set 是归一化资格上界）；结构非法或与指标状态矛盾 →
+        ValueError（显式拒绝，不静默）；
     indicator_states：与 gate 同构的指标状态（只读，取原始值/成分）；
+        **调用契约：同一区域、同一窗口、同一份门控快照**——gating 与
+        indicator_states 必须来自同一次 M4 调用；绑定身份由调用方保证，
+        M3 不宣称已完成完整跨窗绑定；
     references：显式注入参考配置
-        {"config_version": str,
+        {"config_version": 非空 str（必须），
          "bounds": {"D1": 界, "D3": {"N_stag": 界, "growth_per_s": 界},
                     "D6": 界},
          "D4": 阶段参考, "d3_weights": 可选}；
     current_scopes：{"D4": 口径四要素}；domain_context：{"D6":
-        {"direction_admission": "single_main_direction"}} 等显式上下文。
+        {"zone_type": "corridor", "main_direction": "configured_single",
+         "direction_admission": "single_main_direction"}}。
 
-    返回 {"output_state", "scores", "V_score", "missing",
+    返回 {"output_state"(=raw_gate_state), "raw_gate_state", "applicable",
+          "critical", "raw_valid_set", "scores", "V_score", "missing",
           "reference_config_version", "normalization_snapshot",
           "diagnostic_only", "csi", "level", "eligibility_note"}；
-    V_score ⊆ gating["valid_set"]；csi/level 恒 None；D2/D5/D7 强制
-    pending/missing；D8 仅诊断；不产生 CSI 或 level，不宣称整体可评估。
+    V_score ⊆ 原始 V（硬断言）；csi/level 恒 None；D2/D5/D7 强制
+    pending/missing（即使出现在原始 V）；D8 仅诊断；fault 不生成分值；
+    unavailable 可保留符合资格的单域候选诊断；不得将 M4 的 computable
+    直接解释为归一化后全部可算；不产生 CSI 或 level，不宣称整体可评估。
     """
-    if not isinstance(gating, dict) or "output_state" not in gating \
-            or "valid_set" not in gating:
-        raise ValueError("evaluate_scores: gating 须为 "
-                         "csi_quality_gate.evaluate_gating 输出")
-    out = {"output_state": gating["output_state"], "scores": {},
-           "V_score": [], "missing": [], "reference_config_version": None,
+    if not isinstance(gating, dict):
+        raise ValueError("evaluate_scores: gating 须为字典")
+    state = gating.get("output_state")
+    if state not in _GATE_STATES:
+        raise ValueError(f"gating.output_state 非法：{state!r}"
+                         f"（须 ∈ {_GATE_STATES}）")
+
+    out = {"output_state": state, "raw_gate_state": state,
+           "scores": {}, "V_score": [], "missing": [],
+           "reference_config_version": None,
            "normalization_snapshot": {},
            "diagnostic_only": {"D8": "diagnostic_only（M3 不消费趋势域）"},
            "csi": None, "level": None}
-    state = gating["output_state"]
+
     if state == "fault":
+        # fault 不生成分值：M4 故障输出的 applicable/valid_set 为空，
+        # 故障语义由 M4 优先级 A 保证，M3 不做集合结构校验，直接返回
         out["eligibility_note"] = "fault 不生成分值（M3 资格边界）"
         return out
 
-    raw_v = list(gating.get("valid_set") or [])
-    raw_v_set = set(raw_v)
-    reason_map = {}
-    for m in gating.get("missing") or []:
-        if isinstance(m, dict) and m.get("domain"):
-            reason_map[m["domain"]] = m.get("reason")
-    refs = references if isinstance(references, dict) else None
-    version = refs.get("config_version") if refs else None
+    # ---- P0.1.1 集合结构硬校验（非法 → ValueError）----------------------
+    applicable = _validate_domain_list("applicable",
+                                       gating.get("applicable"), False)
+    critical = _validate_domain_list("critical", gating.get("critical"))
+    raw_v = _validate_domain_list("valid_set", gating.get("valid_set"))
+    app_set, crit_set = set(applicable), set(critical)
+    if not crit_set <= app_set:
+        raise ValueError("gating.critical 须为 applicable 的子集")
+    if not set(raw_v) <= app_set:
+        raise ValueError("gating.valid_set 须为 applicable 的子集（V ⊆ A）")
+    not_ready = gating.get("config_not_ready") or []
+    if not isinstance(not_ready, list) \
+            or any(not isinstance(e, dict) or not e.get("domain")
+                   for e in not_ready):
+        raise ValueError("gating.config_not_ready 须为 [{domain, reason}] 列表")
+    not_ready_set = {e["domain"] for e in not_ready}
+    if not_ready_set & set(raw_v):
+        raise ValueError("配置未就绪域不得进入 valid_set")
+    missing_gate = gating.get("missing") or []
+    if not isinstance(missing_gate, list):
+        raise ValueError("gating.missing 须为列表")
+    out["applicable"] = applicable
+    out["critical"] = critical
+    out["raw_valid_set"] = raw_v
+
+    # ---- 参考配置结构校验（P0.3.1）---------------------------------------
+    if references is not None:
+        if not isinstance(references, dict):
+            raise ValueError("references 须为字典或 None")
+        version = references.get("config_version")
+        if not isinstance(version, str) or not version.strip():
+            raise ValueError("reference_config_version 必须为非空字符串"
+                             "（参考配置版本留痕）")
+        bounds = references.get("bounds") or {}
+        if not isinstance(bounds, dict):
+            raise ValueError("references.bounds 须为字典")
+    else:
+        version, bounds = None, {}
     out["reference_config_version"] = version
-    states = indicator_states if isinstance(indicator_states, dict) else {}
-    scopes = current_scopes if isinstance(current_scopes, dict) else {}
-    ctx = domain_context if isinstance(domain_context, dict) else {}
-    bounds = (refs or {}).get("bounds") or {}
+
+    # ---- 指标状态结构校验（P0.2.4）---------------------------------------
+    if indicator_states is not None:
+        if not isinstance(indicator_states, dict):
+            raise ValueError("indicator_states 须为字典或 None")
+        for d, st in indicator_states.items():
+            if d in cr.SCORING_DOMAINS and not isinstance(st, dict):
+                raise ValueError(f"indicator_states[{d!r}] 须为字典，"
+                                 f"实际 {type(st).__name__}")
+    states = indicator_states or {}
+    if current_scopes is not None and not isinstance(current_scopes, dict):
+        raise ValueError("current_scopes 须为字典或 None")
+    scopes = current_scopes or {}
+    if domain_context is not None and not isinstance(domain_context, dict):
+        raise ValueError("domain_context 须为字典或 None")
+    ctx = domain_context or {}
+    if "D6" in ctx and not isinstance(ctx["D6"], dict):
+        raise ValueError("domain_context['D6'] 须为字典")
+
+    # ---- P0.1.2 参与域资格复核 + P0.1.3 矛盾拒绝 -------------------------
+    # 重新核对实际参与归一化的指标：status=valid 且 scoring_eligible 严格
+    # True；门控结果与传入指标状态明显矛盾（旧 gate 配新状态）→ 拒绝。
+    for d in raw_v:
+        if d in PENDING_DOMAINS:
+            continue    # 强制 pending，不进入资格复核（亦不得评分）
+        st = states.get(d)
+        if not isinstance(st, dict):
+            raise ValueError(f"资格复核：valid_set 域 {d} 缺少指标状态"
+                             "（gating 与 indicator_states 须为同一份快照）")
+        if st.get("status") != "valid" or st.get("scoring_eligible") is not True:
+            raise ValueError(f"资格复核矛盾：{d} 在 valid_set 中但指标状态为 "
+                             f"status={st.get('status')!r} "
+                             f"scoring_eligible={st.get('scoring_eligible')!r}"
+                             "（拒绝旧 gate 配新状态等矛盾输入）")
 
     def _attach(res):
         if res["snapshot"] is not None:
             res["snapshot"]["reference_config_version"] = version
         return res
 
+    reason_map = {}
+    for m in missing_gate:
+        if isinstance(m, dict) and m.get("domain"):
+            reason_map[m["domain"]] = m.get("reason")
+    for m in gating.get("degraded") or []:
+        if isinstance(m, dict) and m.get("domain"):
+            reason_map.setdefault(m["domain"], m.get("reason"))
+
     for d in cr.SCORING_DOMAINS:
         if d in PENDING_DOMAINS:
-            # 强制 pending/missing：不评分、不得借归一化恢复资格
+            # 强制 pending/missing：不评分、不得借归一化恢复资格；
+            # 即使原始 V 实际包含 D2/D5/D7 也一律不评分（反例见测试）
             res = _missing(d, PENDING_DOMAINS[d])
             out["scores"][d] = res
             out["missing"].append({"domain": d, "reason": res["reason"]})
             continue
-        if d not in raw_v_set:
-            res = _missing(d, "eligibility: 不在 M4 原始 valid_set"
-                              "（归一化资格上界），M3 不得恢复门控未通过"
-                              f"指标；M4 原因={reason_map.get(d)}")
+        if d not in set(raw_v):
+            # 区分：不在适用集合=结构不适用/诊断项（不改变原始适用集合），
+            # 在适用集合但不在 V=资格/质量缺失（保留 M4 原因）
+            if d in app_set:
+                reason = (f"eligibility: 适用但未入 M4 原始 valid_set"
+                          f"（归一化资格上界），M3 不得恢复门控未通过指标；"
+                          f"M4 原因={reason_map.get(d)}")
+            else:
+                reason = ("not_applicable_or_diagnostic: 该域不在原始适用"
+                          "集合（结构不适用或诊断项），M3 不改变原始"
+                          "适用集合")
+            res = _missing(d, reason)
             out["scores"][d] = res
             out["missing"].append({"domain": d, "reason": res["reason"]})
             continue
-        st = states.get(d) or {}
+        st = states[d]
         if d == "D1":
             res = score_d1(st.get("value"), bounds.get("D1"))
         elif d == "D3":
             res = score_d3(st.get("components"), bounds.get("D3"),
-                           (refs or {}).get("d3_weights"))
+                           references.get("d3_weights")
+                           if references else None)
         elif d == "D4":
-            res = score_d4(st.get("value"), (refs or {}).get("D4"),
+            res = score_d4(st.get("value"),
+                           references.get("D4") if references else None,
                            scopes.get("D4"))
         elif d == "D6":
-            res = score_d6(st.get("value"), bounds.get("D6"),
-                           (ctx.get("D6") or {}).get("direction_admission"))
+            res = score_d6(st.get("value"), bounds.get("D6"), ctx.get("D6"))
         else:    # 防御：未定义域不得评分
             res = _missing(d, "domain_not_defined_in_m3: 该域无已会签的"
                               "归一化定义（M3 第一批仅 D1/D3/D4/D6）")
@@ -441,10 +652,12 @@ def evaluate_scores(gating, indicator_states=None, references=None,
             out["normalization_snapshot"][d] = res["snapshot"]
     out["V_score"] = sorted(out["V_score"], key=cr.SCORING_DOMAINS.index)
     # 硬不变量：最终 V_score 必须是原始 V 的子集
-    if not set(out["V_score"]) <= raw_v_set:
+    if not set(out["V_score"]) <= set(raw_v):
         raise AssertionError("V_score 必须是 M4 原始 valid_set 的子集")
     out["eligibility_note"] = (
-        "V_score ⊆ M4 原始 valid_set；归一化参考无效域已退出 V_score；"
-        "M3 不产生 CSI/level，不宣称整体状态可评估；正式评分许可仍由"
-        " M2/M4（formal_scoring_permitted=false）控制")
+        "raw_gate_state 不直接解释为归一化后全部可算；V_score ⊆ M4 原始 "
+        "valid_set；归一化参考无效域已退出 V_score；M3 不产生 CSI/level，"
+        "不宣称整体状态可评估；正式评分许可仍由 M2/M4"
+        "（formal_scoring_permitted=false）控制；调用契约：同一区域、同一"
+        "窗口、同一份门控快照（绑定身份由调用方保证）")
     return out
