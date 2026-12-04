@@ -10,54 +10,101 @@
    确认仍处于目标区域者方纳入当前窗口样本；
 2. 跨窗统计：跨窗驻留者在每个窗口分别统计（本模块为单窗口纯函数，
    逐窗调用即分别统计）；同一窗口内按 track_id 去重（每轨迹至多一样本）；
-3. 未知进入：进入时刻未知者（appearance / 窗首已在区）从可靠连续观测
-   起点计算下界，样本标注 entry_basis；
+3. 未知进入：进入时刻未知者（appearance / 窗首已在区 / 历史截断）从可靠
+   连续观测起点计算下界，样本标注 entry_basis；
 4. lost：窗末无在场证据者（短时丢失 / 超时失活 / 离场 / 跨区 / 仅区外
-   观测）排除出统计样本，仅作诊断登记；
+   观测）排除出统计样本，仅作诊断登记（diagnostic_class 细分仅诊断用途，
+   不改变排除语义）；
 5. estimated 排除 / 重新出现：estimated 口径样本不进入可靠统计；丢失后
    重新出现者使用最新连续前缀，不拼接缺失时间，跨区重新起算。
 
-时间口径（秒）：可靠实际时间戳优先；首轮保守采用
-**最后可靠观测时间 − 可靠连续观测起点** 作为观测下界，不增加未观测时间、
+跨窗连续前缀（P0.1）：单轨迹下界消费**截至窗末的全部可靠连续前缀**，
+允许回溯 window_start 之前的可靠连续观测；仍禁止使用 window_end 之后
+的任何信息。须区分两个角色：
+- 当前窗口：只决定窗末在场样本、当前窗口覆盖率与统计身份（样本数
+  门控）；覆盖只统计 [window_start, window_end] 帧；
+- 可靠连续前缀：只决定该窗末样本的已观测驻留下界。前缀各帧均须满足
+  可靠性条件（帧有效、ts_status="ok"、目标区、区域归属可靠、相邻时间戳
+  严格递增）；跨缺口、跨区、坏时间戳或无效帧即重新起算。
+长期驻留者与新进入者在同一窗末的下界因此不同：前者前缀可延伸至窗首之前。
+缺少更早历史时（可靠前缀自第 0 帧起）明确标注 history_truncated，真实
+进入时刻未知，不假定已知进入时刻。单轨迹单调性仅针对同一连续可靠驻留段。
+
+时间口径（秒）：可靠实际时间戳优先（外部已验证的时间基前提，与 M1
+一致）；固定 FPS 换算复用既有冻结合同 video_dt = 1/fps（与
+zone_metrics_v1 一致），不新冻结时间误差容差。首轮保守采用
+**最后可靠观测时间 − 可靠连续观测起点** 作为观测下界，不增加名义帧时长、
 不跨缺口外推、不拼接历史段。窗末观测时刻与帧区间右端区分：
 t_end = (window_end + 1) / fps 仅为帧区间右端留痕，**不参与**下界计算。
-固定 FPS 换算遵循冻结合同 video_dt = 1/fps（与 zone_metrics_v1 一致）。
 
-前缀因果性：本模块只消费 obs_rows 中 frame ≤ window_end 的观测前缀与
-帧有效状态；不消费 track_rows 的最终 dwell / exit / dwell_status，
+前缀因果性（P0.2）：本模块只消费 obs_rows 中 frame ≤ window_end 的观测
+前缀与帧有效状态；不消费 track_rows 的最终 dwell / exit / dwell_status，
 不得仅用 min(end, window_end) 截断完整段并继承其最终质量状态。
-历史窗口候选值、样本、资格及原因不得随未来输入变化（纯函数保证）。
+历史窗口候选值、样本、资格及原因不得随未来输入变化（纯函数保证）：
+- 未来行（frame_id 可识别且 > window_end）整体跳过，**不做其余校验**
+  （其非法时间戳、缺列、重复观测或异常帧状态不得改变历史结果）；
+- frame_id 不可识别的畸形记录（非非负整数）违反输入合同：无法定位其
+  属于未来，一律显式 ValueError，不宣称可定位；
+- 观测身份：同一 (track_id, frame_id) 在全部区域范围内必须唯一，跨区
+  冲突或同区重复均显式 ValueError，禁止覆盖 zone_at_frame；
+- 跨界进入证据（相邻帧他区观测）同样需要可靠观测：帧有效、ts_status="ok"
+  且区域归属可靠（ambiguous 行不作跨界证据）；
+- 连续可靠观测逐对核对相邻时间戳严格递增，不依赖最终端点差。
+
+质量标志（P0.2/P0.3，按实际 M1 OBSERVATION_HEADER 处理）：
+- truncated ∈ {0,1}：目标框越界截断。与 M1 lower 语义一致，截断行仍可
+  纳入可靠统计（本口径整体即为下界），仅在样本中留痕
+  （n_truncated_in_run / window_end_obs_truncated）；
+- ambiguous ∈ {0,1}：区域归属不可靠（多区命中）。该行不作任何区域证据，
+  等效断段（窗口末 ambiguous → 无在场证据 → 排除），计数留痕
+  ignored.ambiguous_zone_rows。
 
 真实零值与 None 区分：单次可靠观测（仅窗末一帧）给出 0.0 秒的观测
 下界（真实值）；样本不足 / 空场 / 低覆盖 / 绑定缺失时中位数为 None
-（不可评估），并给出明确质量状态与原因。
+（不可评估），并给出明确质量状态与原因。质量状态区分真实空场
+（无区内可靠前缀轨迹）、窗末不可用/无可靠轨迹（有前缀但窗末无在场
+证据，见 excluded 诊断）、样本不足与低覆盖。
 
-输入合同（P0.1，非法 → ValueError）：
+输入合同（非法 → ValueError）：
 - obs_rows：list，行序严格对齐 zone_metrics_v1.OBSERVATION_HEADER
   （11 列：frame_id, timestamp_s, track_id, zone, fp_x, fp_y,
   ground_x, ground_y, truncated, ambiguous, ts_status）；
-  frame_id 非负整数、timestamp_s 有限非负浮点、track_id 正整数（≥1）、
-  zone 非空字符串、ts_status ∈ {"ok","bad_ts","out_of_order","duplicate"}；
+  frame_id 非负整数（可识别未来行的前提下未来行整体跳过）、
+  timestamp_s 有限非负（int/float，超大整数须可转为有限 float）、
+  track_id 正整数（≥1）、zone 非空字符串、truncated/ambiguous ∈ {0,1}、
+  ts_status ∈ {"ok","bad_ts","out_of_order","duplicate"}；
 - zone：目标区域名（非空字符串）；
 - window_start / window_end：帧号闭区间，0 ≤ start ≤ end；
-- fps：正有限数（固定 FPS 时间基合同）；
-- frame_valid：None 或 {frame_id: bool}（帧有效状态；缺失帧的观测不消费）；
-- lost_frames / timeout_frames：正整数（在线状态机边界，仅用于诊断
-  原因细分，不改变保守口径）；
+- fps：正有限数（固定 FPS 时间基合同），且 (window_end+1)/fps 有限；
+- frame_valid：None / 有效帧集合 / 显式帧状态字典，语义为
+  **未知帧不得默认视为有效**——
+  None = 调用方显式"已验证全部帧有效"断言（当前窗与历史前缀同源）；
+  set/frozenset = 有效帧集合，其余帧无效；
+  dict = 显式 {frame_id: bool}，未列出的帧 = 未知 = 不消费；
+  仅校验消费域内成员（0 ≤ f ≤ window_end）；
+- lost_frames / timeout_frames：正整数（在线状态机边界，仅用于
+  no_window_end_presence 的 diagnostic_class 原因细分诊断，不改变
+  保守排除语义）；
 - min_samples / coverage_min：显式注入候选参数（与统一窗口配置同源，
-  不降低既有门槛）；session_id / roi_version 为绑定信息，随输出留痕。
+  不降低既有门槛）；session_id / roi_version 为绑定信息，均须非空
+  有效字符串，缺失时 binding_missing、不输出候选中位数。
 
 输出（P0.3，全部 JSON 可序列化，无 NaN/Inf）：
 - median_lower_bound_s：可靠在线停留下界中位数（秒；不可评估为 None）；
+  覆盖门控使用未舍入比例，下界与中枢展示采用**向下**取整（6 位小数），
+  保守下界不得因向上舍入而增大；
 - n_persons：同窗去重样本数；
-- samples：各样本 {track_id, lower_bound_s, entry_basis, ...}；
-- excluded：排除/诊断登记（含原因与细节）；
+- samples：各样本 {track_id, lower_bound_s, entry_basis,
+  true_entry_known, run_start_frame, n_history_frames, ...}；
+- excluded：排除/诊断登记（含 reason、diagnostic_class 与细节）；
 - quality_state：ok / empty / insufficient_samples / low_coverage /
-  binding_missing（可多值，取最保守主状态）；
+  binding_missing（可多值，取最保守主状态）；quality_detail 附
+  no_in_zone_prefix / no_reliable_window_end_presence 区分；
 - coverage：窗口帧有效覆盖 {valid_frames, window_frames, ratio}；
 - bindings：区域、会话、窗口（帧区间与帧区间右端）、时间基、ROI 版本；
 - config_snapshot：候选配置快照（fps、lost/timeout、min_samples、
   coverage_min、配置版本）；
+- ignored：不消费行计数（ambiguous_zone_rows）；
 - candidate_only：True；formal_scoring_permitted：False（评分资格声明）。
 
 用法（仓库根目录）：
@@ -74,20 +121,24 @@ import zone_metrics_v1 as zm              # noqa: E402  只读对接 OBSERVATION
 
 OBSERVATION_HEADER = zm.OBSERVATION_HEADER
 _TS_STATUSES = ("ok", "bad_ts", "out_of_order", "duplicate")
-CONFIG_VERSION = "csi-dwell-online-v0.1"
+CONFIG_VERSION = "csi-dwell-online-v0.2"
 # 帧区间右端与观测时刻的区分留痕（不参与下界计算）
 WINDOW_END_EXCLUSIVE = True               # t_end = (window_end + 1) / fps
 
 ENTRY_BASES = ("window_start",            # 可靠连续观测起点=窗首（进入未知/前窗已进入）
-               "appearance",              # 窗内首次出现于区域（进入时刻未知）
+               "appearance",              # 首次出现于区域（进入时刻未知）
                "reappearance_latest_prefix",  # 丢失后重现：仅最新连续前缀，不拼接
-               "observed_cross")          # 相邻帧自他区跨界进入（前缀观测证据）
+               "observed_cross",          # 相邻帧自他区跨界进入（前缀观测证据）
+               "history_truncated")       # 可靠前缀自第 0 帧起：记录起点截断，进入未知
 
 
 # ---------------------------------------------------------------- 输入合同
-def _strict_frame(name, v):
+def _safe_frame_id(v):
+    """阶段一：仅安全识别帧号。不可识别 → 输入合同违约（无法定位其
+    属于未来，不得静默跳过）。"""
     if isinstance(v, bool) or not isinstance(v, int) or v < 0:
-        raise ValueError(f"{name} 须为非负整数，实际 {v!r}")
+        raise ValueError(f"frame_id 须为非负整数，实际 {v!r}；帧号不可识别的"
+                         "畸形记录违反输入合同，无法定位其属于未来")
     return v
 
 
@@ -97,98 +148,170 @@ def _strict_positive_int(name, v):
     return v
 
 
+def _strict_flag(name, v):
+    """truncated/ambiguous 质量标志：须为 0/1（bool 或 int）。"""
+    if isinstance(v, bool):
+        return int(v)
+    if isinstance(v, int) and v in (0, 1):
+        return v
+    raise ValueError(f"{name} 须为 0/1（OBSERVATION_HEADER 质量标志），"
+                     f"实际 {v!r}")
+
+
 def _validate_obs_row(row):
-    """单行观测硬校验；返回规范化元组。行序对齐 OBSERVATION_HEADER。"""
+    """阶段二：消费行（frame ≤ window_end，任意区域）的完整硬校验。
+
+    返回规范化元组 (frame, ts, track_id, zone, truncated, ambiguous,
+    ts_status)。行序对齐 OBSERVATION_HEADER。"""
     if not isinstance(row, (list, tuple)) or len(row) != len(OBSERVATION_HEADER):
         raise ValueError(f"观测行须为 {len(OBSERVATION_HEADER)} 列（列序见 "
                          f"OBSERVATION_HEADER），实际 {row!r}")
-    f, ts, tid, zone = row[0], row[1], row[2], row[3]
-    _strict_frame("frame_id", f)
-    if isinstance(ts, bool) or not isinstance(ts, (int, float)) \
-            or not math.isfinite(ts) or ts < 0:
+    f = _safe_frame_id(row[0])
+    ts = row[1]
+    if isinstance(ts, bool) or not isinstance(ts, (int, float)):
         raise ValueError(f"timestamp_s 须为有限非负数，实际 {ts!r}（行 {row!r}）")
-    _strict_positive_int("track_id", tid)
+    try:
+        ts = float(ts)
+    except OverflowError:
+        raise ValueError(f"timestamp_s 超出浮点表示范围，实际 {row[1]!r}"
+                         "（行 {row!r}）") from None
+    if not math.isfinite(ts) or ts < 0:
+        raise ValueError(f"timestamp_s 须为有限非负数，实际 {row[1]!r}（行 {row!r}）")
+    tid = _strict_positive_int("track_id", row[2])
+    zone = row[3]
     if not isinstance(zone, str) or not zone.strip():
         raise ValueError(f"zone 须为非空字符串，实际 {zone!r}")
+    tr = _strict_flag("truncated", row[8])
+    amb = _strict_flag("ambiguous", row[9])
     st = row[10]
     if st not in _TS_STATUSES:
         raise ValueError(f"ts_status 非法：{st!r}（须 ∈ {_TS_STATUSES}）")
-    return (f, float(ts), tid, zone, st)
+    return (f, ts, tid, zone, tr, amb, st)
 
 
-def _validate_frame_valid(frame_valid):
-    """{frame_id: bool} 或有效帧集合；返回判定函数。"""
+def _validate_frame_valid(frame_valid, window_end):
+    """帧有效状态（P0.3.1：未知帧不得默认视为有效）。
+
+    返回 (is_valid, count_valid)：
+    - None：显式"已验证全部帧有效"断言（当前窗与历史前缀同源）；
+    - set/frozenset：有效帧集合，其余帧无效；
+    - dict：显式 {frame_id: bool}；未列出的帧 = 未知 = 不消费。
+    仅校验消费域内成员（0 ≤ f ≤ window_end），未来帧的异常状态
+    不得改变历史结果。"""
     if frame_valid is None:
-        return lambda f: True
+        return (lambda f: True), lambda s, e: e - s + 1
     if isinstance(frame_valid, (set, frozenset)):
-        valid = set(frame_valid)
-        for f in valid:
-            _strict_frame("frame_valid 成员", f)
-        return lambda f: f in valid
+        valid = set()
+        for f in frame_valid:
+            if isinstance(f, bool) or not isinstance(f, int) or f < 0:
+                raise ValueError(f"frame_valid 集合成员须为非负整数，实际 {f!r}")
+            if f <= window_end:
+                valid.add(f)
+        return (lambda f: f in valid), \
+               lambda s, e: sum(1 for f in valid if s <= f <= e)
     if isinstance(frame_valid, dict):
+        state = {}
         for k, v in frame_valid.items():
-            _strict_frame("frame_valid 键", k)
-            if not isinstance(v, bool):
-                raise ValueError(f"frame_valid[{k}] 须为布尔，实际 {v!r}")
-        # 显式 False = 无效；未列出的帧按有效处理（集合语义请用 set 表达）
-        return lambda f: frame_valid.get(f, True)
+            if isinstance(k, bool) or not isinstance(k, int) or k < 0:
+                raise ValueError(f"frame_valid 键须为非负整数，实际 {k!r}")
+            if k <= window_end:
+                if not isinstance(v, bool):
+                    raise ValueError(f"frame_valid[{k}] 须为布尔，实际 {v!r}")
+                state[k] = v
+        return (lambda f: state.get(f, False)), \
+               lambda s, e: sum(1 for k, v in state.items() if v and s <= k <= e)
     raise ValueError(f"frame_valid 须为 None/集合/字典，实际 {type(frame_valid).__name__}")
 
 
-# ---------------------------------------------------------------- 在线统计
-def _track_candidates(obs_in, window_start, window_end, prev_zone_at):
-    """逐轨迹：窗口内目标区观测前缀的可靠性结构与诊断原因。
+def _floor6(x):
+    """保守展示：向下取整到 6 位小数（含 1e-9 浮点噪声容差），
+    保证下界不因向上舍入而增大；容差只吸收表示误差，不跨真实
+    1e-6 边界。"""
+    return math.floor((x + 1e-9) * 1e6) / 1e6
 
-    只使用 frame ≤ window_end 且帧有效的观测；prev_zone_at(f) 返回相邻
-    前一帧（f-1）该轨迹的观测区域（任意区，含区外），用于跨界进入判定。
-    返回 (sample_dict, excluded_dict)，其一为 None。"""
-    tid = obs_in[0][2]
-    last_f, last_ts, last_st = obs_in[-1][0], obs_in[-1][1], obs_in[-1][4]
+
+# ---------------------------------------------------------------- 在线统计
+def _track_candidates(obs_in, zone, window_start, window_end,
+                      prev_zone_at, later_elsewhere,
+                      lost_frames, timeout_frames):
+    """逐轨迹：截至窗末的目标区可靠前缀的结构、下界与诊断。
+
+    obs_in：该轨迹在目标区的可靠前缀观测（frame ≤ window_end，帧有效、
+    区域归属可靠、已按帧升序、同帧唯一）。prev_zone_at(f) 返回相邻前一帧
+    （f-1）该轨迹的可靠观测区域（任意区，含区外），用于跨界进入判定；
+    later_elsewhere(lf) 返回该轨迹在 (lf, window_end] 内是否有他区可靠
+    观测（跨区/离场诊断用）。返回 (sample_dict, excluded_dict)，其一为
+    None。"""
+    tid = obs_in[-1][2]
+    last_f, last_ts, last_st = obs_in[-1][0], obs_in[-1][1], obs_in[-1][6]
     if last_f != window_end:
         lost = window_end - last_f
+        if later_elsewhere(last_f):
+            cls = "crossed_or_outside"
+        elif lost <= lost_frames:
+            cls = "short_lost"
+        elif lost <= timeout_frames:
+            cls = "timeout"
+        else:
+            cls = "inactive"
         detail = {"last_in_zone_frame": last_f,
-                  "lost_frames": lost}
-        reason = "no_window_end_presence"
-        return None, {"track_id": tid, "reason": reason, "detail": detail}
+                  "lost_frames": lost,
+                  "diagnostic_class": cls,
+                  "note": "诊断细分仅说明原因，不改变排除语义（统一 "
+                          "no_window_end_presence）"}
+        return None, {"track_id": tid, "reason": "no_window_end_presence",
+                      "detail": detail}
     if last_st != "ok":
         return None, {"track_id": tid,
                       "reason": "window_end_ts_not_reliable",
                       "detail": {"ts_status": last_st,
                                  "window_end_frame": window_end}}
-    # 可靠连续前缀：自窗末向回，帧连续（差 1）且 ts_status="ok"
+    # 可靠连续前缀：自窗末向回，帧连续（差 1）、ts_status="ok"、
+    # 相邻时间戳严格递增（逐对核对，不依赖最终端点差）
     run = [obs_in[-1]]
     i = len(obs_in) - 2
-    while i >= 0 and obs_in[i][0] == run[-1][0] - 1 \
-            and obs_in[i][4] == "ok":
-        run.append(obs_in[i])
+    while i >= 0:
+        cur, nxt = obs_in[i], run[-1]
+        if nxt[0] - cur[0] != 1 or cur[6] != "ok" or not cur[1] < nxt[1]:
+            break               # 缺口/跨区（列表只含本区行）/质量或时间断点
+        run.append(cur)
         i -= 1
-    run.reverse()     # 按帧升序
+    run.reverse()               # 按帧升序
     run_start_f, run_start_ts = run[0][0], run[0][1]
-    # 进入起点类型（五条验收条件 2/3/5）
-    earlier = obs_in[:len(obs_in) - len(run)]
+    # 进入起点类型（五条验收条件 2/3/5；P0.1 历史前缀与截断标注）
+    earlier_in_zone = obs_in[0][0] < run_start_f   # 更早本区观测（有断点才未并入）
     prev_zone = prev_zone_at(run_start_f)
-    if run_start_f == window_start:
-        entry_basis = "window_start"
-    elif prev_zone is not None and prev_zone != obs_in[0][3]:
+    if prev_zone is not None and prev_zone != zone:
         # 相邻帧他区/区外 → 跨界进入：前缀观测证据，跨区重新起算
         entry_basis = "observed_cross"
-    elif earlier:
+    elif earlier_in_zone:
         # 同区更早观测但存在缺口/质量断点 → 丢失后重现：仅最新连续前缀
         entry_basis = "reappearance_latest_prefix"
+    elif run_start_f == window_start:
+        entry_basis = "window_start"
+    elif run_start_f == 0:
+        # 可靠前缀自第 0 帧起：记录起点截断，真实进入时刻未知
+        entry_basis = "history_truncated"
     else:
         entry_basis = "appearance"
-    lower = round(last_ts - run_start_ts, 6)
-    if lower < 0:     # ok 时间戳保证非负；防御性拒绝而非钳制
+    lower = _floor6(last_ts - run_start_ts)
+    if lower < 0:     # 相邻严格递增已保证；防御性拒绝而非钳制
         raise ValueError(f"轨迹 {tid}: 观测时间戳回退（{run_start_ts} → {last_ts}）")
     sample = {"track_id": tid,
               "lower_bound_s": lower,
               "entry_basis": entry_basis,
+              "true_entry_known": False,   # 下界只基于已观测连续前缀
               "run_start_frame": run_start_f,
+              "window_start_frame": window_start,
               "window_end_frame": window_end,
+              "n_history_frames": sum(1 for o in run if o[0] < window_start),
               "run_start_ts": run_start_ts,
               "window_end_obs_ts": last_ts,
               "n_run_frames": len(run),
-              "monotonic_note": "单轨迹下界随窗口推进单调不减（前缀只增）"}
+              "n_truncated_in_run": sum(o[4] for o in run),
+              "window_end_obs_truncated": bool(run[-1][4]),
+              "monotonic_note": "同一连续可靠驻留段内，单轨迹下界随窗末"
+                                "推进单调不减；群体中位数不要求单调"}
     return sample, None
 
 
@@ -203,66 +326,86 @@ def dwell_online_stats(obs_rows, zone, window_start, window_end, fps, *,
     formal_scoring_permitted 恒 False。"""
     if not isinstance(zone, str) or not zone.strip():
         raise ValueError(f"zone 须为非空字符串，实际 {zone!r}")
-    window_start = _strict_frame("window_start", window_start)
-    window_end = _strict_frame("window_end", window_end)
+    window_start = _safe_frame_id(window_start)
+    window_end = _safe_frame_id(window_end)
     if window_start > window_end:
         raise ValueError(f"窗口非法：start={window_start} > end={window_end}")
     if isinstance(fps, bool) or not isinstance(fps, (int, float)) \
             or not math.isfinite(fps) or fps <= 0:
         raise ValueError(f"fps 须为正有限数，实际 {fps!r}")
+    t_end = (window_end + 1) / fps
+    if not math.isfinite(t_end):
+        raise ValueError(f"fps 过小：帧区间右端 (window_end+1)/fps 非有限"
+                         f"（fps={fps!r}），违反数值闭包")
     lost_frames = _strict_positive_int("lost_frames", lost_frames)
     timeout_frames = _strict_positive_int("timeout_frames", timeout_frames)
     min_samples = _strict_positive_int("min_samples", min_samples)
     if isinstance(coverage_min, bool) or not isinstance(coverage_min, (int, float)) \
             or not math.isfinite(coverage_min) or not (0.0 < coverage_min <= 1.0):
         raise ValueError(f"coverage_min 须在 (0,1]，实际 {coverage_min!r}")
-    is_valid = _validate_frame_valid(frame_valid)
+    is_valid, count_valid = _validate_frame_valid(frame_valid, window_end)
     if session_id is not None and not isinstance(session_id, str):
         raise ValueError(f"session_id 须为字符串或 None，实际 {session_id!r}")
     if roi_version is not None and not isinstance(roi_version, str):
         raise ValueError(f"roi_version 须为字符串或 None，实际 {roi_version!r}")
+    binding_ok = bool(session_id and session_id.strip()) \
+        and bool(roi_version and roi_version.strip())
     if obs_rows is None or not isinstance(obs_rows, list):
         raise ValueError("obs_rows 须为观测行列表（list）")
 
-    # ---- 观测索引：仅窗口内、帧有效、帧号 ≤ 窗末（前缀因果性）-----------
-    # by_track：目标区观测；zone_at_frame：任意区观测（跨界进入判定用）
+    # ---- 观测索引：两阶段校验，仅消费 frame ≤ window_end 的可靠前缀 ----
+    # by_track：目标区可靠前缀观测；zone_at_frame：任意区可靠观测（含
+    # 历史帧，跨界证据用）；in_window_any：当前窗内有可靠观测的轨迹。
     by_track = {}
     zone_at_frame = {}
-    in_window_any = set()          # 窗口内任何区观测的轨迹（诊断"仅区外"用）
+    in_window_any = set()
+    n_ambiguous = 0
     for row in obs_rows:
+        if not isinstance(row, (list, tuple)):
+            raise ValueError(f"观测行须为 list/tuple（{len(OBSERVATION_HEADER)} 列，"
+                             f"列序见 OBSERVATION_HEADER），实际 {row!r}")
+        # 阶段一：仅安全识别帧号；帧号不可识别 → 合同违约（显式拒绝）
+        f = _safe_frame_id(row[0])
+        if f > window_end:
+            continue           # 未来行整体跳过：不做其余校验（前缀因果性）
+        # 阶段二：消费前缀行完整校验（任意区域，含历史帧）
         o = _validate_obs_row(row)
-        f, ts, tid, z, st = o
-        if f > window_end or f < window_start:
-            continue               # 未来观测与窗口前观测一律不消费
-        if not is_valid(f):
-            continue               # 无效帧观测不消费
-        in_window_any.add(tid)
-        zone_at_frame[(tid, f)] = z
-        if z != zone:
+        f, ts, tid, z, tr, amb, st = o
+        if amb:
+            n_ambiguous += 1   # 区域归属不可靠：不作任何区域证据（等效断段）
             continue
-        by_track.setdefault(tid, []).append(o)
-    for tid in by_track:
-        by_track[tid].sort(key=lambda o: o[0])
-        # 同轨迹同帧多行（重复身份）→ 显式拒绝，不静默合并
-        fs = [o[0] for o in by_track[tid]]
-        if len(fs) != len(set(fs)):
-            raise ValueError(f"轨迹 {tid}: 窗口内目标区存在同帧重复观测"
-                             "（重复身份，显式拒绝）")
+        if not is_valid(f):
+            continue           # 无效/未知帧观测不消费（当前窗与历史前缀同源）
+        if f >= window_start:
+            in_window_any.add(tid)
+        key = (tid, f)
+        if key in zone_at_frame:
+            raise ValueError(f"观测身份不唯一：轨迹 {tid} 帧 {f} 存在多条观测"
+                             "（同一 (track_id, frame_id) 在全部区域范围内"
+                             "必须唯一，禁止跨区冲突覆盖）")
+        zone_at_frame[key] = z
+        if z == zone:
+            by_track.setdefault(tid, []).append(o)
 
     samples, excluded = [], []
     for tid in sorted(by_track):
-        prev_map = {f: z for (t, f), z in zone_at_frame.items() if t == tid}
+        rows = by_track[tid]
+        rows.sort(key=lambda o: o[0])   # 同帧唯一 → 全序，与输入顺序无关
 
-        def _prev(f, _m=prev_map):
-            return _m.get(f - 1)
+        def _prev(f, _tid=tid):
+            return zone_at_frame.get((_tid, f - 1))
 
-        sample, exc = _track_candidates(by_track[tid], window_start,
-                                        window_end, _prev)
+        def _later(lf, _tid=tid):
+            return any(f > lf and z != zone
+                       for (t, f), z in zone_at_frame.items() if t == _tid)
+
+        sample, exc = _track_candidates(rows, zone, window_start, window_end,
+                                        _prev, _later, lost_frames, timeout_frames)
         if sample is not None:
             samples.append(sample)
         if exc is not None:
             excluded.append(exc)
-    # 窗口内仅有区外/他区观测的轨迹 → 诊断登记（不计入候选）
+    # 当前窗口内仅有区外/他区观测的轨迹 → 诊断登记（不计入候选）
     for tid in sorted(in_window_any - set(by_track)):
         excluded.append({"track_id": tid, "reason": "not_in_zone",
                          "detail": {"zone": zone}})
@@ -270,14 +413,15 @@ def dwell_online_stats(obs_rows, zone, window_start, window_end, fps, *,
     # ---- 聚合与质量门控（真实零值与 None 严格区分）----------------------
     n_persons = len(samples)
     window_frames_n = window_end - window_start + 1
-    n_valid = sum(1 for f in range(window_start, window_end + 1) if is_valid(f))
+    n_valid = count_valid(window_start, window_end)
+    raw_ratio = n_valid / window_frames_n          # 门控使用未舍入比例
     coverage = {"window_frames": window_frames_n, "valid_frames": n_valid,
-                "ratio": round(n_valid / window_frames_n, 6) if window_frames_n else None}
+                "ratio": round(raw_ratio, 6)}      # 舍入仅用于展示
 
     states = []
-    if session_id is None:
+    if not binding_ok:
         states.append("binding_missing")
-    if coverage["ratio"] is not None and coverage["ratio"] < coverage_min:
+    if raw_ratio < coverage_min:
         states.append("low_coverage")
     if n_persons == 0:
         states.append("empty")
@@ -287,10 +431,14 @@ def dwell_online_stats(obs_rows, zone, window_start, window_end, fps, *,
     priority = ("binding_missing", "low_coverage", "empty", "insufficient_samples")
     quality_state = next((s for s in priority if s in states), "ok")
     computable = quality_state == "ok"
-    median = round(statistics.median(s["lower_bound_s"] for s in samples), 6) \
+    median = _floor6(statistics.median(s["lower_bound_s"] for s in samples)) \
         if computable and samples else None
 
-    t_end = (window_end + 1) / fps     # 帧区间右端（留痕，不参与下界）
+    quality_detail = list(states) if states else ["ok"]
+    if n_persons == 0:
+        # 区分真实空场/无可靠轨迹（无任何区内可靠前缀）与窗末不可用
+        quality_detail.append("no_in_zone_prefix" if not by_track
+                              else "no_reliable_window_end_presence")
     return {
         "candidate_only": True,
         "formal_scoring_permitted": False,
@@ -302,19 +450,23 @@ def dwell_online_stats(obs_rows, zone, window_start, window_end, fps, *,
                    "note": "t_end_exclusive_s 为帧区间右端留痕；下界只使用"
                            "窗末实际可靠观测时刻"},
         "fps": float(fps),
-        "time_base": {"primary": "timestamp_s（可靠实际时间戳优先）",
-                      "fixed_fps_contract": "video_dt = 1/fps（冻结合同，与 "
-                                            "zone_metrics_v1 一致）",
+        "time_base": {"primary": "timestamp_s（可靠实际时间戳优先，外部已验证"
+                                  "时间基前提，与 M1 一致）",
+                      "fixed_fps_contract": "video_dt = 1/fps（复用既有冻结合同，"
+                                            "与 zone_metrics_v1 一致，未新增时间"
+                                            "误差容差）",
                       "window_end_exclusive": WINDOW_END_EXCLUSIVE},
         "median_lower_bound_s": median,
         "n_persons": n_persons,
         "samples": samples,
         "excluded": excluded,
         "quality_state": quality_state,
-        "quality_detail": states or ["ok"],
+        "quality_detail": quality_detail,
         "coverage": coverage,
+        "ignored": {"ambiguous_zone_rows": n_ambiguous},
         "bindings": {"zone": zone, "session_id": session_id,
-                     "roi_version": roi_version},
+                     "roi_version": roi_version,
+                     "binding_ok": binding_ok},
         "config_snapshot": {"config_version": CONFIG_VERSION,
                             "fps": float(fps),
                             "lost_frames": lost_frames,
@@ -324,8 +476,10 @@ def dwell_online_stats(obs_rows, zone, window_start, window_end, fps, *,
         "signoff_conditions": {
             "1_window_end_presence": "窗末 ts_status=ok 且帧有效的目标区观测",
             "2_cross_window_dedup": "逐窗纯函数分别统计；同窗按 track_id 去重",
-            "3_unknown_entry": "进入未知 → 可靠连续观测起点下界，标注 entry_basis",
-            "4_lost_excluded": "窗末无在场证据 → 排除样本，仅诊断",
+            "3_unknown_entry": "进入未知 → 可靠连续观测起点下界，标注 entry_basis"
+                               "（含 history_truncated）",
+            "4_lost_excluded": "窗末无在场证据 → 排除样本，仅诊断（diagnostic_class"
+                               " 细分仅诊断用途）",
             "5_estimated_excluded": "estimated 排除；重现者用最新连续前缀、"
                                     "不拼接缺失时间、跨区重新起算"},
     }

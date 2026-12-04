@@ -1,21 +1,28 @@
 # -*- coding: utf-8 -*-
-"""D7 第一批独立测试：可靠在线停留下界候选统计验收（终审裁定 §四）。
+"""D7 第一批独立测试：可靠在线停留下界候选统计验收（独立复审 P0 整改）。
 
-覆盖（至少）十项：
+覆盖（至少）以下方面：
 1.  两个区域不同停留时间，奇数及偶数样本中位数手算；
 2.  窗末在场、离场、跨区、区外观测；
-3.  短时丢失、历史身份暂存、estimated 排除；
+3.  短时丢失、超时失活（diagnostic_class 细分）、estimated 排除；
 4.  丢失后重新出现，不拼接缺口；
 5.  未知进入时刻的可靠观测下界；
-6.  同窗去重、跨窗持续及重叠窗口统计；
-7.  真实零值、无样本、样本不足及低覆盖；
-8.  无效末帧、缺帧、异常时间戳、重复身份及非法输入；
-9.  相同历史前缀、不同未来离开时刻/未来缺口/最终质量状态，历史窗口
-    候选值、样本、资格及原因均保持一致（前缀因果性）；
-10. 实际调用 M1 区域指标模块（zone_metrics_v1）生成观测产物，与手算核对。
+6.  同窗去重、跨窗持续、重叠窗口与跨窗连续前缀（P0.1：相同窗末不同
+    窗口起点下界一致；长期驻留 vs 新进入；窗首前缺帧/坏时间戳/跨区
+    反例；history_truncated 标注）；
+7.  真实零值、无样本、样本不足、低覆盖与覆盖门控未舍入边界；
+8.  无效末帧、缺帧、异常时间戳、重复身份、质量标志与非法输入；
+9.  前缀因果性：相同历史前缀、不同未来（含未来畸形行：非法时间戳/
+    缺列/重复观测/异常 ts_status/未来 frame_valid 条目）→ 历史窗口
+    完整输出逐项一致；观测身份跨区唯一性与输入顺序无关性；相邻时间戳
+    严格递增断段；
+10. 实际调用 M1 区域指标模块（zone_metrics_v1）生成观测产物，与手算核对；
+11. 质量门控与数值闭包（P0.3）：绑定缺失、向下舍入不增大下界、超大
+    帧号/超大整数时间戳/非有限值/极小 FPS、json 序列化闭包。
 
 明确区分：本文件全部为**合成测试**（除 §10 为**实际 M1 模块调用**、
-仍使用合成轨迹输入）；不含真实现场采集结果，不冒充真实实验。
+仍使用合成轨迹输入）；不含真实现场采集结果，不冒充真实实验。凡使用
+min_samples=1 的低样本手算均为合成测试性质，不代表正式配置门槛。
 
 用法（仓库根目录）：
     python code/tests/test_csi_dwell_online.py
@@ -58,10 +65,10 @@ def expect_error(fn, name):
         print(f"[FAIL] {name} 期望 ValueError 未抛出")
 
 
-def obs(f, tid, zone="A", ts=None, st="ok"):
+def obs(f, tid, zone="A", ts=None, st="ok", tr=0, amb=0):
     """合成观测行（OBSERVATION_HEADER 列序）。"""
     return [f, f * DT if ts is None else ts, tid, zone,
-            10.0, 10.0, None, None, 0, 0, st]
+            10.0, 10.0, None, None, tr, amb, st]
 
 
 def in_zone(tid, f0, f1, zone="A", st="ok"):
@@ -74,6 +81,7 @@ def close(a, b):
 
 def run_stats(rows, zone="A", w0=0, w1=9, **kw):
     kw.setdefault("session_id", "sess-d7-synthetic")
+    kw.setdefault("roi_version", "roi-d7-synthetic")
     return d7.dwell_online_stats(rows, zone, w0, w1, FPS, **kw)
 
 
@@ -88,6 +96,13 @@ def reason_of(r, tid):
     for e in r["excluded"]:
         if e["track_id"] == tid:
             return e["reason"]
+    return None
+
+
+def class_of(r, tid):
+    for e in r["excluded"]:
+        if e["track_id"] == tid:
+            return e["detail"].get("diagnostic_class")
     return None
 
 
@@ -125,12 +140,14 @@ def main():
           sample_of(r, 1) is not None
           and close(sample_of(r, 1)["lower_bound_s"], 0.9)
           and sample_of(r, 1)["entry_basis"] == "window_start")
-    check("§2 离场者排除（no_window_end_presence）",
+    check("§2 离场者排除（no_window_end_presence，short_lost 诊断）",
           sample_of(r, 2) is None
-          and reason_of(r, 2) == "no_window_end_presence")
-    check("§2 跨区者排除（窗末在 B，不在 A 样本）",
+          and reason_of(r, 2) == "no_window_end_presence"
+          and class_of(r, 2) == "short_lost")
+    check("§2 跨区者排除（窗末在 B，crossed_or_outside 诊断）",
           sample_of(r, 3) is None
-          and reason_of(r, 3) == "no_window_end_presence")
+          and reason_of(r, 3) == "no_window_end_presence"
+          and class_of(r, 3) == "crossed_or_outside")
     check("§2 区外观测者登记 not_in_zone",
           reason_of(r, 4) == "not_in_zone")
     rB = run_stats(rows, "B", min_samples=1)
@@ -145,17 +162,31 @@ def main():
     check("§2 区外→区内相邻跨界 → observed_cross",
           sample_of(r, 1)["entry_basis"] == "observed_cross")
 
-    # == 3 短时丢失/历史身份暂存/estimated 排除 =============================
+    # == 3 短时丢失/超时失活/estimated 排除 ==================================
     rows = in_zone(1, 0, 8)                     # 末帧 9 丢失（lost=1）
     r = run_stats(rows, "A", min_samples=1)
-    check("§3 短时丢失（lost=1）无窗末在场证据 → 排除",
+    check("§3 短时丢失（lost=1）无窗末在场证据 → 排除（short_lost）",
           sample_of(r, 1) is None
-          and reason_of(r, 1) == "no_window_end_presence")
-    rows = in_zone(1, 0, 4)                     # 超时失活（lost=5 ≥ timeout?）
+          and reason_of(r, 1) == "no_window_end_presence"
+          and class_of(r, 1) == "short_lost")
+    rows = in_zone(1, 0, 3)                     # lost=6 > lost 5 且 > timeout 4
     r = run_stats(rows, "A", min_samples=1, timeout_frames=4)
-    check("§3 超时失活（lost=5 ≥ timeout 4）→ 排除（仅诊断）",
+    check("§3 超时失活（lost=5 > timeout 4）→ 排除（inactive 诊断）",
           sample_of(r, 1) is None
-          and reason_of(r, 1) == "no_window_end_presence")
+          and reason_of(r, 1) == "no_window_end_presence"
+          and class_of(r, 1) == "inactive")
+    rows = in_zone(1, 0, 3)                     # lost=6 > 默认 timeout 10? 否：
+    r = run_stats(rows, "A", min_samples=1)     # lost=6 ≤ 10 → timeout
+    check("§3 长时未活跃（lost=6 ≤ timeout 10）→ timeout 诊断",
+          class_of(r, 1) == "timeout")
+    rows = in_zone(1, 0, 2)                     # lost=8? 不：0..2 → lost=7
+    r = run_stats(rows, "A", min_samples=1)
+    check("§3 更久未活跃（lost=7 ≤ 10）→ timeout；lost=11 → inactive",
+          class_of(r, 1) == "timeout")
+    rows = in_zone(1, 0, 2)
+    r = run_stats(rows, "A", min_samples=1, lost_frames=2, timeout_frames=3)
+    check("§3 失活超过 timeout（lost=7 > 3）→ inactive 诊断",
+          class_of(r, 1) == "inactive")
     # estimated：窗末观测时间戳重复（v1 口径 estimated 因素）
     rows = in_zone(1, 0, 8) + [obs(9, 1, "A", st="duplicate")]
     r = run_stats(rows, "A", min_samples=1)
@@ -186,30 +217,92 @@ def main():
     s = sample_of(r, 1)
     check("§5 未知进入 → 可靠连续观测起点下界 0.4，标注 appearance",
           s is not None and close(s["lower_bound_s"], 0.4)
-          and s["entry_basis"] == "appearance", str(s))
+          and s["entry_basis"] == "appearance" and s["true_entry_known"] is False,
+          str(s))
 
-    # == 6 同窗去重、跨窗持续及重叠窗口 ====================================
+    # == 6 同窗去重、跨窗持续、重叠窗口与跨窗连续前缀（P0.1） =============
     rows = []
     for tid in (1, 2, 3, 4, 5):
         rows += in_zone(tid, 0, 9)
     r = run_stats(rows, "A", min_samples=1)
     check("§6 同窗去重：5 轨迹各一样本，n_persons=5",
           r["n_persons"] == 5 and len(r["samples"]) == 5)
-    # 跨窗持续：0–19 全程在区，两窗分别统计
+    # 跨窗持续：0–19 全程在区，逐窗消费截至窗末的可靠连续前缀
     rows = in_zone(1, 0, 19)
     w1 = run_stats(rows, "A", 0, 9, min_samples=1)
     w2 = run_stats(rows, "A", 10, 19, min_samples=1)
-    check("§6 跨窗驻留者每窗分别统计（两窗各 1 样本，均 window_start）",
+    check("§6 跨窗驻留者每窗分别统计（[0,9] 0.9；[10,19] 1.9 history_truncated）",
           w1["n_persons"] == 1 and w2["n_persons"] == 1
-          and sample_of(w2, 1)["entry_basis"] == "window_start")
-    check("§6 重叠窗口（[0,9] 与 [5,14]）分别统计互不污染",
-          close(sample_of(run_stats(rows, "A", 0, 9, min_samples=1), 1)
-                ["lower_bound_s"], 0.9)
-          and close(sample_of(run_stats(rows, "A", 5, 14, min_samples=1), 1)
-                    ["lower_bound_s"], 0.9))
-    check("§6 单轨迹下界随窗口推进单调不减（0.9 → 1.4）",
+          and close(sample_of(w1, 1)["lower_bound_s"], 0.9)
+          and close(sample_of(w2, 1)["lower_bound_s"], 1.9)
+          and sample_of(w1, 1)["entry_basis"] == "window_start"
+          and sample_of(w2, 1)["entry_basis"] == "history_truncated"
+          and sample_of(w2, 1)["true_entry_known"] is False,
+          str(sample_of(w2, 1)))
+    # 复审手算验收（P0.1）：10 FPS 连续在 A 区第 0–19 帧
+    #   窗口[0,9]：0.9s；窗口[5,14]：1.4s；窗口[10,19]：1.9s
+    rA_09 = run_stats(rows, "A", 0, 9, min_samples=1)
+    rA_514 = run_stats(rows, "A", 5, 14, min_samples=1)
+    rA_1019 = run_stats(rows, "A", 10, 19, min_samples=1)
+    check("§6 P0.1 手算验收：[0,9]→0.9，[5,14]→1.4，[10,19]→1.9"
+          "（修正原重叠窗口 0.9 错误预期）",
+          close(sample_of(rA_09, 1)["lower_bound_s"], 0.9)
+          and close(sample_of(rA_514, 1)["lower_bound_s"], 1.4)
+          and close(sample_of(rA_1019, 1)["lower_bound_s"], 1.9),
+          str((sample_of(rA_09, 1)["lower_bound_s"],
+               sample_of(rA_514, 1)["lower_bound_s"],
+               sample_of(rA_1019, 1)["lower_bound_s"])))
+    # 相同窗末、不同窗口起点：相同可靠历史前缀与合格覆盖 → 单轨迹下界一致
+    r_end19_a = run_stats(rows, "A", 0, 19, min_samples=1)
+    r_end19_b = run_stats(rows, "A", 10, 19, min_samples=1)
+    check("§6 相同窗末不同起点（[0,19] vs [10,19]）单轨迹下界一致 1.9",
+          close(sample_of(r_end19_a, 1)["lower_bound_s"], 1.9)
+          and sample_of(r_end19_a, 1)["lower_bound_s"]
+          == sample_of(r_end19_b, 1)["lower_bound_s"])
+    # 长期驻留 vs 新进入：同一窗末 [10,19]，t1 自第 0 帧起，t2 第 12 帧出现
+    rows_mix = in_zone(1, 0, 19) + in_zone(2, 12, 19)
+    r_mix = run_stats(rows_mix, "A", 10, 19, min_samples=1)
+    check("§6 同窗末下界区分长期驻留（1.9，history_truncated）与新进入"
+          "（0.7，appearance）",
+          close(sample_of(r_mix, 1)["lower_bound_s"], 1.9)
+          and sample_of(r_mix, 1)["entry_basis"] == "history_truncated"
+          and sample_of(r_mix, 1)["n_history_frames"] == 10
+          and close(sample_of(r_mix, 2)["lower_bound_s"], 0.7)
+          and sample_of(r_mix, 2)["entry_basis"] == "appearance",
+          str((sample_of(r_mix, 1), sample_of(r_mix, 2))))
+    # 窗口开始前存在缺帧/坏时间戳/跨区 → 前缀自断点后重新起算（不下钻拼合）
+    fv_gap = set(range(0, 4)) | set(range(5, 20))   # 帧 4 无效
+    r_pre = run_stats(rows, "A", 10, 19, min_samples=1, frame_valid=fv_gap)
+    check("§6 窗首前缺帧（帧 4 无效）→ 前缀自帧 5 起算 1.4（reappearance）",
+          close(sample_of(r_pre, 1)["lower_bound_s"], 1.4)
+          and sample_of(r_pre, 1)["entry_basis"] == "reappearance_latest_prefix",
+          str(sample_of(r_pre, 1)))
+    rows_badts = [obs(f, 1, "A", st="bad_ts") if f == 3 else obs(f, 1, "A")
+                  for f in range(20)]
+    r_pre = run_stats(rows_badts, "A", 10, 19, min_samples=1)
+    check("§6 窗首前坏时间戳（帧 3 bad_ts）→ 前缀自帧 4 起算 1.5（reappearance）",
+          close(sample_of(r_pre, 1)["lower_bound_s"], 1.5)
+          and sample_of(r_pre, 1)["entry_basis"] == "reappearance_latest_prefix",
+          str(sample_of(r_pre, 1)))
+    rows_cross = in_zone(1, 0, 9, zone="B") + in_zone(1, 10, 19)
+    r_pre = run_stats(rows_cross, "A", 10, 19, min_samples=1)
+    check("§6 窗首前跨区（0–9 在 B）→ A 区前缀自帧 10 起算 0.9（observed_cross）",
+          close(sample_of(r_pre, 1)["lower_bound_s"], 0.9)
+          and sample_of(r_pre, 1)["entry_basis"] == "observed_cross",
+          str(sample_of(r_pre, 1)))
+    # 相邻时间戳非严格递增 → 断段（不依赖 ts_status 与端点差）
+    rows_plateau = [obs(f, 1, "A", ts=(0.5 if f in (4, 5) else f * DT))
+                    for f in range(20)]
+    r_pre = run_stats(rows_plateau, "A", 10, 19, min_samples=1)
+    check("§6 窗首前相邻时间戳平台（ts4=ts5）→ 前缀自帧 5 起算 1.4",
+          close(sample_of(r_pre, 1)["lower_bound_s"], 1.4)
+          and sample_of(r_pre, 1)["run_start_frame"] == 5,
+          str(sample_of(r_pre, 1)))
+    # 单轨迹单调性：同一连续段内窗末推进下界不减
+    check("§6 单轨迹同一连续段内单调不减（[0,9]0.9 → [0,14]1.4 → [0,19]1.9）",
           close(sample_of(run_stats(rows, "A", 0, 14, min_samples=1), 1)
-                ["lower_bound_s"], 1.4))
+                ["lower_bound_s"], 1.4)
+          and close(sample_of(r_end19_a, 1)["lower_bound_s"], 1.9))
     # 群体中位数不要求单调：长停留者退出样本、短停留者进入可拉低中位
     # 手算：窗 [0,14] → t1/t2 各 1.4s，中位 1.4；窗 [0,19] → t1 增至 1.9s
     # （单轨迹单调），t2 已离场排除、t3 仅 0.2s 进入 → 中位 (1.9+0.2)/2=1.05
@@ -221,7 +314,7 @@ def main():
           and close(r_w2["median_lower_bound_s"], 1.05),
           str((r_w1["median_lower_bound_s"], r_w2["median_lower_bound_s"])))
 
-    # == 7 真实零值、无样本、样本不足、低覆盖 ================================
+    # == 7 真实零值、无样本、样本不足、低覆盖与覆盖门控 ======================
     rows = [obs(9, 1, "A")] + [obs(9, 2, "A")] + [obs(9, 3, "A")]
     r = run_stats(rows, "A", min_samples=3)
     check("§7 单次可靠观测 → 0.0 秒真实观测下界（非 None）",
@@ -230,9 +323,17 @@ def main():
           str(r["median_lower_bound_s"]))
     rows = [obs(f, 1, "__outside__") for f in range(10)]
     r = run_stats(rows, "A", min_samples=1)
-    check("§7 空场（仅区外观测）→ empty，中位 None",
+    check("§7 空场（仅区外观测）→ empty，中位 None，no_in_zone_prefix 区分",
           r["quality_state"] == "empty" and r["n_persons"] == 0
-          and r["median_lower_bound_s"] is None)
+          and r["median_lower_bound_s"] is None
+          and "no_in_zone_prefix" in r["quality_detail"])
+    rows = in_zone(1, 0, 8)   # 有区内前缀但窗末无在场证据 → 非真实空场
+    r = run_stats(rows, "A", min_samples=1)
+    check("§7 窗末不可用（有前缀无窗末在场）→ empty，"
+          "no_reliable_window_end_presence 区分",
+          r["quality_state"] == "empty"
+          and "no_reliable_window_end_presence" in r["quality_detail"],
+          str(r["quality_detail"]))
     rows = in_zone(1, 0, 9) + in_zone(2, 0, 9)
     r = run_stats(rows, "A", min_samples=5)
     check("§7 样本不足（2 < min_samples 5）→ 中位 None",
@@ -245,26 +346,33 @@ def main():
           r["quality_state"] == "low_coverage"
           and r["median_lower_bound_s"] is None
           and close(r["coverage"]["ratio"], 0.5), str(r["coverage"]))
-    # 无效末帧：窗末帧显式无效 → 窗末观测不消费 → 无在场证据
+    # 覆盖门控使用未舍入比例：8/10 = 0.8 恰等于 coverage_min → 不判低覆盖
+    fv8 = set(range(10)) - {2, 3}          # 帧 2/3 无效，窗末帧 9 有效
+    r = run_stats(rows, "A", min_samples=1, frame_valid=fv8, coverage_min=0.8)
+    check("§7 覆盖门控未舍入：8/10 恰等 coverage_min 0.8 → 通过门控",
+          r["quality_state"] == "ok"
+          and close(r["median_lower_bound_s"], 0.5),
+          str((r["quality_state"], r["median_lower_bound_s"], r["coverage"])))
+    # 无效末帧：帧 9 未知（集合未列出）→ 不消费窗末观测
     rows = in_zone(1, 0, 9)
-    r = run_stats(rows, "A", min_samples=1, frame_valid={9: False})
-    check("§8 无效末帧 → 排除（no_window_end_presence）",
+    r = run_stats(rows, "A", min_samples=1, frame_valid=set(range(9)))
+    check("§7 无效末帧（集合语义未知帧无效）→ 排除（no_window_end_presence）",
           sample_of(r, 1) is None
           and reason_of(r, 1) == "no_window_end_presence")
     expect_error(lambda: d7.dwell_online_stats([], "A", 0, 9, -1.0),
-                 "§8 非法 fps（负）→ ValueError")
+                 "§7 非法 fps（负）→ ValueError")
     expect_error(lambda: d7.dwell_online_stats([], "A", 0, 9, float("nan")),
-                 "§8 非法 fps（NaN）→ ValueError")
+                 "§7 非法 fps（NaN）→ ValueError")
     # 缺帧（窗内中段缺帧）：不拼接、不补时间
     fv = {f: f != 5 for f in range(10)}
     r = run_stats(rows, "A", min_samples=1, frame_valid=fv)
     s = sample_of(r, 1)
-    check("§8 缺帧：可靠前缀截断到最新连续段（lower=0.3，6→9 帧）",
+    check("§7 缺帧：可靠前缀截断到最新连续段（lower=0.3，6→9 帧）",
           s is not None and close(s["lower_bound_s"], 0.3)
           and s["entry_basis"] == "reappearance_latest_prefix",
           str(s))
 
-    # == 8 异常时间戳 / 重复身份 / 非法输入 =================================
+    # == 8 异常时间戳/重复身份/质量标志/非法输入 =============================
     rows = in_zone(1, 0, 4) + [obs(5, 1, "A", st="bad_ts")] + in_zone(1, 6, 9)
     r = run_stats(rows, "A", min_samples=1)
     s = sample_of(r, 1)
@@ -274,6 +382,9 @@ def main():
     dup = in_zone(1, 0, 9) + [obs(9, 1, "A")]
     expect_error(lambda: run_stats(dup, "A", min_samples=1),
                  "§8 同帧重复身份 → ValueError")
+    dup_cross = in_zone(1, 0, 9) + [obs(9, 1, "B")]
+    expect_error(lambda: run_stats(dup_cross, "B", min_samples=1),
+                 "§8 跨区同帧身份冲突 → ValueError（禁止覆盖 zone_at_frame）")
     expect_error(lambda: run_stats([], "A", 9, 0), "§8 start>end → ValueError")
     expect_error(lambda: run_stats([obs(1, 1)[:5]], "A", 0, 9),
                  "§8 观测行列数不足 → ValueError")
@@ -288,6 +399,20 @@ def main():
                  "§8 负 timestamp → ValueError")
     expect_error(lambda: run_stats([obs(1, 1, st="weird")], "A", 0, 9),
                  "§8 非法 ts_status → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, tr=2)], "A", 0, 9),
+                 "§8 truncated=2 非法标志 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, amb="1")], "A", 0, 9),
+                 "§8 ambiguous=\"1\" 非法标志 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, ts=float("inf"))], "A", 0, 9),
+                 "§8 非有限 timestamp（inf）→ ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, ts=10 ** 400)], "A", 0, 9),
+                 "§8 超大整数 timestamp 溢出 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, ts=1.0)], "A", 0, 9,
+                                   session_id=123),
+                 "§8 session_id 非字符串 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1, ts=1.0)], "A", 0, 9,
+                                   roi_version=1.5),
+                 "§8 roi_version 非字符串 → ValueError")
     expect_error(lambda: run_stats([obs(1, 1), obs(2, 1)], "A", 0, 9,
                                    min_samples=0),
                  "§8 min_samples=0 → ValueError")
@@ -295,23 +420,94 @@ def main():
                  "§8 coverage_min>1 → ValueError")
     expect_error(lambda: run_stats([obs(1, 1)], "A", 0, 9, frame_valid=[1, 2]),
                  "§8 frame_valid 类型非法 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1)], "A", 0, 9,
+                                   frame_valid={0: True, 5: "bad"}),
+                 "§8 frame_valid 消费域值非布尔 → ValueError")
+    expect_error(lambda: run_stats([obs(1, 1)], "A", 0, 9, frame_valid={-1: True}),
+                 "§8 frame_valid 负键 → ValueError")
     expect_error(lambda: run_stats([obs(1, 1)], "  ", 0, 9),
                  "§8 空白 zone → ValueError")
+    expect_error(lambda: run_stats([["x", 0.1, 1, "A", 0, 0, None, None,
+                                     0, 0, "ok"]], "A", 0, 9),
+                 "§8 帧号不可识别（非整数）→ ValueError（合同违约）")
+    expect_error(lambda: d7.dwell_online_stats([], "A", 0, 9, 1e-320),
+                 "§8 极小 fps 致帧区间右端非有限 → ValueError")
+    # 超大帧号：消费域内单帧窗口可统计；消费域外未来行不校验不消费
+    r = run_stats([obs(10 ** 12, 1)], "A", 10 ** 12, 10 ** 12, min_samples=1)
+    check("§8 超大 frame_id 单帧窗口 → 0.0 秒真实下界，不物化帧区间",
+          r["n_persons"] == 1 and r["median_lower_bound_s"] == 0.0
+          and r["coverage"]["window_frames"] == 1,
+          str((r["n_persons"], r["coverage"])))
+
+    # == 8b 质量标志行为（truncated 留痕纳入 / ambiguous 断段排除） ==========
+    rows = in_zone(1, 0, 9)
+    rows[9][8] = 1                                  # 窗末观测 truncated
+    r = run_stats(rows, "A", min_samples=1)
+    s = sample_of(r, 1)
+    check("§8b 窗末 truncated 仍可纳入（M1 lower 语义一致），样本留痕",
+          s is not None and close(s["lower_bound_s"], 0.9)
+          and s["window_end_obs_truncated"] is True
+          and s["n_truncated_in_run"] == 1,
+          str(s))
+    rows = in_zone(1, 0, 9)
+    rows[4][9] = 1                                  # 帧 4 ambiguous → 断段
+    r = run_stats(rows, "A", min_samples=1)
+    s = sample_of(r, 1)
+    check("§8b 段内 ambiguous → 区域归属不可靠，断段重算（lower=0.4，5→9）"
+          "并计数留痕",
+          s is not None and close(s["lower_bound_s"], 0.4)
+          and s["run_start_frame"] == 5
+          and r["ignored"]["ambiguous_zone_rows"] == 1,
+          str((s, r["ignored"])))
+    rows = in_zone(1, 0, 9)
+    rows[9][9] = 1                                  # 窗末 ambiguous → 无在场证据
+    r = run_stats(rows, "A", min_samples=1)
+    check("§8b 窗末 ambiguous → 无可靠在场证据，排除（no_window_end_presence）",
+          sample_of(r, 1) is None
+          and reason_of(r, 1) == "no_window_end_presence")
+    rows = in_zone(1, 0, 4, zone="B")
+    rows[4][9] = 1                                  # 跨界证据帧 ambiguous
+    rows += in_zone(1, 5, 9)
+    r = run_stats(rows, "A", min_samples=1)
+    check("§8b ambiguous 行不作跨界证据（observed_cross 证据须可靠）"
+          " → appearance",
+          sample_of(r, 1) is not None
+          and sample_of(r, 1)["entry_basis"] == "appearance",
+          str(sample_of(r, 1)))
 
     # == 9 前缀因果性：相同历史前缀、不同未来 → 历史窗口输出一致 ==========
     hist = in_zone(1, 0, 9) + in_zone(2, 3, 9)
     fut_leave = hist + in_zone(1, 10, 15) + in_zone(2, 10, 15)
     fut_stay = hist + in_zone(1, 10, 19) + in_zone(2, 10, 19)
     fut_gap = hist + in_zone(1, 13, 19) + in_zone(2, 13, 19)
+    # 未来畸形行：可识别帧号 > 窗末 → 整体跳过，不做其余校验
+    fut_bad = hist + [
+        [12, -1.0, 1, "A", 0, 0, None, None, 0, 0, "ok"],      # 负 ts
+        [13, 0.3, 1, "A", 0, 0],                                # 缺列
+        [14, 1.4, 1, "A", 0, 0, None, None, 0, 0, "ok"],
+        [14, 1.4, 1, "A", 0, 0, None, None, 0, 0, "ok"],       # 未来重复观测
+        [15, 1.5, 1, "A", 0, 0, None, None, 0, 0, "weird"],     # 异常 ts_status
+        [16, 10 ** 400, 1, "A", 0, 0, None, None, 0, 0, "ok"],  # 超大 ts
+    ]
     r_hist = run_stats(hist, "A", 0, 9, min_samples=1)
     outs = {k: run_stats(v, "A", 0, 9, min_samples=1)
             for k, v in (("leave", fut_leave), ("stay", fut_stay),
-                         ("gap", fut_gap))}
-    probe = ("median_lower_bound_s", "n_persons", "samples", "excluded",
-             "quality_state")
-    check("§9 相同前缀不同未来（离开/停留/缺口）历史窗口输出逐项一致",
-          all(all(outs[k][p] == r_hist[p] for p in probe) for k in outs),
+                         ("gap", fut_gap), ("bad", fut_bad))}
+    check("§9 相同前缀不同未来（离开/停留/缺口/未来畸形行）历史窗口"
+          "完整输出逐项一致",
+          all(outs[k] == r_hist for k in outs),
           str({k: outs[k]["median_lower_bound_s"] for k in outs}))
+    # 未来 frame_valid 异常条目不校验、不改变历史结果
+    r_fv = run_stats(hist, "A", 0, 9, min_samples=1,
+                     frame_valid={f: True for f in range(10)} | {20: "bad"})
+    r_fv_ref = run_stats(hist, "A", 0, 9, min_samples=1,
+                         frame_valid={f: True for f in range(10)})
+    check("§9 未来 frame_valid 异常条目 → 忽略，历史结果不变",
+          r_fv == r_fv_ref)
+    # 输入顺序无关性：行序打乱 → 完整输出一致
+    shuffled = fut_stay[::-1]
+    r_shuf = run_stats(shuffled, "A", 0, 9, min_samples=1)
+    check("§9 输入行序打乱 → 历史窗口输出一致", r_shuf == r_hist)
     # 完整段口径对比（附录 D.2）：enter=10s（帧 100），exit=40s（帧 400）；
     # 窗口末帧 299（t=29.9s）：完整段 30s 依赖未来 → 在线下界 19.9s
     rows = in_zone(1, 100, 299)
@@ -320,19 +516,19 @@ def main():
     r_online = run_stats(rows, "A", 0, 299, min_samples=1)
     r_future = run_stats(rows_full, "A", 0, 299, min_samples=1)
     s_online = sample_of(r_online, 1)
-    check("§9 在线口径：截至窗末未离开 → 下界 19.9s（非完整段 30s）",
+    check("§9 在线口径：截至窗末未离开 → 下界 19.9s（非完整段 30s，"
+          "手算保持不变）",
           s_online is not None and close(s_online["lower_bound_s"], 19.9),
           str(s_online))
-    check("§9 未来 exit 观测不改变历史窗口输出",
-          r_future["samples"] == r_online["samples"]
-          and r_future["median_lower_bound_s"]
-          == r_online["median_lower_bound_s"])
+    check("§9 未来 exit 观测不改变历史窗口完整输出",
+          r_future == r_online)
     # lost 且窗末无在场证据（附录 D.2 第二分支）：帧 249 后丢失
     rows_lost = in_zone(1, 100, 249)
     r_lost = run_stats(rows_lost, "A", 0, 299, min_samples=1)
-    check("§9 窗末前丢失且无在场证据 → 排除样本、仅诊断",
+    check("§9 窗末前丢失且无在场证据 → 排除样本、仅诊断（inactive）",
           sample_of(r_lost, 1) is None
-          and reason_of(r_lost, 1) == "no_window_end_presence")
+          and reason_of(r_lost, 1) == "no_window_end_presence"
+          and class_of(r_lost, 1) == "inactive")
 
     # == 10 实际 M1 模块调用接线（合成轨迹，非真实采集） ====================
     with tempfile.TemporaryDirectory() as tmp:
@@ -363,10 +559,12 @@ def main():
         tracks, track_meta = zm.load_tracks(tmp / "tracks.csv")
         (_fr, _tr, _sr, _zn, _q, obs_rows) = zm.compute(
             tracks, zones, FPS, zones_meta=zones_meta, track_meta=track_meta)
-        check("§10 M1 实际产出观测产物（obs_rows 非空，列序对齐）",
+        check("§10 M1 实际产出观测产物（obs_rows 非空，列序对齐，"
+              "truncated/ambiguous 标志为 0/1）",
               len(obs_rows) > 0
               and all(len(r) == len(zm.OBSERVATION_HEADER)
-                      for r in obs_rows))
+                      for r in obs_rows)
+              and all(r[8] in (0, 1) and r[9] in (0, 1) for r in obs_rows))
         rA = d7.dwell_online_stats(
             obs_rows, "A", 0, 19, FPS, min_samples=1,
             session_id="sess-d7-m1-wiring", roi_version="roi-v1")
@@ -394,11 +592,46 @@ def main():
               rA["candidate_only"] is True
               and rA["formal_scoring_permitted"] is False)
 
-    # == 绑定缺失语义 =======================================================
-    r = run_stats(in_zone(1, 0, 9) , "A", min_samples=1, session_id=None)
-    check("绑定缺失（session_id=None）→ binding_missing，中位 None",
+    # == 11 绑定门控、向下舍入与数值闭包（P0.3） ===========================
+    r = run_stats(in_zone(1, 0, 9), "A", min_samples=1, session_id=None)
+    check("§11 绑定缺失（session_id=None）→ binding_missing，中位 None",
           r["quality_state"] == "binding_missing"
           and r["median_lower_bound_s"] is None)
+    r = run_stats(in_zone(1, 0, 9), "A", min_samples=1, roi_version=None)
+    check("§11 绑定缺失（roi_version=None）→ binding_missing，中位 None",
+          r["quality_state"] == "binding_missing"
+          and r["median_lower_bound_s"] is None)
+    r = run_stats(in_zone(1, 0, 9), "A", min_samples=1, roi_version="")
+    check("§11 绑定缺失（roi_version 空串）→ binding_missing",
+          r["quality_state"] == "binding_missing")
+    r = run_stats(in_zone(1, 0, 9), "A", min_samples=1, session_id="   ")
+    check("§11 绑定缺失（session_id 空白）→ binding_missing",
+          r["quality_state"] == "binding_missing")
+    r = run_stats(in_zone(1, 0, 9), "A", min_samples=1)
+    check("§11 双绑定齐全 → 非 binding_missing，中位输出",
+          r["quality_state"] == "ok" and r["median_lower_bound_s"] is not None)
+    # 保守下界不得因向上舍入而增大：向下取整到 6 位小数
+    rows = [obs(f, 1, "A", ts=0.1000005 * f / 9.0) for f in range(10)]
+    r = run_stats(rows, "A", min_samples=1)
+    s = sample_of(r, 1)
+    check("§11 下界向下舍入（0.1000005 → 0.1），不因向上舍入增大",
+          s is not None and s["lower_bound_s"] == 0.1
+          and s["lower_bound_s"] <= 0.1000005,
+          str(s))
+    rows = ([obs(f, 1, "A", ts=0.1000005 * f / 9.0) for f in range(10)]
+            + [obs(f, 2, "A", ts=0.2000005 * f / 9.0) for f in range(10)])
+    r = run_stats(rows, "A", min_samples=1)
+    check("§11 中位数同样向下舍入（均值 0.1500005 → 0.15，且不超真值）",
+          r["median_lower_bound_s"] == 0.15
+          and r["median_lower_bound_s"] <= 0.1500005,
+          str(r["median_lower_bound_s"]))
+    # 所有 §1–§11 输出均通过 json.dumps(..., allow_nan=False)
+    try:
+        json.dumps(r, allow_nan=False)
+        ser = True
+    except ValueError:
+        ser = False
+    check("§11 输出 json 序列化闭包（allow_nan=False）", ser)
 
     # == 汇总 ===============================================================
     print(f"\n共 {len(FAILS)} 项失败" if FAILS else "\n全部通过")
