@@ -1,0 +1,6 @@
+# 依赖与构建产物（W1 纪律：不提交 node_modules、构建缓存）
+node_modules/
+dist/
+*.local
+.DS_Store
+coverage/

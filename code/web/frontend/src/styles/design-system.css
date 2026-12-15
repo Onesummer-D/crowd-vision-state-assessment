@@ -1,0 +1,412 @@
+/**
+ * 统一设计系统（W1）：浅色专业克制数据工作台风格。
+ * 全部自定义属性集中于此，组件不得散落硬编码颜色。
+ * 四态颜色 + 文字双编码（徽章与状态文案同时呈现）。
+ */
+
+:root {
+  --ink: #1a2433;
+  --sub: #5b6575;
+  --primary: #2b5fc7;
+  --primary-weak: #e8eef9;
+  --green: #1e8e5a;
+  --green-bg: #e4f3eb;
+  --amber: #a66a00;
+  --amber-bg: #fbf0da;
+  --red: #b3352c;
+  --red-bg: #f9e8e6;
+  --gray-bg: #eff1f5;
+  --line: #d9dee7;
+  --surface: #ffffff;
+  --page-bg: #f6f8fb;
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(26, 36, 51, 0.06);
+  --font:
+    'PingFang SC', 'Microsoft YaHei', 'Segoe UI', 'Noto Sans CJK SC', system-ui, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--page-bg);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* 375/390px 无横向溢出：任何子元素不得撑破视口 */
+html,
+body,
+#app {
+  max-width: 100vw;
+  overflow-x: hidden;
+}
+
+/* 键盘可达：统一焦点样式 */
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+a {
+  color: var(--primary);
+  text-decoration: none;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  line-height: 1.3;
+}
+
+/* 布局骨架 */
+.shell {
+  display: grid;
+  grid-template-columns: 216px 1fr;
+  min-height: 100vh;
+}
+
+.shell-main {
+  min-width: 0; /* grid 子元素溢出的关键约束 */
+  display: flex;
+  flex-direction: column;
+}
+
+.shell-content {
+  padding: 20px 24px 48px;
+  min-width: 0;
+}
+
+/* 顶栏 */
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.topbar-title {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.topbar-meta {
+  font-size: 12px;
+  color: var(--sub);
+}
+
+/* 左侧导航 */
+.sidenav {
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sidenav-brand {
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px 14px;
+  color: var(--ink);
+}
+
+.sidenav a {
+  display: block;
+  padding: 9px 10px;
+  border-radius: 8px;
+  color: var(--ink);
+  font-size: 13.5px;
+}
+
+.sidenav a:hover {
+  background: var(--gray-bg);
+}
+
+.sidenav a.active {
+  background: var(--primary-weak);
+  color: var(--primary);
+  font-weight: 600;
+}
+
+/* 原型横幅 */
+.prototype-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--primary-weak);
+  border: 1px solid #c7d6f2;
+  color: var(--primary);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 16px;
+}
+
+.prototype-banner strong {
+  font-weight: 700;
+}
+
+/* 卡片与网格 */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.card-title {
+  font-size: 13px;
+  font-weight: 700;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+
+.grid {
+  display: grid;
+  gap: 12px;
+}
+
+.grid-kpi {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.grid-zones {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.grid-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.page-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 4px 0 4px;
+}
+
+.page-sub {
+  font-size: 12.5px;
+  color: var(--sub);
+  margin-bottom: 16px;
+}
+
+/* KPI 卡 */
+.kpi-value {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.kpi-value.null {
+  color: var(--sub);
+  font-weight: 600;
+}
+
+.kpi-label {
+  font-size: 12.5px;
+  color: var(--sub);
+  margin-bottom: 4px;
+}
+
+.kpi-caliber {
+  font-size: 11px;
+  color: var(--sub);
+  margin-top: 8px;
+  line-height: 1.45;
+}
+
+/* 状态徽章：颜色 + 文字双编码 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.badge.ok {
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.badge.not_evaluable {
+  background: var(--amber-bg);
+  color: var(--amber);
+}
+
+.badge.no_data {
+  background: var(--gray-bg);
+  color: var(--sub);
+}
+
+.badge.fault {
+  background: var(--red-bg);
+  color: var(--red);
+}
+
+/* 表格 */
+.table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+table.data {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+table.data th,
+table.data td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+table.data th {
+  background: var(--gray-bg);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.mono {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 工具条 */
+.toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.toolbar label {
+  font-size: 12.5px;
+  color: var(--sub);
+}
+
+select,
+button.btn {
+  font-family: var(--font);
+  font-size: 13px;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+}
+
+button.btn {
+  cursor: pointer;
+}
+
+button.btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+/* 空态/提示 */
+.empty-state {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--sub);
+  font-size: 13px;
+  background: var(--gray-bg);
+  border-radius: var(--radius);
+}
+
+.note {
+  font-size: 11.5px;
+  color: var(--sub);
+  line-height: 1.5;
+}
+
+.hint-warn {
+  background: var(--amber-bg);
+  border: 1px solid #ecd9ae;
+  color: var(--amber);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+
+.human-review {
+  background: var(--bluebg, var(--primary-weak));
+  border: 1px solid #c7d6f2;
+  color: var(--primary);
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  margin-top: 8px;
+}
+
+/* 响应式：手机（≤640px）侧导航转顶排，KPI 双列 */
+@media (max-width: 640px) {
+  .shell {
+    grid-template-columns: 1fr;
+  }
+
+  .sidenav {
+    flex-direction: row;
+    flex-wrap: wrap;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    padding: 8px 10px;
+  }
+
+  .sidenav-brand {
+    width: 100%;
+    padding-bottom: 6px;
+  }
+
+  .sidenav a {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+
+  .shell-content {
+    padding: 14px 12px 40px;
+  }
+
+  .grid-kpi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .topbar {
+    padding: 10px 12px;
+  }
+}
