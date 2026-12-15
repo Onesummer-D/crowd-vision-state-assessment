@@ -40,12 +40,14 @@ body {
   line-height: 1.55;
 }
 
-/* 375/390px 无横向溢出：任何子元素不得撑破视口 */
-html,
-body,
-#app {
-  max-width: 100vw;
-  overflow-x: hidden;
+/* 屏幕阅读器专用 */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* 键盘可达：统一焦点样式 */
@@ -67,10 +69,27 @@ h3 {
   line-height: 1.3;
 }
 
+/* 长文本换行兜底：任何容器内不允许不可断内容撑破布局 */
+body,
+.shell,
+.shell-main,
+.shell-content,
+.card,
+.topbar,
+.prototype-banner,
+.note,
+p,
+span,
+td,
+th {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* 布局骨架 */
 .shell {
   display: grid;
-  grid-template-columns: 216px 1fr;
+  grid-template-columns: 216px minmax(0, 1fr);
   min-height: 100vh;
 }
 
@@ -99,6 +118,20 @@ h3 {
 .topbar-title {
   font-size: 16px;
   font-weight: 700;
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.topbar-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.topbar-context select {
+  max-width: 100%;
 }
 
 .topbar-meta {
@@ -129,22 +162,24 @@ h3 {
   border-radius: 8px;
   color: var(--ink);
   font-size: 13.5px;
+  border-left: 3px solid transparent;
 }
 
 .sidenav a:hover {
   background: var(--gray-bg);
 }
 
-.sidenav a.active {
+.sidenav a.router-link-active {
   background: var(--primary-weak);
   color: var(--primary);
   font-weight: 600;
+  border-left-color: var(--primary);
 }
 
 /* 原型横幅 */
 .prototype-banner {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
   background: var(--primary-weak);
@@ -153,11 +188,22 @@ h3 {
   border-radius: var(--radius);
   padding: 10px 14px;
   font-size: 13px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
+  min-width: 0;
 }
 
 .prototype-banner strong {
   font-weight: 700;
+  white-space: nowrap;
+}
+
+.prototype-banner span {
+  min-width: 0;
+}
+
+.source-line {
+  margin: 0 0 16px;
+  min-width: 0;
 }
 
 /* 卡片与网格 */
@@ -192,6 +238,27 @@ h3 {
 
 .grid-2 {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* 区域卡（下钻链接） */
+.zone-card {
+  display: block;
+  color: inherit;
+}
+
+.zone-card:hover {
+  border-color: var(--primary);
+}
+
+.card-cta {
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  color: var(--primary);
+  font-weight: 600;
 }
 
 .page-title {
@@ -402,7 +469,8 @@ button.btn:hover {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .grid-2 {
+  .grid-2,
+  .grid-3 {
     grid-template-columns: 1fr;
   }
 

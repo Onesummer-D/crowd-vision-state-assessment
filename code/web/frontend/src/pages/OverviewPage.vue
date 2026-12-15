@@ -1,8 +1,9 @@
 <script setup lang="ts">
 /**
- * 监测总览页（P0）。
- * 布局按 W0 终审效果图：KPI 四卡 + 区域卡（四态，含 fault）+ 趋势 + 质量摘要。
- * 会话切换先清空再加载，不残留旧数据。
+ * 监测总览页（P0.2/P0.3 整改版）。
+ * - KPI：已观测区域人数 / 有效区域最大峰值密度 / 可用区域平均帧覆盖率，口径入卡；
+ * - 区域卡点击下钻对应会话+区域（query 传参）；请求代次守卫防迟到覆盖；
+ * - 加载 / 空 / 错误三态分明，失败不残留旧数据。
  */
 import { computed, ref, watch } from 'vue'
 import KpiCard from '../components/KpiCard.vue'
@@ -15,25 +16,38 @@ import { fmtCount, fmtCoverage, fmtDensity, NULL_PLACEHOLDER } from '../viewmode
 import type { ZoneWindowSnapshot } from '../types/domain'
 
 const state = appStore.state
+const guard = appStore.createRequestGuard()
+const trendGuard = appStore.createRequestGuard()
 const snapshots = ref<ZoneWindowSnapshot[]>([])
 const quality = ref<{ issues: { zoneId: string; severity: string; code: string; message: string }[] } | null>(null)
+const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
 
 async function load() {
-  // 先清空，杜绝切换残留（验收 8 条）
+  // 先清空 + 提升代次：迟到响应不得覆盖新会话数据（P0.3 反例）
+  const gen = guard.begin()
   snapshots.value = []
   quality.value = null
   loadError.value = null
+  loadState.value = 'loading'
   const sid = state.currentSessionId
-  if (!sid) return
+  if (!sid) {
+    loadState.value = 'empty'
+    return
+  }
   try {
     const zones = await appStore.provider.listZones(sid)
-    snapshots.value = await Promise.all(
-      zones.map((z) => appStore.provider.latestSnapshot(sid, z)),
-    )
+    const snaps = await Promise.all(zones.map((z) => appStore.provider.latestSnapshot(sid, z)))
+    if (guard.isStale(gen)) return // 丢弃迟到响应
+    snapshots.value = snaps
     quality.value = await appStore.provider.qualityReport(sid)
+    if (guard.isStale(gen)) return
+    loadState.value = snapshots.value.length > 0 ? 'ready' : 'empty'
   } catch (e) {
+    if (guard.isStale(gen)) return
+    snapshots.value = [] // 失败不残留
     loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
   }
 }
 
@@ -45,19 +59,16 @@ const model = computed(() =>
     : null,
 )
 
-async function buildTrendFrom(sessionId: string, zoneId: string) {
-  const points = await appStore.provider.history(sessionId, zoneId)
-  return buildTrend(points)
-}
-
-// 趋势为异步派生：用独立 ref 承载
 const trendModel = ref<ReturnType<typeof buildTrend> | null>(null)
 watch(
   () => [state.currentSessionId, snapshots.value[0]?.zoneId] as const,
   async ([sid, zid]) => {
+    const gen = trendGuard.begin()
     trendModel.value = null // 先清空
     if (!sid || !zid) return
-    trendModel.value = await buildTrendFrom(sid, zid)
+    const points = await appStore.provider.history(sid, zid)
+    if (trendGuard.isStale(gen)) return
+    trendModel.value = points.length > 0 ? buildTrend(points) : null
   },
   { immediate: true },
 )
@@ -69,43 +80,27 @@ function zoneQualityIssues(zoneId: string) {
 
 <template>
   <h1 class="page-title">监测总览</h1>
-  <p class="page-sub">
-    只读观察视图 · 无控制/告警/预测功能 · 各卡口径见卡内说明
-  </p>
+  <p class="page-sub">只读观察视图 · 无控制/告警/预测功能 · 各卡口径见卡内说明</p>
 
-  <div class="toolbar">
-    <label for="session-select">会话</label>
-    <select
-      id="session-select"
-      :value="state.currentSessionId ?? ''"
-      @change="
-        appStore.selectSession(($event.target as HTMLSelectElement).value)
-      "
-    >
-      <option v-for="s in state.sessions" :key="s.sessionId" :value="s.sessionId">
-        {{ s.label }}
-      </option>
-    </select>
+  <div v-if="loadState === 'error'" class="empty-state" role="alert">
+    数据加载失败：{{ loadError }}（fault 语义展示，未伪造任何指标，无残留旧数据）
   </div>
+  <div v-else-if="loadState === 'loading'" class="empty-state">正在加载…</div>
+  <div v-else-if="loadState === 'empty'" class="empty-state">当前会话无区域数据</div>
 
-  <div v-if="loadError" class="empty-state" role="alert">
-    数据加载失败：{{ loadError }}（fault 语义展示，未伪造任何指标）
-  </div>
-  <div v-else-if="!model" class="empty-state">正在加载…</div>
-
-  <template v-else>
+  <template v-else-if="model">
     <div class="grid grid-kpi">
       <KpiCard
-        label="区域人数合计"
-        :value="fmtCount(model.kpi.totalHeadcount.value)"
-        :is-null="model.kpi.totalHeadcount.value === null"
-        :caliber="model.kpi.totalHeadcount.caliber"
+        label="已观测区域人数"
+        :value="fmtCount(model.kpi.observedHeadcount.value)"
+        :is-null="model.kpi.observedHeadcount.value === null"
+        :caliber="model.kpi.observedHeadcount.caliber"
       />
       <KpiCard
-        label="峰值密度（最大）"
-        :value="fmtDensity(model.kpi.peakDensity.value)"
-        :is-null="model.kpi.peakDensity.value === null"
-        :caliber="model.kpi.peakDensity.caliber"
+        label="有效区域最大峰值密度"
+        :value="fmtDensity(model.kpi.maxPeakDensity.value)"
+        :is-null="model.kpi.maxPeakDensity.value === null"
+        :caliber="model.kpi.maxPeakDensity.caliber"
       />
       <KpiCard
         label="CSI（正式指标）"
@@ -114,17 +109,23 @@ function zoneQualityIssues(zoneId: string) {
         :caliber="model.kpi.csi.caliber"
       />
       <KpiCard
-        label="有效帧覆盖（平均）"
-        :value="fmtCoverage(model.kpi.frameCoverage.value)"
-        :is-null="model.kpi.frameCoverage.value === null"
-        :caliber="model.kpi.frameCoverage.caliber"
+        label="可用区域平均帧覆盖率"
+        :value="fmtCoverage(model.kpi.avgFrameCoverage.value)"
+        :is-null="model.kpi.avgFrameCoverage.value === null"
+        :caliber="model.kpi.avgFrameCoverage.caliber"
       />
     </div>
 
-    <p class="note" style="margin: 10px 0 16px">{{ model.syncNote }}</p>
+    <p class="note" style="margin: 10px 0 4px">{{ model.syncNote }}</p>
+    <p v-if="model.overlapNote" class="note" style="margin: 0 0 16px">⚠ {{ model.overlapNote }}</p>
 
     <div class="grid grid-zones" style="margin-bottom: 16px">
-      <div v-for="card in model.zoneCards" :key="card.zoneId" class="card">
+      <router-link
+        v-for="card in model.zoneCards"
+        :key="card.zoneId"
+        class="card zone-card"
+        :to="`/zone?session=${model.sessionId}&zone=${card.zoneId}`"
+      >
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
           <span class="card-title" style="margin: 0">区域 {{ card.zoneId }}</span>
           <StatusBadge :status="card.status" />
@@ -135,8 +136,8 @@ function zoneQualityIssues(zoneId: string) {
         </p>
         <p class="note" v-if="card.statusReason">{{ card.statusReason }}</p>
         <p class="note" v-else>
-          有效帧覆盖 {{ fmtCoverage(card.frameCoverage) }} · 候选维度覆盖
-          {{ card.applicableCount }} 项
+          有效帧覆盖 {{ fmtCoverage(card.frameCoverage) }} · |A| {{ card.setSizes.a }} · |V|
+          {{ card.setSizes.v }} · |V_score| {{ card.setSizes.vs }}
         </p>
         <p v-if="card.humanReview" class="human-review">
           人工核查：{{ card.humanReview.reason }}
@@ -144,19 +145,17 @@ function zoneQualityIssues(zoneId: string) {
         <p v-for="q in zoneQualityIssues(card.zoneId)" :key="q.code" class="note">
           · {{ q.message }}
         </p>
-        <p style="margin: 10px 0 0">
-          <router-link to="/zone">查看区域详情 ›</router-link>
-        </p>
-      </div>
+        <p class="card-cta">查看区域详情 ›</p>
+      </router-link>
     </div>
 
     <div class="grid grid-2">
       <div class="card" v-if="trendModel">
-        <TrendChart :trend="trendModel" title="人数历史趋势（区域 A · 断点不填零）" />
+        <TrendChart :trend="trendModel" :title="`人数历史趋势（区域 ${trendModel.zoneId} · 断点不填零）`" />
       </div>
       <div class="card" v-else>
         <div class="card-title">人数历史趋势</div>
-        <div class="empty-state">该会话暂无可回放的历史窗口</div>
+        <div class="empty-state">该区域暂无可回放的历史窗口</div>
       </div>
       <div class="card">
         <div class="card-title">数据质量摘要</div>

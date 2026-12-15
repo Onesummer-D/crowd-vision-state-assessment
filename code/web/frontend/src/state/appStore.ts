@@ -1,21 +1,20 @@
 /**
- * 全局上下文状态（W1）：数据提供者、会话/区域选择、加载与错误态。
+ * 全局上下文状态（W1 · P0.3 整改版）。
  *
- * 纪律：
- * - 切换会话/区域时必须清空旧数据再加载，禁止残留（验收 8 条）。
+ * - 切换会话/区域时清空旧数据再加载，禁止残留。
+ * - 请求代次守卫：防止迟到响应覆盖当前选择（验收反例：延迟旧请求返回）。
  * - 全局只有一个数据提供者（fixture provider）；W2 替换为 HTTP 实现时
  *   本文件是唯一改动点。
  */
 import { reactive, readonly } from 'vue'
 import { fixtureProvider } from '../providers/fixtureProvider'
 import type { DataProvider } from '../providers/types'
-import type { DemoContext, Freshness, SessionMeta } from '../types/domain'
+import type { DemoContext, SessionMeta } from '../types/domain'
 
 interface AppState {
   providerKind: 'fixture' | 'http'
   sessions: SessionMeta[]
   currentSessionId: string | null
-  /** 当前选择的区域（总览为 null，表示看全部区域卡） */
   currentZoneId: string | null
   loading: boolean
   error: string | null
@@ -35,6 +34,7 @@ const state = reactive<AppState>({
     origin: 'synthetic',
     runMode: 'replay',
     purpose: 'debug',
+    formalScoringPermitted: false,
     serviceStatus: 'local_fixture',
     serviceStatusLabel: '本地合成数据（fixture provider，无后端服务）',
   },
@@ -65,19 +65,39 @@ function selectZone(zoneId: string | null): void {
 }
 
 /**
- * 新鲜度判定（离线演示语义）：
+ * 请求代次守卫：返回当前代次；异步结果落地前用 isStale(gen) 判定是否丢弃。
+ * 反例：S1 慢请求未回时切到 S2，S1 的迟到响应不得覆盖 S2 数据。
+ *
+ * 每个独立数据流（页面/侦听器）必须持有自己的守卫实例，
+ * 禁止跨流共享代次（否则并发侦听相互误杀）。
+ */
+export interface RequestGuard {
+  begin(): number
+  isStale(gen: number): boolean
+}
+
+export function createRequestGuard(): RequestGuard {
+  let gen = 0
+  return {
+    begin() {
+      gen += 1
+      return gen
+    },
+    isStale(g: number) {
+      return g !== gen
+    },
+  }
+}
+
+/**
+ * 时间新鲜度（离线演示语义）：
  * 区分结果生成时间、末次观测时间与服务连接状态，不伪造实时性。
  */
-function freshnessOf(generatedAt: string, now: Date = new Date()): Freshness {
+function freshnessOf(generatedAt: string, now: Date = new Date()): 'current' | 'stale' | 'historical' {
   const gen = new Date(generatedAt).getTime()
   if (Number.isNaN(gen)) return 'historical'
-  const ageSec = (now.getTime() - gen) / 1000
-  if (state.demo.runMode === 'replay') {
-    // 回放模式：数据天然是历史，不套实时过期标准
-    return 'historical'
-  }
-  if (ageSec > 300) return 'stale'
-  return 'current'
+  if (state.demo.runMode === 'replay') return 'historical'
+  return (now.getTime() - gen) / 1000 > 300 ? 'stale' : 'current'
 }
 
 export const appStore = {
@@ -86,5 +106,6 @@ export const appStore = {
   init,
   selectSession,
   selectZone,
+  createRequestGuard,
   freshnessOf,
 }

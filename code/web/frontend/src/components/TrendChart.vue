@@ -5,13 +5,20 @@
  * 真实 0 值照常落点。图表仅在客户端渲染，无外部资源。
  */
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import * as echarts from 'echarts'
+// ECharts 按需引入（仅折线图必需模块，落实技术选型；bundle 中不再包含完整 echarts）
+import * as echarts from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+import type { ECharts } from 'echarts/core'
 import type { TrendModel } from '../viewmodels/detailViewModels'
+
+echarts.use([LineChart, GridComponent, TooltipComponent, CanvasRenderer])
 
 const props = defineProps<{ trend: TrendModel; title: string }>()
 
 const el = ref<HTMLDivElement | null>(null)
-let chart: echarts.ECharts | null = null
+let chart: ECharts | null = null
 
 function render() {
   if (!el.value) return

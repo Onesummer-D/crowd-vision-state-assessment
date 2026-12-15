@@ -41,13 +41,8 @@ const state = appStore.state
           <tr>
             <th>算法用途及许可</th>
             <td>
-              {{
-                state.demo.purpose === 'debug'
-                  ? '调试（debug）'
-                  : state.demo.purpose === 'candidate'
-                    ? '候选（candidate）'
-                    : '正式评分许可'
-              }}
+              {{ state.demo.purpose === 'debug' ? '调试（debug）' : '候选（candidate）' }} ·
+              正式评分许可：{{ state.demo.formalScoringPermitted ? '已授权' : '未授权（恒 false）' }}
             </td>
           </tr>
           <tr>

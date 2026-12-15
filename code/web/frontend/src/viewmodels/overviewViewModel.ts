@@ -1,12 +1,12 @@
 /**
- * 监测总览 ViewModel。
+ * 监测总览 ViewModel（P0.2 整改版）。
  *
- * KPI 口径纪律（handoff v3.2）：
- * - 首页 KPI 必须明确所属会话/窗口与统计口径；
- * - 禁止跨不同步区域直接加总，禁止以平均代峰值；
- * - 本 fixture 中各区域窗口同属一会话、窗口号一致（同步窗口），人数才可求和；
- * - 峰值密度取各区域窗口峰值的最大值，不是平均。
- * - CSI 恒显示占位符（正式指标未启用），有效帧覆盖为各区域覆盖率的均值并注明口径。
+ * KPI 口径纪律：
+ * - 标题与口径明确部分统计：已观测区域 / 有效区域 / 可用区域，注明分母与未覆盖区域；
+ * - 禁止跨不同步窗口加总；同步判定 = 同会话 + 同 windowId + 同窗口起止；
+ * - 峰值密度取有效区域最大值，非平均；
+ * - 区域未去重时，人数之和不得称为独立人员总数；
+ * - 评分资格不由 status=ok 推导：域资格分层（V/V_score）与窗口质量计数相互独立。
  */
 import type { ZoneWindowSnapshot } from '../types/domain'
 
@@ -17,22 +17,27 @@ export interface ZoneCardModel {
   statusReason: string | null
   headcount: number | null
   frameCoverage: number | null
+  /** 人工核查（仅 evidenceChecked=true 传入；false 已在 build 层抑制） */
   humanReview: ZoneWindowSnapshot['humanReview']
-  applicableCount: number
-  keyDims: string[]
+  /** 域资格分层：|A| / |V| / |V_score| */
+  setSizes: { a: number; v: number; vs: number }
 }
 
 export interface OverviewModel {
   sessionId: string
   windowId: string | null
   zoneCards: ZoneCardModel[]
+  observedZones: number
+  uncoveredZones: string[]
   kpi: {
-    totalHeadcount: { value: number | null; caliber: string }
-    peakDensity: { value: number | null; caliber: string }
+    observedHeadcount: { value: number | null; caliber: string }
+    maxPeakDensity: { value: number | null; caliber: string }
     csi: { value: null; caliber: string }
-    frameCoverage: { value: number | null; caliber: string }
+    avgFrameCoverage: { value: number | null; caliber: string }
   }
   syncNote: string
+  /** 区域未去重声明 */
+  overlapNote: string | null
 }
 
 export const STATUS_LABEL: Record<ZoneWindowSnapshot['status'], string> = {
@@ -50,61 +55,85 @@ export function buildZoneCard(s: ZoneWindowSnapshot): ZoneCardModel {
     statusReason: s.statusReason,
     headcount: s.counts.headcount,
     frameCoverage: s.frameCoverage,
-    humanReview: s.humanReview,
-    applicableCount: s.applicableDims.length,
-    keyDims: s.keyDims,
+    humanReview: s.humanReview?.evidenceChecked ? s.humanReview : null,
+    setSizes: {
+      a: s.applicableDims.length,
+      v: s.validDims.length,
+      vs: s.scoredDims.length,
+    },
   }
+}
+
+/** 同步窗口判定：同会话 + 同窗口号 + 同窗口起止时间 */
+function sameSyncWindow(snapshots: ZoneWindowSnapshot[]): boolean {
+  if (snapshots.length === 0) return false
+  const first = snapshots[0]
+  return snapshots.every(
+    (s) =>
+      s.sessionId === first.sessionId &&
+      s.windowId === first.windowId &&
+      s.windowStart === first.windowStart &&
+      s.windowEnd === first.windowEnd,
+  )
 }
 
 export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]): OverviewModel {
   const zoneCards = snapshots.map(buildZoneCard)
-  const windowIds = [...new Set(snapshots.map((s) => s.windowId))]
-  const sameWindow = windowIds.length === 1
-  const windowId = sameWindow ? windowIds[0] : null
+  const observed = snapshots.filter((s) => s.counts.headcount !== null)
+  const uncovered = snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId)
+  const synced = sameSyncWindow(snapshots)
+  const windowId = synced ? snapshots[0].windowId : null
 
-  const countable = sameWindow
-    ? snapshots.filter((s) => s.counts.headcount !== null)
-    : []
-  const totalHeadcount =
-    sameWindow && countable.length > 0
-      ? countable.reduce((acc, s) => acc + (s.counts.headcount ?? 0), 0)
+  // 已观测区域人数：仅在同步窗口下求和；未去重，不称独立人员总数
+  const observedHeadcount =
+    synced && observed.length > 0
+      ? observed.reduce((acc, s) => acc + (s.counts.headcount ?? 0), 0)
       : null
 
+  // 有效区域最大峰值密度：有可靠密度值的区域取最大
   const densities = snapshots.map((s) => s.peakDensity).filter((v): v is number => v !== null)
-  const peakDensity = densities.length > 0 ? Math.max(...densities) : null
+  const maxPeakDensity = densities.length > 0 ? Math.max(...densities) : null
+  const validZones = densities.length
 
+  // 可用区域平均帧覆盖率
   const coverages = snapshots.map((s) => s.frameCoverage).filter((v): v is number => v !== null)
-  const frameCoverage = coverages.length > 0
+  const avgFrameCoverage = coverages.length > 0
     ? coverages.reduce((a, b) => a + b, 0) / coverages.length
     : null
+  const coverageZones = coverages.length
 
-  const caliberBase = `会话 ${sessionId}${windowId ? ` · 窗口 ${windowId}` : ' · 多窗口'}`
+  const base = `会话 ${sessionId}${windowId ? ` · 窗口 ${windowId}（${snapshots[0].windowStart.slice(11, 19)}–${snapshots[0].windowEnd.slice(11, 19)}）` : ' · 各区域窗口不同步'}`
+  const total = snapshots.length
   return {
     sessionId,
     windowId,
     zoneCards,
+    observedZones: observed.length,
+    uncoveredZones: uncovered,
     kpi: {
-      totalHeadcount: {
-        value: totalHeadcount,
-        caliber: sameWindow
-          ? `${caliberBase} · 各区域同时刻窗口人数求和（仅同步窗口）`
-          : `${caliberBase} · 各区域窗口不同步，禁止加总，请逐区域查看`,
+      observedHeadcount: {
+        value: observedHeadcount,
+        caliber: `${base} · 已观测 ${observed.length}/${total} 区域求和（仅同步窗口）· 区域未去重，非独立人员总数`,
       },
-      peakDensity: {
-        value: peakDensity,
-        caliber: `${caliberBase} · 取各区域窗口峰值的最大值（非平均）`,
+      maxPeakDensity: {
+        value: maxPeakDensity,
+        caliber: `${base} · ${validZones}/${total} 区域有可靠密度值，取最大值（非平均）`,
       },
       csi: {
         value: null,
         caliber: '正式 CSI 未启用（M5/M6/M7 HOLD），本原型不提供模拟值',
       },
-      frameCoverage: {
-        value: frameCoverage,
-        caliber: `${caliberBase} · 各区域有效帧覆盖率的算术平均`,
+      avgFrameCoverage: {
+        value: avgFrameCoverage,
+        caliber: `${base} · ${coverageZones}/${total} 区域有覆盖统计，算术平均`,
       },
     },
-    syncNote: sameWindow
-      ? '本窗口各区域时间同步，人数求和有效；禁止跨不同步窗口加总。'
-      : '各区域窗口不同步，禁止跨窗口加总人数；上图仅逐区域展示。',
+    syncNote: synced
+      ? '本窗口各区域时间同步，已观测区域人数求和有效；禁止跨不同步窗口加总。'
+      : '各区域窗口不同步，禁止跨窗口加总；请逐区域查看。',
+    overlapNote:
+      observed.length > 1
+        ? '区域之间存在观测范围重叠且未去重，人数之和仅表示区域人次合计。'
+        : null,
   }
 }

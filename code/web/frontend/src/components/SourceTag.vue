@@ -11,15 +11,15 @@ const runLabel = { replay: '回放 replay', live: '实时 live' } as const
 const purposeLabel = {
   debug: '调试 debug',
   candidate: '候选 candidate',
-  formal_scoring_permitted: '正式评分许可',
 } as const
 </script>
 
 <template>
   <span class="note">
-    来源：{{ originLabel[demo.origin] }} · 运行：{{ runLabel[demo.runMode] }} · 许可：{{
+    来源：{{ originLabel[demo.origin] }} · 运行：{{ runLabel[demo.runMode] }} · 用途：{{
       purposeLabel[demo.purpose]
     }}
-    · {{ demo.serviceStatusLabel }}
+    · 正式评分许可：{{ demo.formalScoringPermitted ? '已授权' : '未授权' }} ·
+    {{ demo.serviceStatusLabel }}
   </span>
 </template>

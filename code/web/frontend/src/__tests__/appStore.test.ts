@@ -18,10 +18,36 @@ describe('appStore 全局状态', () => {
     expect(appStore.state.currentZoneId).toBeNull()
   })
 
-  it('演示三维声明：synthetic / replay / debug 且评分许可恒 false', () => {
+  it('演示三维声明：synthetic / replay / debug，正式许可独立布尔恒 false', () => {
     expect(appStore.state.demo.origin).toBe('synthetic')
     expect(appStore.state.demo.runMode).toBe('replay')
     expect(appStore.state.demo.purpose).toBe('debug')
+    expect(appStore.state.demo.formalScoringPermitted).toBe(false)
+  })
+})
+
+describe('请求代次守卫（P0.3 异步乱序反例）', () => {
+  it('迟到旧响应被判定 stale，不得覆盖新数据', async () => {
+    const g1 = appStore.createRequestGuard()
+    const genOld = g1.begin()
+    const slow = new Promise((resolve) => setTimeout(resolve, 30))
+    g1.begin() // 用户切走了：新请求开始
+    await slow
+    expect(g1.isStale(genOld)).toBe(true)
+  })
+
+  it('不同守卫实例互不误杀（并发数据流隔离）', () => {
+    const ga = appStore.createRequestGuard()
+    const gb = appStore.createRequestGuard()
+    const genA = ga.begin()
+    gb.begin()
+    expect(ga.isStale(genA)).toBe(false)
+  })
+
+  it('同代次响应不被误杀', () => {
+    const g = appStore.createRequestGuard()
+    const gen = g.begin()
+    expect(g.isStale(gen)).toBe(false)
   })
 })
 

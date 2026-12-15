@@ -1,7 +1,9 @@
 <script setup lang="ts">
 /**
- * 应用骨架：顶栏（系统名 + 数据上下文）+ 左侧五入口导航 + 原型横幅。
- * 导航使用 router-link，键盘可达；移动端侧导航转为顶排横滚。
+ * 应用骨架：顶栏（系统名 + 全局会话切换 + 上下文）+ 左侧导航 + 原型横幅。
+ * - 会话切换入口全局可用（P0.3）；
+ * - 导航选中态使用 router-link-active；
+ * - 每页重复的说明收敛到横幅与来源行。
  */
 import { onMounted } from 'vue'
 import SourceTag from './SourceTag.vue'
@@ -33,17 +35,30 @@ onMounted(() => {
     <div class="shell-main">
       <header class="topbar">
         <span class="topbar-title">面向快速部署场景的人群视觉感知与状态评估系统</span>
-        <span class="topbar-meta">
-          <template v-if="state.currentSessionId">当前会话：{{ state.currentSessionId }}</template>
-          <template v-if="state.loading"> · 加载中…</template>
-        </span>
+        <div class="topbar-context">
+          <label class="sr-only" for="global-session">会话</label>
+          <select
+            id="global-session"
+            :value="state.currentSessionId ?? ''"
+            @change="appStore.selectSession(($event.target as HTMLSelectElement).value)"
+          >
+            <option v-for="s in state.sessions" :key="s.sessionId" :value="s.sessionId">
+              {{ s.sessionId }} · {{ s.label }}
+            </option>
+          </select>
+          <span class="topbar-meta">
+            <template v-if="state.loading">加载中…</template>
+            <template v-else-if="state.error">上下文错误：{{ state.error }}</template>
+            <template v-else>回放演示 · 无实时设备</template>
+          </span>
+        </div>
       </header>
       <main class="shell-content">
         <div class="prototype-banner" role="note">
-          <strong>当前为研究原型 · 正式 CSI 尚未启用</strong>
-          <span>所有数据为本地合成演示（synthetic/debug）；CSI 与人群等级一律显示"—"，不提供模拟评分。</span>
+          <strong>研究原型 · 正式 CSI 尚未启用</strong>
+          <span>全部数据为本地合成（synthetic/debug）；CSI 与等级一律"—"，不提供模拟评分。</span>
         </div>
-        <p style="margin: 0 0 16px">
+        <p class="source-line">
           <SourceTag />
         </p>
         <router-view />

@@ -26,7 +26,17 @@ export function fmtMetric(v: number | null): string {
   return v === null ? NULL_PLACEHOLDER : v.toFixed(3)
 }
 
-/** 百分比类指标（D4 阶段参考偏离率等）：1 位小数；null → — */
+/** 百分比类派生诊断（D4 阶段参考偏离率等）：1 位小数；null → — */
 export function fmtPercent(v: number | null): string {
   return v === null ? NULL_PLACEHOLDER : `${(v * 100).toFixed(1)}%`
+}
+
+/** 候选域分值 INMV（0–100 尺度）：1 位小数；null → — */
+export function fmtInmv(v: number | null): string {
+  return v === null ? NULL_PLACEHOLDER : v.toFixed(1)
+}
+
+/** 速度（m/s）：2 位小数；null → — */
+export function fmtSpeed(v: number | null): string {
+  return v === null ? NULL_PLACEHOLDER : v.toFixed(2)
 }

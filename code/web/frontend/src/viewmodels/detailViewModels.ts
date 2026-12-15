@@ -1,22 +1,38 @@
 /**
- * 区域详情 / 历史回溯 / 质量诊断 ViewModel。
+ * 区域详情 / 历史回溯 / 质量诊断 ViewModel（P0.1/P0.2 整改版）。
  */
-import type { HistoryPoint, QualityReport, ZoneWindowSnapshot } from '../types/domain'
+import type { DomainEligibility, HistoryPoint, QualityReport, ZoneWindowSnapshot } from '../types/domain'
 import { STATUS_LABEL } from './overviewViewModel'
 
-export interface MetricRowModel {
+export const ELIGIBILITY_LABEL: Record<DomainEligibility, string> = {
+  valid: '有效',
+  degraded: '降级',
+  not_applicable: '结构不适用',
+  missing: '缺失',
+  pending_config: '配置未就绪',
+}
+
+export interface DomainRowModel {
   dimId: string
   label: string
-  valueRaw: number | null
-  valueScore: number | null
-  unit: string
-  degraded: boolean
-  pendingIntegration: boolean
-  inApplicableSet: boolean
+  eligibility: DomainEligibility
+  eligibilityLabel: string
+  rawValue: number | null
+  rawUnit: string | null
+  /** 候选域分值 INMV（0–100）；null = 无候选分值 */
+  inmv: number | null
+  d3Components: ZoneWindowSnapshot['domains'][number]['d3Components'] | null
+  d4Deviation: number | null
+  provenanceNote: string | null
+  inA: boolean
+  inV: boolean
+  inVScore: boolean
 }
 
 export interface ZoneDetailModel {
   triple: string
+  windowRange: string
+  isHistoricalReplay: boolean
   status: ZoneWindowSnapshot['status']
   statusLabel: string
   statusReason: string | null
@@ -25,27 +41,57 @@ export interface ZoneDetailModel {
   peakDensity: number | null
   frameCoverage: number | null
   generatedAt: string
-  lastObservedAt: string
-  metrics: MetricRowModel[]
-  /** 覆盖信息：|V| / |A|，仅说明候选维度覆盖，不代表任何率 */
-  coverageInfo: string
-  keyDims: string[]
+  lastObservedAt: string | null
+  domains: DomainRowModel[]
+  setInfo: string
+  setViolations: string[]
+  criticalDims: string[]
+  /** 人工核查：仅 evidenceChecked=true 展示；false 输出抑制说明（不展示提示本体） */
   humanReview: ZoneWindowSnapshot['humanReview']
-  humanReviewNote: string | null
+  humanReviewSuppressed: string | null
+}
+
+/** 集合包含校验：V_score ⊆ V ⊆ A；违规列表供测试与 UI 警示 */
+export function checkSetInclusion(s: ZoneWindowSnapshot): string[] {
+  const violations: string[] = []
+  const A = new Set(s.applicableDims)
+  const V = new Set(s.validDims)
+  for (const d of s.validDims) if (!A.has(d)) violations.push(`V 含不在 A 中的域 ${d}`)
+  for (const d of s.scoredDims) {
+    if (!A.has(d)) violations.push(`V_score 含不在 A 中的域 ${d}`)
+    if (!V.has(d)) violations.push(`V_score 含不在 V 中的域 ${d}`)
+  }
+  return violations
 }
 
 export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
-  const applicable = new Set(s.applicableDims)
-  const metrics = s.metrics.map((mm) => ({
-    ...mm,
-    inApplicableSet: applicable.has(mm.dimId),
+  const A = new Set(s.applicableDims)
+  const V = new Set(s.validDims)
+  const VS = new Set(s.scoredDims)
+  const domains: DomainRowModel[] = s.domains.map((d) => ({
+    dimId: d.dimId,
+    label: d.label,
+    eligibility: d.eligibility,
+    eligibilityLabel: ELIGIBILITY_LABEL[d.eligibility],
+    rawValue: d.rawValue,
+    rawUnit: d.rawUnit,
+    inmv: d.inmv,
+    d3Components: d.d3Components ?? null,
+    d4Deviation: d.d4Deviation ?? null,
+    provenanceNote: d.provenanceNote ?? null,
+    inA: A.has(d.dimId),
+    inV: V.has(d.dimId),
+    inVScore: VS.has(d.dimId),
   }))
-  const humanReviewNote =
+  const violations = checkSetInclusion(s)
+  const humanReviewSuppressed =
     s.humanReview && !s.humanReview.evidenceChecked
-      ? '提示被抑制：无已核验证据，不得由候选分数自行产生人工核查提示'
+      ? '人工核查提示已抑制：无已核验证据，不得由候选分数或设备/标定质量问题自行产生人群异常提示。'
       : null
   return {
     triple: `${s.sessionId} / ${s.zoneId} / ${s.windowId}`,
+    windowRange: `${s.windowStart.slice(11, 19)}–${s.windowEnd.slice(11, 19)}`,
+    isHistoricalReplay: s.domains.length === 0 && s.status === 'ok' ? true : false,
     status: s.status,
     statusLabel: STATUS_LABEL[s.status],
     statusReason: s.statusReason,
@@ -55,11 +101,12 @@ export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
     frameCoverage: s.frameCoverage,
     generatedAt: s.generatedAt,
     lastObservedAt: s.lastObservedAt,
-    metrics,
-    coverageInfo: `|V| = ${s.metrics.filter((mm) => mm.valueRaw !== null).length}（有原始值维度）· |A| = ${s.applicableDims.length}（适用集合，仅覆盖信息）`,
-    keyDims: s.keyDims,
-    humanReview: s.humanReview,
-    humanReviewNote,
+    domains,
+    setInfo: `|A| = ${A.size}（适用域） · |V| = ${V.size}（M4 门控有效域） · |V_score| = ${VS.size}（归一化最终有效域） · 满足 V_score ⊆ V ⊆ A`,
+    setViolations: violations,
+    criticalDims: s.criticalDims,
+    humanReview: s.humanReview?.evidenceChecked ? s.humanReview : null,
+    humanReviewSuppressed,
   }
 }
 
@@ -69,9 +116,7 @@ export interface TrendModel {
   labels: string[]
   /** headcount 序列：缺失为 null，图表层 connectNulls=false 留断点 */
   headcounts: (number | null)[]
-  /** 各点状态，用于断点/异态标注说明 */
   statuses: HistoryPoint['status'][]
-  /** 真实 0 值窗口数（与缺失区分的关键反例） */
   zeroWindows: number
   gapWindows: number
 }
@@ -94,8 +139,8 @@ export interface QualityViewModel {
   applicableWindowCount: number
   excludedWindowCount: number
   issues: QualityReport['issues']
-  /** 故障类问题单独列出：设备故障与数据质量、人群状态相互独立 */
   deviceFaults: QualityReport['issues']
+  calibrationIssues: QualityReport['issues']
 }
 
 export function buildQualityView(r: QualityReport): QualityViewModel {
@@ -106,5 +151,6 @@ export function buildQualityView(r: QualityReport): QualityViewModel {
     excludedWindowCount: r.excludedWindowCount,
     issues: r.issues,
     deviceFaults: r.issues.filter((i) => i.code === 'device_fault'),
+    calibrationIssues: r.issues.filter((i) => i.code === 'calibration_invalid'),
   }
 }
