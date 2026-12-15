@@ -2,7 +2,7 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-12-15 / 交接快照 v3.1（Web W0 设计验收 / W1 静态原型放行）  
+版本：2026-12-15 / 交接快照 v3.2（Web W0 回填确认 / W1 开工）  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
@@ -53,7 +53,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 
 | 项 | HEAD / 状态 | 下一步 |
 | --- | --- | --- |
-| main（本文更新前） | `da3caf6ded2ccc918a2464ec4db0dc2e38401684`；Tree `3c014671686afff17b9131aea85469ebb08a0e73` | handoff v3.0；[CI 49479477180](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/49479477180) success；本次仅更新 handoff |
+| main（本文更新前） | `4ea7701e94e7229b51f3104a8f3bbeeb10ad8487`；Tree `53886ac47af87b6b04aeee8885834b66ed8f64c3` | handoff v3.1；[CI 49492300578](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/49492300578) success；本次仅更新 handoff |
 | [PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) CSI 工程设计 | HEAD `e01b0258a1642ce121c47fcad9cd8470c6f5dab7`；Tree `5fef0c963df8df8693d445c62e27d39c33bb35d6`；Base `5f8b9c67027e70cf272e7613b6de5fc33f075b8c` | ACCEPT，已合并 `fe720efc399661fd5a90f2bd09ae1821965b4002`；[CI 46217701366](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46217701366) 10/10；5 文档，设计入库不等于参数或效度冻结 |
 | [PR #19](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/19) M1 联合消费 | HEAD `d7587bb3b72a1735c5c5a5b7174d3b0fc81d9236`；Tree `0bd00b98858a0d41a77182354fa68a99ce3dda25`；Base `9f51b14d7c5b357173337a1e971d06972fc3b104`；merge `abfe39ea0b26f7cd6def60dd167ce58a8f62411b` | ACCEPT / CLOSED；[CI 46282508876](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46282508876) 12/12；50 文件；终审 manifest 分类、单模型文件保护、空场窗口原因码及反例已入库；真实物理精度待实测 |
 | [PR #20](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/20) Web 草案 v0.2 | HEAD `a82ba7c62c2e6e03c497d5d3503129befd0f2fad`；Tree `072eda04ef20f1e24a3e6eef07719765fe7b4661`；Base `fe720efc399661fd5a90f2bd09ae1821965b4002`；merge `00328b921d1f65aa2faff350fe812d5dc2fad922` | ACCEPT WITH SCOPE；2文档已入库；2026-12-15邓接手夏的Web工作，原协作对象变更为邓/黄，v0.2仍未冻结，仓库尚无Web实现目录 |
@@ -186,6 +186,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 - 联合规则：先快速对齐v0.3数据契约（邓负责修订，黄签认；不要求完成M7才做静态原型），黄不写Web业务UI/服务，邓不写指标计算/归一化/阈值；分支独立、合并前同步最新main；共享文件CI仅黄当前持有，Web新增CI需求单独协调。M5在候选集成通过后独立授权；M6/M7之后，Web原型再切换真实M7输出；真实数据/标定/阈值及板端性能分别验收，仍在阶段I。夏采购确认完成但到货、板型、设备验收不自动视为完成；陈/夏保留台账/硬件验收/授权协作。无新GPU租赁/训练/量化任务。
  
 **2026-12-15 Web W0 设计终审 / W1 独立实施授权（当前执行任务）**：
+- W0回填确认（2026-12-15）：负责人转交Web Agent报告03/04已回填、05原型规范新增，上传新版15页PPT web-design-review(1).pptx；已实际读取PPT文本/表格，新版三维度、七项澄清、八条W1验收与终审一致；更新的03/04及05正文未上传、未独立查验，随W1 PR入库再核。PPT第6/8页文件存储措辞仍旧、第14页仍列server薄服务骨架为当前可做、第4页实时总览默认措辞需与离线演示对齐，随W1文档回填最小修正，不另启设计轮次。W0结束，W1正式开工，原v3.1授权与边界全部保留；优先完成监测总览与通用组件/数据适配，再扩展其余页面；不开发后端、模拟CSI/等级或提前冻结接口。首页KPI须明确所属会话/区域/窗口、统计口径，禁止跨不同步区域直接加总或以平均代峰值，四态及fault反例不能因示意图只画三卡而遗漏。效果图仅信息架构参考，实际界面以交互/可读性/响应式验收为准。W1完整Draft交付后停工复审，随PR提供05及审查回填文档、页面/测试证据；无需额外提交PPT或等待黄。
 - W0 ACCEPT WITH SCOPE：负责人上传本地 web-design-v1/ 的 01-产品设计方案.md、02-技术架构与选型.md、03-接口v0.2差异审查与v0.3待确认清单.md、04-实施计划测试与验收.md、web-design-review.pptx（13页）；设计文件尚未入库，已审完整Markdown及PPT文本/表格，未进行视觉渲染、未访问Agent本地目录。批准RK3588离线只读辅助观察与质量诊断定位、当前研究调试优先、现场观察与研究详情同一应用；六页面保留，监测总览/区域详情/历史回溯/质量诊断P0，设备信息精简、关于次要。默认离线演示/回放，实时入口可示意但不得冒充在线设备或真实监测；无自动控制、告警推送、用户管理或事故预测。
 - 架构批准：Vue3+Vite+TS、ECharts按需、三层只读（M7结果→本地GET服务→同源SPA），开发机编译，板端静态托管，全部运行资源本地化；stdlib薄服务仅W2原型候选，部署前另做安全/性能验收。JSON+内存索引仅W2过渡方案，不取消阶段规划明确的阶段五本地数据库与历史查询要求；保留存储抽象，后续SQLite等单一来源或可重建索引方案独立决策，避免无合同双写。<100MB服务内存与gzip<2MB仅设计目标，720窗/区域仅2h且更新步长10s时的估算，步长不等于窗口长度；待实板与实际数据规模验证。W2前记录原子发布/半写文件、重复三元组、排序分页、版本/来源隔离、路径穿越及符号链接、只暴露白名单目录、请求大小/并发、默认localhost与显式授权LAN等验收项；不将http.server原型等同现场生产安全服务。
 - v0.3 草案修订获批（尚未签认）：修全8项差异，并补旧D4反向映射/预先舍入及错误的degraded参与语义；D1 peak_per_m2、D3双成分、D4阶段参考偏离、D6单向通道、D7可靠在线下界（独立原始统计已入库但adapter/M3仍pending）、D2/D5 pending、D8独立诊断；csi/level恒null、formal_scoring_permitted=false，原始V与V_score及适用/关键/缺失/诊断分开，raw_gate_state不等于最终可评估。不把degraded当valid或触发机制2/3。来源synthetic/authorized、运行方式replay/live、算法用途debug/正式许可相互独立，具体字段名待黄确认，不混为单一mode；授权不等于正式。保留计算精度仅显示舍入；独立human_review提示不依附level，无已核验证据不提示。四态为服务/评估语义而非人群等级，fault无伪造指标，not_evaluable可展示有独立可靠性依据的原始/单域候选诊断但无CSI/level；历史标明历史，离线不套实时过期；实时新鲜度需区分数据生成时间、实际采集/末次观测及服务连通性，不能因旧数据重新打包就视为新鲜。分页、默认手动刷新/实时候选5s、时间轴、多区域查询、session发现与空态、跨区域异步身份、稳定排序及错误合同留待黄确认。旧docs/CSIWeb协作清单-致夏.md先保留路径并更新标题/责任人，重命名另批同步引用；现有Web两份文档仅邓修改，标明draft/pending黄签认，不冒充冻结M7 schema。
