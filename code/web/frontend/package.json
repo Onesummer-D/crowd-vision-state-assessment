@@ -1,0 +1,31 @@
+{
+  "name": "crowd-vision-web-prototype",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "人群视觉感知与状态评估系统 · 本地监测工作台 W1 静态原型（synthetic/debug，无后端）",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "check:offline": "node scripts/check-offline.mjs",
+    "test:browser": "node scripts/browser-test.mjs",
+    "capture:evidence": "node scripts/capture-evidence.mjs"
+  },
+  "dependencies": {
+    "echarts": "^5.5.1",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@vue/test-utils": "^2.4.6",
+    "jsdom": "^25.0.1",
+    "puppeteer-core": "^26.1.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.5",
+    "vue-tsc": "^2.2.0"
+  }
+}
