@@ -114,40 +114,37 @@ function rec(partial: Partial<DomainRecord> & { dimId: string; label: string }):
 }
 
 /**
- * 合成示例域记录（区域 A 型：open + 瓶颈）。
- * 手算依据（等权/线性映射仅用于 fixture 编造，前端不计算归一化）：
- * - D1：参考上界 2.0 人/m²（合成候选），INMV = peak/2.0×100（未舍入）；
- * - D3：成分参考界 N_stag∈[0,20]、growth_per_s∈[0,0.04]（合成候选），
- *   成分 0–1 分值与域 0–100 INMV 分开，域内等权；
- * - D4：阶段参考 μ=1.2 m/s（合成候选），INMV = 100×clip((μ−v)/μ,0,1)
- *   （与已验收 M3 csi_inmv.py 一致，不再额外除以 0.5）。
+ * 合成示例域记录（区域 A 型：open + 瓶颈），S1/A 专用。
+ * INMV 全部为预先核验的合成常量（下方注释给出唯一手算依据），
+ * 本函数不做归一化计算、不做预舍入。
+ * 手算依据（合成候选参考界）：
+ * - D1：参考上界 2.0 人/m²，0.8571428571/2.0×100 = 42.8571429；
+ * - D3：N_stag∈[0,20]、growth_per_s∈[0,0.04]，(7/20 + 0.0132/0.04)/2×100
+ *   = (0.35+0.33)/2×100 = 34.0；
+ * - D4：阶段参考 μ=1.2 m/s，(1.2−1.05)/1.2×100 = 12.5（已验收 M3 公式）。
  */
-function zoneADomains(peak: number, nStag: number, growth: number, medianMps: number): DomainRecord[] {
-  const d1 = Math.round((peak / 2.0) * 1e9) / 1e7 // peak/2.0×100，保留精度
-  const d3 = Math.round(((nStag / 20 + growth / 0.04) / 2) * 1000) / 10
-  const d4 = Math.round(Math.max(0, Math.min(1, (1.2 - medianMps) / 1.2)) * 1000) / 10
-  const dev = Math.round(Math.max(0, Math.min(1, (1.2 - medianMps) / 1.2)) * 1e6) / 1e6
+function zoneADomains(): DomainRecord[] {
   return [
-    rec({ dimId: 'D1', label: '峰值密度（D1）', rawValue: peak, rawUnit: '人/m²', inmv: d1, provenanceNote: '候选归一化分值（0–100），参考上界 2.0 人/m²（合成）；非正式评分。' }),
+    rec({ dimId: 'D1', label: '峰值密度（D1）', rawValue: 0.8571428571, rawUnit: '人/m²', inmv: 42.8571429, provenanceNote: '候选归一化分值（0–100），参考上界 2.0 人/m²（合成）；非正式评分。' }),
     rec({
       dimId: 'D3', label: '滞留增长（D3，单域双成分）',
-      rawValue: null, rawUnit: null, inmv: d3,
+      rawValue: null, rawUnit: null, inmv: 34.0,
       provenanceNote: '域内成分等权：N_stag/20 与 growth/0.04 各为成分 0–1 分值，均值×100 为域分值（合成候选参考界）。',
       d3Components: {
-        n_stag: nStag, // 非负整数滞留人数（合成）
-        growth_per_s: growth, // 有限增长速率（合成）
-        n_stag_norm: Math.round((nStag / 20) * 100) / 100,
-        growth_norm: Math.round((growth / 0.04) * 100) / 100,
+        n_stag: 7, // 非负整数滞留人数（合成）
+        growth_per_s: 0.0132, // 有限增长速率（合成）
+        n_stag_norm: 0.35,
+        growth_norm: 0.33,
         n_stag_bounds: [0, 20],
         growth_bounds: [0, 0.04],
       },
     }),
-    rec({ dimId: 'D4', label: '速度中位数（D4）', rawValue: medianMps, rawUnit: 'm/s', inmv: d4, d4Deviation: dev, provenanceNote: '阶段参考偏离率 clip((μ−v)/μ,0,1)，μ=1.2 m/s（合成候选）；与原始速度分列。' }),
+    rec({ dimId: 'D4', label: '速度中位数（D4）', rawValue: 1.05, rawUnit: 'm/s', inmv: 12.5, d4Deviation: 0.125, provenanceNote: '阶段参考偏离率 clip((μ−v)/μ,0,1)，μ=1.2 m/s（合成候选）；与原始速度分列。' }),
     rec({ dimId: 'D7', label: '在线停留下界（D7）', eligibility: 'pending_config', rawValue: 42.5, rawUnit: 's', inmv: null, provenanceNote: '合成在线下界示例值；adapter / M3 接线 pending，候选分值恒 null，不进入 V_score' }),
     rec({ dimId: 'D2', label: '流量比（D2，待集成）', eligibility: 'pending_config', provenanceNote: '保留适用性（M2：待决映射不移出 A）；集成未就绪，本窗口无数值' }),
     rec({ dimId: 'D5', label: '方向集中度（D5，待集成）', eligibility: 'pending_config', provenanceNote: 'resultant_R，无量纲比例；保留适用性；集成未就绪，本窗口无数值' }),
     rec({ dimId: 'D6', label: '逆向比例（D6）', eligibility: 'not_applicable', provenanceNote: 'reverse_ratio，无量纲比例；open 区域结构不适用（M2），corridor 场景见会话 S2 区域 A' }),
-    rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'not_applicable', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score，不参与候选评分' }),
+    rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'diagnostic_only', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score，不参与候选评分' }),
   ]
 }
 
@@ -160,7 +157,7 @@ export const snapshots: ZoneWindowSnapshot[] = [
     counts: { headcount: 18, areaM2: 21.0, framesValid: 294, framesTotal: 300 },
     peakDensity: 0.8571428571, frameCoverage: 0.98,
     // 手算：D1 = 0.8571428571/2.0×100 = 42.85714286；D3 = ((7/20)+(0.0132/0.04))/2×100 = (0.35+0.33)/2×100 = 34.0；D4 = (1.2−1.05)/1.2×100 = 12.5
-    domains: zoneADomains(0.8571428571, 7, 0.0132, 1.05),
+    domains: zoneADomains(),
     applicableDims: ['D1', 'D2', 'D3', 'D4', 'D5', 'D7'],
     validDims: ['D1', 'D3', 'D4'],
     scoredDims: ['D1', 'D3', 'D4'],
@@ -229,7 +226,7 @@ export const snapshots: ZoneWindowSnapshot[] = [
       rec({ dimId: 'D7', label: '在线停留下界（D7）', eligibility: 'pending_config', rawValue: 48.0, rawUnit: 's', inmv: null, provenanceNote: '合成在线下界示例值；adapter / M3 接线 pending' }),
       rec({ dimId: 'D2', label: '流量比（D2，待集成）', eligibility: 'pending_config', provenanceNote: '保留适用性（M2）；集成未就绪' }),
       rec({ dimId: 'D5', label: '方向集中度（D5，待集成）', eligibility: 'pending_config', provenanceNote: 'resultant_R，无量纲比例；保留适用性；集成未就绪' }),
-      rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'not_applicable', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score' }),
+      rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'diagnostic_only', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score' }),
     ],
     applicableDims: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'],
     validDims: ['D1', 'D4', 'D6'],
@@ -246,7 +243,7 @@ export const snapshots: ZoneWindowSnapshot[] = [
     domains: [
       rec({ dimId: 'D1', label: '峰值密度（D1）', rawValue: 0.24, rawUnit: '人/m²', inmv: 12.0, provenanceNote: '候选归一化分值（0–100），参考上界 2.0 人/m²（合成）；非正式评分。' }),
       rec({ dimId: 'D7', label: '在线停留下界（D7）', eligibility: 'pending_config', rawValue: 55.0, rawUnit: 's', inmv: null, provenanceNote: '合成在线下界示例值；adapter / M3 接线 pending' }),
-      rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'not_applicable', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score' }),
+      rec({ dimId: 'D8', label: '趋势诊断项（D8）', eligibility: 'diagnostic_only', provenanceNote: '独立趋势诊断（diagnostic_only），不入 A/V/V_score' }),
     ],
     applicableDims: ['D1', 'D2', 'D3', 'D4', 'D5', 'D7'],
     validDims: ['D1'],
@@ -328,8 +325,14 @@ const S2B: HistoryPoint[] = [
   hp('S2', 'B', 'W012', '2026-12-12', '09:50:00', 10, 'ok', 3, 0.24),
 ]
 
+// S2/C 设备未布设：历史全部为 no_data，保证最新 no_data 窗口可下钻
+const S2C: HistoryPoint[] = [
+  hp('S2', 'C', 'W011', '2026-12-12', '09:40:00', 10, 'no_data', null, null),
+  hp('S2', 'C', 'W012', '2026-12-12', '09:50:00', 10, 'no_data', null, null),
+]
+
 const HISTORY: Record<string, HistoryPoint[]> = {
-  'S1/A': S1A, 'S1/B': S1B, 'S1/C': S1C, 'S1/D': S1D, 'S2/A': S2A, 'S2/B': S2B,
+  'S1/A': S1A, 'S1/B': S1B, 'S1/C': S1C, 'S1/D': S1D, 'S2/A': S2A, 'S2/B': S2B, 'S2/C': S2C,
 }
 
 export function historyOf(sessionId: string, zoneId: string): HistoryPoint[] {

@@ -101,12 +101,13 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
   两者分离、互不推断；
 - **时间新鲜度三要素必须区分**：结果生成时间 `generated_at`、末次
   观测时间 `window_id.last_valid_ts`、服务连接状态（`/health` 与前端
-  连接态，独立于前两者）。数据过期：`generated_at` 距当前超过展示
-  周期（建议前端可配，草案默认 2 个窗口周期）时标注"数据过期"，过期
-  结果可按原样展示但不得视为当前状态；过期不改变 `status`；
+  连接态，独立于前两者）。数据过期标注仅表达**结果生成滞后**：
+  `generated_at` 距当前超过展示周期（建议前端可配，草案默认 2 个窗口
+  周期）时标注"数据过期"，过期结果可按原样展示但不得视为当前状态；
+  过期不改变 `status`；观测新鲜度不得仅依据 `generated_at` 判定；
 - **新鲜度以实际观测为准**：对历史数据重新打包产生的新
-  `generated_at` 不代表数据新鲜，不得仅依据重新打包时间判断观测
-  新鲜度；回放模式不按 `generated_at` 裁剪。
+  `generated_at` 不代表数据新鲜，观测新鲜度以 `last_valid_ts` 为准；
+  回放模式不按 `generated_at` 裁剪。
 
 ## 四、结果 JSON 结构（M7 输出 = 本接口载荷）
 
@@ -137,7 +138,7 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
     {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "unit": "person/m2"}, "inmv": 91.666667, "inmv_display": 91.67, "direction": "forward", "state": "valid", "normalization": {"L": 0.2, "U": 2.0, "saturated": false, "basis": "candidate_P10_P90"}, "note": "D1 唯一主标量为 peak_per_m2；mean 仅附列展示不参与归一化"},
     {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "components": [{"component": "N_stag", "raw": 7, "bounds": [0, 20], "component_score": 0.35, "scale": "0-1"}, {"component": "growth_per_s", "raw": 0.0132, "bounds": [0, 0.04], "component_score": 0.33, "scale": "0-1", "growth_basis": "first_window"}], "inmv": 34.0, "direction": "forward", "state": "valid", "normalization": {"basis": "component_equal_weight", "note": "两成分域内等权合成域 0-100 分值；成分尺度 0-1 与域尺度 0-100 分开；缺一则 D3 整体 missing"}},
     {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "normalization": {"basis": "phase_reference_deviation", "note": "阶段参考偏离率尺度 0-100；与原始速度分列，不重复百分号"}},
-    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "reverse", "state": "valid", "normalization": {"L": 0.0, "U": 1.0, "basis": "candidate_unit_interval"}, "note": "D6 为逆向比例（无量纲）；corridor 适用且关键"},
+    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "normalization": {"L": 0.0, "U": 1.0, "basis": "candidate_unit_interval"}, "note": "D6 为逆向比例（无量纲）；corridor 适用且关键；M3 正向映射：逆向比例越高 INMV 越高"},
     {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 42.5, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state": "missing", "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}, "note": "在线原始统计已完成；adapter/M3 接线 pending 期间候选分值恒 null、不入 V_score；禁止用完整停留段中位数冒充"},
     {"dim": "D2", "name": "flow_ratio", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "not_ready_reason": {"layer": "engineering", "detail": "D2_integration_pending"}, "note": "待决映射保留适用性（M2）：不移出 A，集成未就绪"},
     {"dim": "D5", "name": "resultant_R", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "not_ready_reason": {"layer": "engineering", "detail": "D5_integration_pending"}, "note": "D5 为方向集中度 resultant_R（无量纲）；保留适用性，集成未就绪"}
@@ -178,6 +179,8 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "time_basis": "video_relative",
   "generated_at": 1764348810,
   "not_evaluable_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"},
+  "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": [], "V_score": [], "critical": ["D1", "D3", "D6"]},
+  "sets_note": "标定无效窗口 V 为空（原始质量门控不输出有效集合），V_score 不适用；A/Critical 为区域静态配置，缺失原因见 not_evaluable_reason",
   "csi": null,
   "level": null,
   "metrics": [

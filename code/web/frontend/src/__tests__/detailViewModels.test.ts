@@ -55,10 +55,12 @@ describe('域口径（P0.1）', () => {
     expect(d2.inmv).toBeNull()
   })
 
-  it('D8 为独立趋势诊断（结构不适用），不参与评分', () => {
+  it('D8 为独立趋势诊断（diagnostic_only），区别结构不适用、不参与评分', () => {
     const d8 = detailA.domains.find((d) => d.dimId === 'D8')!
-    expect(d8.eligibility).toBe('not_applicable')
+    expect(d8.eligibility).toBe('diagnostic_only')
+    expect(d8.eligibilityLabel).toBe('独立诊断')
     expect(d8.inmv).toBeNull()
+    expect(d8.inA).toBe(false)
   })
 
   it('关键域为具体域编号', () => {

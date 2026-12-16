@@ -154,3 +154,92 @@ describe('历史回溯：窗口快速切换与 no_data 下钻', { timeout: 20000
     expect(link.exists()).toBe(true)
   })
 })
+
+describe('总览：异步质量结果先核验代次再写入（限定收尾 C）', { timeout: 20000 }, () => {
+  it('S1 质量响应迟于 S2，最终质量摘要为 S2 内容', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async qualityReport(sessionId: string) {
+        await sleep(60) // 真正可控的乱序：S1 质量报告在途时切换会话
+        return fixtureProvider.qualityReport(sessionId)
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    // S1 快照已到、质量报告仍在途时切换会话
+    await appStore.selectSession('S2')
+    await sleep(150)
+    await flushPromises()
+    // S2 质量内容（C 无数据）生效；S1 特有的 D 区故障消息不得出现
+    expect(wrapper.text()).toContain('区域 C 本窗口无数据')
+    expect(wrapper.text()).not.toContain('边缘节点心跳丢失')
+    // 同窗汇总 KPI 为 S2 口径（9+3=12），不是 S1 的 24
+    const kpi = wrapper.find('.grid-kpi').text()
+    expect(kpi).toContain('12')
+    expect(kpi).not.toContain('24')
+  })
+})
+
+describe('区域详情：冷启动深链接（限定收尾 C）', { timeout: 20000 }, () => {
+  it('会话列表未初始化时忽略 S2 意图，初始化完成后正确消费（三元组 S2/B）', async () => {
+    let calls = 0
+    swapProvider({
+      ...fixtureProvider,
+      async listSessions() {
+        calls += 1
+        if (calls === 1) return [] // 首次为空，模拟会话尚未初始化
+        await sleep(60)
+        return fixtureProvider.listSessions()
+      },
+    })
+    await appStore.init() // 会话列表置空（冷启动态）
+    const { wrapper } = await mountAt('/zone?session=S2&zone=B')
+    await sleep(150)
+    await flushPromises()
+    // 初始化完成后补消费一次性路由意图
+    expect(wrapper.text()).toContain('三元组：S2 / B / W012')
+  })
+})
+
+describe('区域详情：历史评分资格不回放（限定收尾 A）', { timeout: 20000 }, () => {
+  it('历史无数据窗口 W034/W035 不继承最新窗口 V/V_score', async () => {
+    const { wrapper } = await mountAt('/zone?session=S1&zone=A')
+    await flushPromises()
+    // 最新窗口：资格完整（|V| = 3）
+    expect(wrapper.text()).toContain('|V| = 3')
+    for (const wid of ['W034', 'W035']) {
+      await wrapper.find('#window-select').setValue(wid)
+      await flushPromises()
+      expect(wrapper.text()).toContain('历史回放 · 域明细不回放')
+      expect(wrapper.text()).toContain('|V| = 0')
+      expect(wrapper.text()).toContain('|V_score| = 0')
+      expect(wrapper.text()).toContain('评分资格不可用')
+      expect(wrapper.text()).not.toContain('|V| = 3')
+    }
+  })
+})
+
+describe('历史回溯：详情失败局部化并可恢复（限定收尾 C）', { timeout: 20000 }, () => {
+  it('详情请求失败仅作用于详情区，历史趋势保留，重选窗口恢复正常', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async snapshotByWindow(sessionId: string, zoneId: string, windowId: string) {
+        if (windowId === 'W034') throw new Error('detail boom（合成故障注入）')
+        return fixtureProvider.snapshotByWindow(sessionId, zoneId, windowId)
+      },
+    })
+    const { wrapper } = await mountAt('/history')
+    await flushPromises()
+    expect(wrapper.text()).toContain('窗口详情：S1 / A / W038')
+    await wrapper.find('#hist-window-select').setValue('W034')
+    await flushPromises()
+    // 错误可见，但不升级为整页错误：页面级错误横幅不得出现，趋势卡片保留
+    expect(wrapper.text()).toContain('窗口详情加载失败：detail boom')
+    expect(wrapper.findAll('[role="alert"]')).toHaveLength(1) // 仅详情区局部错误
+    expect(wrapper.find('.card').exists()).toBe(true)
+    // 失败后允许重新选择并恢复正常展示
+    await wrapper.find('#hist-window-select').setValue('W038')
+    await flushPromises()
+    expect(wrapper.text()).toContain('窗口详情：S1 / A / W038')
+    expect(wrapper.text()).not.toContain('detail boom')
+  })
+})

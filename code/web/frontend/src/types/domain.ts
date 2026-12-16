@@ -30,13 +30,14 @@ export type RunMode = 'replay' | 'live'
 /** 算法用途维度（独立于正式许可布尔值，不得包含 formal 枚举） */
 export type AlgoPurpose = 'debug' | 'candidate'
 
-/** 域资格状态：有效 / 降级 / 结构不适用 / 缺失 / 配置未就绪 */
+  /** 域资格状态：有效 / 降级 / 结构不适用 / 缺失 / 配置未就绪 / 独立诊断（D8） */
 export type DomainEligibility =
   | 'valid'
   | 'degraded'
   | 'not_applicable'
   | 'missing'
   | 'pending_config'
+  | 'diagnostic_only'
 
 export interface TripleId {
   sessionId: string
@@ -114,6 +115,8 @@ export interface ZoneWindowSnapshot extends TripleId {
   scoredDims: string[]
   /** 关键指标域集合（具体域编号） */
   criticalDims: string[]
+  /** 历史回放标记：域明细与 V/V_score 评分资格不回放，不得继承最新窗口结果 */
+  historicalReplay?: boolean
   /** 人工核查：仅 evidenceChecked=true 才允许展示；独立于 level */
   humanReview: { reason: string; evidenceChecked: boolean } | null
   csi: null

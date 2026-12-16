@@ -40,9 +40,10 @@ export const fixtureProvider: DataProvider = {
       windowEnd: point.windowEnd,
       generatedAt: point.generatedAt,
       status: point.status,
+      historicalReplay: true, // 历史回放：域明细与评分资格不回放（含 fault/no_data）
       statusReason:
         point.status === 'ok'
-          ? '历史回放：仅保留窗口级基础观测（人数/峰值密度）；面积、帧统计与域明细不回放'
+          ? '历史回放：仅保留窗口级基础观测（人数/峰值密度）；面积、帧统计、域明细与评分资格不回放'
           : `历史窗口状态：${point.status}（回放）`,
       lastObservedAt: null,
       counts: {
@@ -53,6 +54,10 @@ export const fixtureProvider: DataProvider = {
       },
       peakDensity: point.peakDensity,
       frameCoverage: null,
+      // A/Critical 为区域静态配置予以保留并标注；V/V_score 为窗口级评分资格，
+      // 历史窗口不回放，禁止继承最新窗口结果（历史资格泄漏修复）
+      validDims: [],
+      scoredDims: [],
       domains: [], // 历史域明细不可用：不回放，不冒充已完成评估的空集合
       humanReview: null,
     }

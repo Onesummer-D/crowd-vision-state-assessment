@@ -40,8 +40,10 @@ async function load() {
     const snaps = await Promise.all(zones.map((z) => appStore.provider.latestSnapshot(sid, z)))
     if (guard.isStale(gen)) return // 丢弃迟到响应
     snapshots.value = snaps
-    quality.value = await appStore.provider.qualityReport(sid)
+    // 先暂存异步质量结果，核验请求代次与身份后再写入页面状态（防迟到覆盖）
+    const q = await appStore.provider.qualityReport(sid)
     if (guard.isStale(gen)) return
+    quality.value = q
     loadState.value = snapshots.value.length > 0 ? 'ready' : 'empty'
   } catch (e) {
     if (guard.isStale(gen)) return

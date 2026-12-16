@@ -53,11 +53,12 @@ function applyRouteIntent() {
 
 async function loadWindow() {
   const gen = guard.begin()
+  snapshot.value = null // 切换窗口先清空旧快照，避免展示过期选择
+  loadError.value = null
   const sid = state.currentSessionId
   const zid = state.currentZoneId
   const wid = selectedWindow.value
   if (!sid || !zid || !wid) {
-    snapshot.value = null
     loadState.value = 'empty'
     return
   }
@@ -136,6 +137,14 @@ watch(() => [route.query.session, route.query.zone, route.query.window] as const
   immediate: true,
 })
 watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+
+/** 冷启动深链接：会话初始化完成（loading 结束且会话列表就绪）后补消费一次性路由意图（幂等） */
+watch(
+  () => state.loading,
+  (loading) => {
+    if (!loading && state.sessions.length > 0) applyRouteIntent()
+  },
+)
 
 /** 路由离开：使未完成的旧请求失效，禁止写入已卸载页面 */
 onBeforeUnmount(() => {
@@ -241,7 +250,7 @@ function onWindowChange(wid: string) {
               <td>
                 <span
                   class="badge"
-                  :class="d.eligibility === 'valid' ? 'ok' : d.eligibility === 'degraded' ? 'not_evaluable' : 'no_data'"
+                  :class="d.eligibility === 'valid' ? 'ok' : d.eligibility === 'degraded' ? 'not_evaluable' : d.eligibility === 'diagnostic_only' ? 'ok' : 'no_data'"
                   >{{ d.eligibilityLabel }}</span
                 >
               </td>

@@ -23,12 +23,15 @@ const selectedWindowId = ref<string>('')
 const detail = ref<ZoneWindowSnapshot | null>(null)
 const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
+/** 详情局部错误：失败仅作用于详情区，不摧毁趋势列表，允许重新选择恢复 */
+const detailError = ref<string | null>(null)
 
 const currentZone = computed(() => state.currentZoneId ?? zones.value[0] ?? '')
 
 async function loadDetail() {
   const gen = guard.begin()
-  detail.value = null
+  detail.value = null // 切窗先清空旧快照，避免展示过期选择
+  detailError.value = null
   const sid = state.currentSessionId
   const zid = currentZone.value
   if (!sid || !zid || !selectedWindowId.value) return
@@ -39,8 +42,7 @@ async function loadDetail() {
   } catch (e) {
     if (guard.isStale(gen)) return
     detail.value = null
-    loadError.value = e instanceof Error ? e.message : String(e)
-    loadState.value = 'error'
+    detailError.value = e instanceof Error ? e.message : String(e)
   }
 }
 
@@ -49,6 +51,7 @@ async function load() {
   points.value = []
   detail.value = null
   loadError.value = null
+  detailError.value = null
   loadState.value = 'loading'
   const sid = state.currentSessionId
   if (!sid) {
@@ -158,5 +161,9 @@ const detailModel = computed(() => (detail.value ? buildZoneDetail(detail.value)
         {{ detailModel.setViolations.join('；') }}
       </p>
     </div>
+    <div v-else-if="detailError" class="empty-state" role="alert">
+      窗口详情加载失败：{{ detailError }}（错误仅作用于详情区，历史趋势仍可用；可重新选择窗口恢复）
+    </div>
+    <div v-else class="empty-state">正在加载窗口详情…</div>
   </template>
 </template>

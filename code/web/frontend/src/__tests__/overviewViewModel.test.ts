@@ -70,6 +70,28 @@ describe('buildOverview KPI 口径（P0.2）', () => {
     const mixed = buildOverview('S1', [s1[0], s2[0]])
     expect(mixed.kpi.observedHeadcount.value).toBeNull()
   })
+
+  it('错误会话（请求 S1、快照全为 S2）：全部同窗汇总 KPI 置空', () => {
+    const wrong = buildOverview('S1', s2)
+    expect(wrong.kpi.observedHeadcount.value).toBeNull()
+    expect(wrong.kpi.maxPeakDensity.value).toBeNull()
+    expect(wrong.kpi.avgFrameCoverage.value).toBeNull()
+    expect(wrong.syncNote).toContain('禁止')
+  })
+
+  it('重复区域（区域唯一性破坏）：全部同窗汇总 KPI 置空', () => {
+    const dup = buildOverview('S1', [s1[0], { ...s1[0] }])
+    expect(dup.kpi.observedHeadcount.value).toBeNull()
+    expect(dup.kpi.maxPeakDensity.value).toBeNull()
+    expect(dup.kpi.avgFrameCoverage.value).toBeNull()
+  })
+
+  it('混窗时峰值密度与平均覆盖率也不得输出误导性数值', () => {
+    const mixed = buildOverview('S1', [s1[0], { ...s1[1], windowId: 'W099' }])
+    expect(mixed.kpi.observedHeadcount.value).toBeNull()
+    expect(mixed.kpi.maxPeakDensity.value).toBeNull()
+    expect(mixed.kpi.avgFrameCoverage.value).toBeNull()
+  })
 })
 
 describe('STATUS_LABEL 四态文字双编码', () => {

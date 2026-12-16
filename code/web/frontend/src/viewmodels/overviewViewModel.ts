@@ -64,12 +64,16 @@ export function buildZoneCard(s: ZoneWindowSnapshot): ZoneCardModel {
   }
 }
 
-/** 同步窗口判定：同会话 + 同窗口号 + 同窗口起止时间 */
-function sameSyncWindow(snapshots: ZoneWindowSnapshot[]): boolean {
+/** 同步窗口判定：同请求会话 + 区域唯一 + 同窗口号 + 同窗口起止时间。
+ *  任一不满足（混窗 / 错误会话 / 重复区域）即判定不同步，同窗汇总 KPI 一律置空。 */
+function sameSyncWindow(sessionId: string, snapshots: ZoneWindowSnapshot[]): boolean {
   if (snapshots.length === 0) return false
+  const zoneIds = new Set(snapshots.map((s) => s.zoneId))
+  if (zoneIds.size !== snapshots.length) return false
   const first = snapshots[0]
   return snapshots.every(
     (s) =>
+      s.sessionId === sessionId &&
       s.sessionId === first.sessionId &&
       s.windowId === first.windowId &&
       s.windowStart === first.windowStart &&
@@ -81,22 +85,24 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
   const zoneCards = snapshots.map(buildZoneCard)
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
   const uncovered = snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId)
-  const synced = sameSyncWindow(snapshots)
+  const synced = sameSyncWindow(sessionId, snapshots)
   const windowId = synced ? snapshots[0].windowId : null
 
-  // 已观测区域人数：仅在同步窗口下求和；未去重，不称独立人员总数
+  // 同窗汇总 KPI：仅在同步窗口下计算；混窗 / 错误会话 / 重复区域一律置空，避免误导
   const observedHeadcount =
     synced && observed.length > 0
       ? observed.reduce((acc, s) => acc + (s.counts.headcount ?? 0), 0)
       : null
 
-  // 有效区域最大峰值密度：有可靠密度值的区域取最大
-  const densities = snapshots.map((s) => s.peakDensity).filter((v): v is number => v !== null)
+  const densities = synced
+    ? snapshots.map((s) => s.peakDensity).filter((v): v is number => v !== null)
+    : []
   const maxPeakDensity = densities.length > 0 ? Math.max(...densities) : null
   const validZones = densities.length
 
-  // 可用区域平均帧覆盖率
-  const coverages = snapshots.map((s) => s.frameCoverage).filter((v): v is number => v !== null)
+  const coverages = synced
+    ? snapshots.map((s) => s.frameCoverage).filter((v): v is number => v !== null)
+    : []
   const avgFrameCoverage = coverages.length > 0
     ? coverages.reduce((a, b) => a + b, 0) / coverages.length
     : null
@@ -117,7 +123,7 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
       },
       maxPeakDensity: {
         value: maxPeakDensity,
-        caliber: `${base} · ${validZones}/${total} 区域有可靠密度值，取最大值（非平均）`,
+        caliber: `${base} · ${validZones}/${total} 区域有可靠密度值，取最大值（非平均，仅同步窗口）`,
       },
       csi: {
         value: null,
@@ -125,7 +131,7 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
       },
       avgFrameCoverage: {
         value: avgFrameCoverage,
-        caliber: `${base} · ${coverageZones}/${total} 区域有覆盖统计，算术平均`,
+        caliber: `${base} · ${coverageZones}/${total} 区域有覆盖统计，算术平均（仅同步窗口）`,
       },
     },
     syncNote: synced

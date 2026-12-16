@@ -10,6 +10,7 @@ export const ELIGIBILITY_LABEL: Record<DomainEligibility, string> = {
   not_applicable: '结构不适用',
   missing: '缺失',
   pending_config: '配置未就绪',
+  diagnostic_only: '独立诊断',
 }
 
 export interface DomainRowModel {
@@ -88,10 +89,11 @@ export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
     s.humanReview && !s.humanReview.evidenceChecked
       ? '人工核查提示已抑制：无已核验证据，不得由候选分数或设备/标定质量问题自行产生人群异常提示。'
       : null
+  const historical = s.historicalReplay ?? (s.domains.length === 0 && s.status === 'ok')
   return {
     triple: `${s.sessionId} / ${s.zoneId} / ${s.windowId}`,
     windowRange: `${s.windowStart.slice(11, 19)}–${s.windowEnd.slice(11, 19)}`,
-    isHistoricalReplay: s.domains.length === 0 && s.status === 'ok' ? true : false,
+    isHistoricalReplay: historical,
     status: s.status,
     statusLabel: STATUS_LABEL[s.status],
     statusReason: s.statusReason,
@@ -102,7 +104,9 @@ export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
     generatedAt: s.generatedAt,
     lastObservedAt: s.lastObservedAt,
     domains,
-    setInfo: `|A| = ${A.size}（适用域） · |V| = ${V.size}（M4 门控有效域） · |V_score| = ${VS.size}（归一化最终有效域） · 满足 V_score ⊆ V ⊆ A`,
+    setInfo:
+      `|A| = ${A.size}（适用域） · |V| = ${V.size}（M4 门控有效域） · |V_score| = ${VS.size}（归一化最终有效域） · 满足 V_score ⊆ V ⊆ A` +
+      (historical ? ' · A/Critical 为区域静态配置；V/V_score 历史不回放，评分资格不可用' : ''),
     setViolations: violations,
     criticalDims: s.criticalDims,
     humanReview: s.humanReview?.evidenceChecked ? s.humanReview : null,
