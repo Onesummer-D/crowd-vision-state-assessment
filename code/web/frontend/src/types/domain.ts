@@ -76,13 +76,16 @@ export interface DomainRecord {
   rawUnit: string | null
   /** 候选域分值 INMV（0–100）；无候选分值为 null */
   inmv: number | null
-  /** D3 成分结构（仅 D3 使用） */
+  /** D3 成分结构（仅 D3 使用）；参考界用于手算复核成分 0–1 分值 */
   d3Components?: {
     n_stag: number | null
     growth_per_s: number | null
     /** 成分级 0–1 尺度，与域级 INMV 分开 */
     n_stag_norm: number | null
     growth_norm: number | null
+    /** 合成候选参考界（fixture 声明，供手算复核） */
+    n_stag_bounds?: [number, number]
+    growth_bounds?: [number, number]
   }
   /** D4 派生诊断：阶段参考偏离率 clip((μ−v)/μ, 0, 1)，0–1；与原始速度分开 */
   d4Deviation?: number | null
@@ -118,9 +121,10 @@ export interface ZoneWindowSnapshot extends TripleId {
   formalScoringPermitted: false
 }
 
-/** 历史序列中的一个窗口点；counts.headcount 为 null 时趋势图留断点 */
+/** 历史序列中的一个窗口点；保存真实窗口起止；counts.headcount 为 null 时趋势图留断点 */
 export interface HistoryPoint extends TripleId {
   windowStart: string
+  windowEnd: string
   generatedAt: string
   status: ZoneStatus
   headcount: number | null
@@ -141,9 +145,10 @@ export interface QualityIssue {
 export interface QualityReport extends TripleId {
   generatedAt: string
   issues: QualityIssue[]
-  /** 双资格分层：有效窗口 vs 被排除窗口数 */
-  applicableWindowCount: number
-  excludedWindowCount: number
+  /** status=ok 窗口数：仅表示数据状态正常，不等于适用/有效评分窗口数 */
+  okWindowCount: number
+  /** 非 ok（not_evaluable/no_data/fault）窗口数 */
+  otherWindowCount: number
 }
 
 export interface DeviceInfo {

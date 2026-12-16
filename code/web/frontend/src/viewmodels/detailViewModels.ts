@@ -136,8 +136,9 @@ export function buildTrend(points: HistoryPoint[]): TrendModel {
 export interface QualityViewModel {
   sessionId: string
   generatedAt: string
-  applicableWindowCount: number
-  excludedWindowCount: number
+  /** status=ok 窗口数（仅数据状态语义，不等于适用/有效评分窗口） */
+  okWindowCount: number
+  otherWindowCount: number
   issues: QualityReport['issues']
   deviceFaults: QualityReport['issues']
   calibrationIssues: QualityReport['issues']
@@ -147,8 +148,8 @@ export function buildQualityView(r: QualityReport): QualityViewModel {
   return {
     sessionId: r.sessionId,
     generatedAt: r.generatedAt,
-    applicableWindowCount: r.applicableWindowCount,
-    excludedWindowCount: r.excludedWindowCount,
+    okWindowCount: r.okWindowCount,
+    otherWindowCount: r.otherWindowCount,
     issues: r.issues,
     deviceFaults: r.issues.filter((i) => i.code === 'device_fault'),
     calibrationIssues: r.issues.filter((i) => i.code === 'calibration_invalid'),

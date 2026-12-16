@@ -54,8 +54,9 @@ describe('buildOverview KPI 口径（P0.2）', () => {
     expect(new Set(statuses)).toEqual(new Set(['ok', 'not_evaluable', 'no_data', 'fault']))
   })
 
-  it('多区域已观测时给出未去重声明', () => {
-    expect(model.overlapNote).toContain('未去重')
+  it('多区域已观测时给出未去重声明（不宣称已证实重叠）', () => {
+    expect(model.overlapNote).toContain('未做跨区域去重核验')
+    expect(model.overlapNote).not.toContain('存在观测范围重叠')
   })
 
   it('不同步窗口禁止加总（同会话不同窗口号）', () => {

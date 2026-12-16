@@ -1,12 +1,15 @@
 <script setup lang="ts">
 /**
- * 区域详情页（P0.1/P0.3 整改版）。
- * - 支持 query 下钻（session/zone），窗口选择器切换实际 fixture 窗口；
- * - 集合三层 A ⊇ V ⊇ V_score 展示与校验；D3 单域双成分；D4 原始速度 + 偏离率分列；
- * - D7 合成示例标注、候选分值恒 null；D8 独立诊断；人工核查 evidenceChecked=false 真正抑制；
- * - 请求代次守卫；加载/空/错误三态。
+ * 区域详情页（限定收尾整改版）。
+ * - 上下文权威：全局 store（currentSessionId/currentZoneId）为唯一权威；
+ *   路由 query 仅作为"一次性下钻意图"在显式变化时消费，此后不再反复强制恢复旧选择；
+ * - 窗口选择显式触发（无重复 watcher）；所有异步返回先核验代次再写入；
+ * - 集合三层 A ⊇ V ⊇ V_score 展示与校验；D3 单域双成分（含参考界，可手算）；
+ *   D4 原始速度 + 阶段参考偏离率分列（M3 公式，不再额外除以 0.5）；
+ * - D7 合成在线下界示例、候选分值恒 null；D2/D5 保留适用性（pending）；D8 独立诊断；
+ * - 加载/空/错误三态；路由离开使旧请求失效。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import StatusBadge from '../components/StatusBadge.vue'
 import { appStore } from '../state/appStore'
@@ -24,30 +27,56 @@ import type { HistoryPoint, ZoneWindowSnapshot } from '../types/domain'
 
 const route = useRoute()
 const state = appStore.state
-const mainGuard = appStore.createRequestGuard()
-const windowGuard = appStore.createRequestGuard()
+/** 统一请求守卫：本页所有数据写操作共用，迟到响应一律丢弃 */
+const guard = appStore.createRequestGuard()
 
 const zones = ref<string[]>([])
 const windows = ref<HistoryPoint[]>([])
 const snapshot = ref<ZoneWindowSnapshot | null>(null)
 const selectedWindow = ref<string>('')
+/** query 指定的初始窗口（一次性意图，加载时校验有效性） */
+const pendingWindow = ref<string | null>(null)
 const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
 
-/** query 下钻优先：/zone?session=S1&zone=D */
-function resolveZone(fallbackZones: string[]): string | null {
-  const qSession = route.query.session as string | undefined
-  const qZone = route.query.zone as string | undefined
-  if (qSession && qSession !== state.currentSessionId) {
-    void appStore.selectSession(qSession)
+/** 下钻意图（一次性消费）：非法会话忽略；区域/窗口有效性在 load 中校验 */
+function applyRouteIntent() {
+  const qSession = route.query.session
+  const qZone = route.query.zone
+  const qWindow = route.query.window
+  if (typeof qSession === 'string' && state.sessions.some((s) => s.sessionId === qSession)) {
+    if (qSession !== state.currentSessionId) void appStore.selectSession(qSession)
   }
-  if (qZone && fallbackZones.includes(qZone)) return qZone
-  if (qZone) return qZone
-  return state.currentZoneId ?? fallbackZones[0] ?? null
+  if (typeof qZone === 'string') appStore.selectZone(qZone)
+  if (typeof qWindow === 'string') pendingWindow.value = qWindow
+}
+
+async function loadWindow() {
+  const gen = guard.begin()
+  const sid = state.currentSessionId
+  const zid = state.currentZoneId
+  const wid = selectedWindow.value
+  if (!sid || !zid || !wid) {
+    snapshot.value = null
+    loadState.value = 'empty'
+    return
+  }
+  loadState.value = 'loading'
+  try {
+    const snap = await appStore.provider.snapshotByWindow(sid, zid, wid)
+    if (guard.isStale(gen)) return
+    snapshot.value = snap
+    loadState.value = 'ready'
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    snapshot.value = null
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+  }
 }
 
 async function load() {
-  const gen = mainGuard.begin()
+  const gen = guard.begin()
   snapshot.value = null
   windows.value = []
   loadError.value = null
@@ -57,56 +86,71 @@ async function load() {
     loadState.value = 'empty'
     return
   }
-  const zlist = await appStore.provider.listZones(sid)
+  let zlist: string[]
+  try {
+    zlist = await appStore.provider.listZones(sid)
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+    return
+  }
+  if (guard.isStale(gen)) return
   zones.value = zlist
-  const zid = resolveZone(zlist)
+  // 区域权威在 store；仅当 store 值对该会话无效时回退到首区域
+  let zid = state.currentZoneId
+  if (!zid || !zlist.includes(zid)) {
+    zid = zlist[0] ?? null
+    if (zid) appStore.selectZone(zid)
+  }
   if (!zid) {
     loadState.value = 'empty'
     return
   }
-  appStore.selectZone(zid)
-  const wins = await appStore.provider.listWindows(sid, zid)
-  if (mainGuard.isStale(gen)) return
+  let wins: HistoryPoint[]
+  try {
+    wins = await appStore.provider.listWindows(sid, zid)
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+    return
+  }
+  if (guard.isStale(gen)) return
   windows.value = wins
-  const latest = wins.at(-1)
-  selectedWindow.value = (route.query.window as string | undefined) ?? latest?.windowId ?? ''
-  await loadWindow(sid, zid, selectedWindow.value, mainGuard.isStale, gen)
-}
-
-async function loadWindow(sid: string, zid: string, windowId: string, isStale: (gen: number) => boolean, gen: number) {
-  if (!windowId) {
-    snapshot.value = null
+  const initial =
+    pendingWindow.value && wins.some((w) => w.windowId === pendingWindow.value)
+      ? pendingWindow.value
+      : (wins.at(-1)?.windowId ?? '')
+  pendingWindow.value = null
+  selectedWindow.value = initial
+  if (!initial) {
     loadState.value = 'empty'
     return
   }
-  try {
-    const snap = await appStore.provider.snapshotByWindow(sid, zid, windowId)
-    if (isStale(gen)) return
-    snapshot.value = snap
-    loadState.value = 'ready'
-  } catch (e) {
-    if (isStale(gen)) return
-    snapshot.value = null
-    loadError.value = e instanceof Error ? e.message : String(e)
-    loadState.value = 'error'
-  }
+  await loadWindow()
 }
 
-watch(() => [state.currentSessionId, route.query.zone, route.query.session] as const, load, {
+/** query 显式变化 = 新下钻意图；此后 store 是唯一权威（load 不读 query，不会拉回旧选择） */
+watch(() => [route.query.session, route.query.zone, route.query.window] as const, applyRouteIntent, {
   immediate: true,
 })
+watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
 
-watch(selectedWindow, (w) => {
-  const sid = state.currentSessionId
-  const zid = state.currentZoneId
-  if (sid && zid) void loadWindow(sid, zid, w, windowGuard.isStale, windowGuard.begin())
+/** 路由离开：使未完成的旧请求失效，禁止写入已卸载页面 */
+onBeforeUnmount(() => {
+  guard.begin()
 })
 
 const model = computed(() => (snapshot.value ? buildZoneDetail(snapshot.value) : null))
 
 function onZoneChange(zid: string) {
-  appStore.selectZone(zid)
-  void load()
+  appStore.selectZone(zid) // 由 store 变化统一触发 load
+}
+
+function onWindowChange(wid: string) {
+  selectedWindow.value = wid
+  void loadWindow()
 }
 </script>
 
@@ -120,9 +164,9 @@ function onZoneChange(zid: string) {
       <option v-for="z in zones" :key="z" :value="z">区域 {{ z }}</option>
     </select>
     <label for="window-select">窗口</label>
-    <select id="window-select" v-model="selectedWindow">
+    <select id="window-select" :value="selectedWindow" @change="onWindowChange(($event.target as HTMLSelectElement).value)">
       <option v-for="w in windows" :key="w.windowId" :value="w.windowId">
-        {{ w.windowId }} · {{ w.windowStart.slice(0, 5) }}（{{ w.status }}）
+        {{ w.windowId }} · {{ w.windowStart.slice(11, 16) }}（{{ w.status }}）
       </option>
     </select>
   </div>

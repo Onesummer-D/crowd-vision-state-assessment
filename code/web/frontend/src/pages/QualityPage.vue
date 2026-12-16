@@ -3,7 +3,7 @@
  * 质量诊断页（P0.3 整改版）：问题行可展开（原因/影响/排除留痕），支持定位到区域；
  * 设备故障 / 标定质量 / 接线信息分独立类别，均不冒充人群异常证据。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { appStore } from '../state/appStore'
 import { buildQualityView } from '../viewmodels/detailViewModels'
 import type { QualityReport } from '../types/domain'
@@ -39,6 +39,11 @@ async function load() {
 
 watch(() => state.currentSessionId, load, { immediate: true })
 
+/** 路由离开：使未完成的旧请求失效 */
+onBeforeUnmount(() => {
+  guard.begin()
+})
+
 const model = computed(() => (report.value ? buildQualityView(report.value) : null))
 
 const SEVERITY_LABEL: Record<string, string> = {
@@ -70,12 +75,12 @@ function isExpanded(code: string, zoneId: string) {
   <template v-else-if="model">
     <div class="grid grid-3" style="margin-bottom: 12px">
       <div class="card">
-        <div class="card-title">双资格分层（会话 {{ model.sessionId }}）</div>
+        <div class="card-title">窗口数据状态分层（会话 {{ model.sessionId }}）</div>
         <p style="margin: 4px 0; font-size: 15px">
-          适用窗口 <strong class="mono">{{ model.applicableWindowCount }}</strong> · 被排除
-          <strong class="mono">{{ model.excludedWindowCount }}</strong>
+          status=ok <strong class="mono">{{ model.okWindowCount }}</strong> · 其他状态
+          <strong class="mono">{{ model.otherWindowCount }}</strong>
         </p>
-        <p class="note">被排除窗口仅留痕展示；分层为质量语义，非人群等级。</p>
+        <p class="note">status=ok 仅表示数据状态正常窗口数，不等于适用窗口或有效评分窗口；分层为质量语义，非人群等级。</p>
       </div>
       <div class="card">
         <div class="card-title">设备故障（独立类别）</div>

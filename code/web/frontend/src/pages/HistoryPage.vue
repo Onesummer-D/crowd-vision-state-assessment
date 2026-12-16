@@ -1,11 +1,12 @@
 <script setup lang="ts">
 /**
- * 历史回溯页（P0.3 整改版）。
- * - 默认区域 = 该区域实际首个（修复空默认）；标题使用实际区域号；
- * - 窗口选择器 + 图表点击均可选定窗口，下方展示对应窗口详情（非只有折线）；
- * - 请求代次守卫；历史数据标"历史回放"。
+ * 历史回溯页（限定收尾整改版）。
+ * - 单一 load 入口：watch [会话, 区域]（去重 watcher，不重复加载）；store 为唯一权威；
+ * - HistoryPoint 保存真实窗口起止；历史快照不回填最新窗口属性（见 provider）；
+ * - 窗口选择显式触发详情加载；所有异步返回先核验代次再写入；
+ * - 请求失败无残留、可见错误；路由离开使旧请求失效。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import TrendChart from '../components/TrendChart.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import { appStore } from '../state/appStore'
@@ -15,7 +16,7 @@ import type { HistoryPoint, ZoneWindowSnapshot } from '../types/domain'
 
 const state = appStore.state
 const guard = appStore.createRequestGuard()
-const detailGuard = appStore.createRequestGuard()
+
 const zones = ref<string[]>([])
 const points = ref<HistoryPoint[]>([])
 const selectedWindowId = ref<string>('')
@@ -24,6 +25,24 @@ const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
 
 const currentZone = computed(() => state.currentZoneId ?? zones.value[0] ?? '')
+
+async function loadDetail() {
+  const gen = guard.begin()
+  detail.value = null
+  const sid = state.currentSessionId
+  const zid = currentZone.value
+  if (!sid || !zid || !selectedWindowId.value) return
+  try {
+    const snap = await appStore.provider.snapshotByWindow(sid, zid, selectedWindowId.value)
+    if (guard.isStale(gen)) return
+    detail.value = snap
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    detail.value = null
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+  }
+}
 
 async function load() {
   const gen = guard.begin()
@@ -36,44 +55,55 @@ async function load() {
     loadState.value = 'empty'
     return
   }
-  zones.value = await appStore.provider.listZones(sid)
-  const zid = state.currentZoneId && zones.value.includes(state.currentZoneId) ? state.currentZoneId : zones.value[0]
+  let zlist: string[]
+  try {
+    zlist = await appStore.provider.listZones(sid)
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+    return
+  }
+  if (guard.isStale(gen)) return
+  zones.value = zlist
+  const zid = state.currentZoneId && zlist.includes(state.currentZoneId) ? state.currentZoneId : zlist[0]
   if (!zid) {
     loadState.value = 'empty'
     return
   }
   if (zid !== state.currentZoneId) appStore.selectZone(zid)
-  const list = await appStore.provider.history(sid, zid)
+  let list: HistoryPoint[]
+  try {
+    list = await appStore.provider.history(sid, zid)
+  } catch (e) {
+    if (guard.isStale(gen)) return
+    loadError.value = e instanceof Error ? e.message : String(e)
+    loadState.value = 'error'
+    return
+  }
   if (guard.isStale(gen)) return
   points.value = list
   selectedWindowId.value = list.at(-1)?.windowId ?? ''
   loadState.value = list.length > 0 ? 'ready' : 'empty'
-  await loadDetail(gen, guard.isStale)
+  await loadDetail()
 }
 
-async function loadDetail(gen: number, isStale: (g: number) => boolean) {
-  detail.value = null
-  const sid = state.currentSessionId
-  const zid = currentZone.value
-  if (!sid || !zid || !selectedWindowId.value) return
-  try {
-    const snap = await appStore.provider.snapshotByWindow(sid, zid, selectedWindowId.value)
-    if (isStale(gen)) return
-    detail.value = snap
-  } catch (e) {
-    if (isStale(gen)) return
-    loadError.value = e instanceof Error ? e.message : String(e)
-  }
+/** 单一入口：[会话, 区域] 任一变化（含初始化）只触发一次 load */
+watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+
+/** 路由离开：使未完成的旧请求失效 */
+onBeforeUnmount(() => {
+  guard.begin()
+})
+
+function onZoneChange(zid: string) {
+  appStore.selectZone(zid) // 由 store 变化统一触发 load
 }
 
-watch(() => state.currentSessionId, load, { immediate: true })
-
-watch(
-  () => [state.currentZoneId, state.currentSessionId] as const,
-  () => void load(),
-)
-
-watch(selectedWindowId, () => void loadDetail(detailGuard.begin(), detailGuard.isStale))
+function onWindowChange(wid: string) {
+  selectedWindowId.value = wid
+  void loadDetail()
+}
 
 const trendModel = computed(() => (points.value.length > 0 ? buildTrend(points.value) : null))
 const detailModel = computed(() => (detail.value ? buildZoneDetail(detail.value) : null))
@@ -88,14 +118,14 @@ const detailModel = computed(() => (detail.value ? buildZoneDetail(detail.value)
     <select
       id="hist-zone-select"
       :value="currentZone"
-      @change="appStore.selectZone(($event.target as HTMLSelectElement).value)"
+      @change="onZoneChange(($event.target as HTMLSelectElement).value)"
     >
       <option v-for="z in zones" :key="z" :value="z">区域 {{ z }}</option>
     </select>
     <label for="hist-window-select">窗口</label>
-    <select id="hist-window-select" v-model="selectedWindowId">
+    <select id="hist-window-select" :value="selectedWindowId" @change="onWindowChange(($event.target as HTMLSelectElement).value)">
       <option v-for="p in points" :key="p.windowId" :value="p.windowId">
-        {{ p.windowId }} · {{ p.windowStart.slice(0, 5) }}（{{ p.status }}）
+        {{ p.windowId }} · {{ p.windowStart.slice(11, 16) }}（{{ p.status }}）
       </option>
     </select>
     <span class="note">会话：{{ state.currentSessionId ?? '—' }}</span>

@@ -133,7 +133,7 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
       : '各区域窗口不同步，禁止跨窗口加总；请逐区域查看。',
     overlapNote:
       observed.length > 1
-        ? '区域之间存在观测范围重叠且未去重，人数之和仅表示区域人次合计。'
+        ? '各区域人数独立统计，未做跨区域去重核验；人数之和仅表示区域人次合计，非独立人员总数。'
         : null,
   }
 }

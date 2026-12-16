@@ -106,10 +106,52 @@ try {
     faultText.includes('设备故障') && faultText.includes('—（fault/no_data 不伪造）'),
   )
 
+  /* 3b. 下钻后连续操作：store 为唯一权威，旧 query 不得强制恢复旧选择 */
+  await page.waitForSelector('#zone-select')
+  await page.select('#zone-select', 'A')
+  await new Promise((r) => setTimeout(r, 400))
+  let zoneText = await page.evaluate(() => document.body.textContent ?? '')
+  report(
+    '下钻 S1/D 后切区域 A（不被旧 query 拉回）',
+    zoneText.includes('三元组：S1 / A /') && !zoneText.includes('三元组：S1 / D /'),
+  )
+  await page.select('#global-session', 'S2')
+  await new Promise((r) => setTimeout(r, 500))
+  zoneText = await page.evaluate(() => document.body.textContent ?? '')
+  report(
+    '下钻后切会话 S2（不被旧路由拉回 S1）',
+    zoneText.includes('三元组：S2 /') && !zoneText.includes('三元组：S1 /'),
+  )
+
+  /* 3c. no_data 区域 C 下钻：展示 no_data 窗口而非空态 */
+  await page.goto(`${BASE}/#/`, { waitUntil: 'networkidle0' })
+  await page.waitForSelector('#global-session')
+  await page.select('#global-session', 'S1') // 3b 末尾会话为 S2，切回 S1
+  await new Promise((r) => setTimeout(r, 500))
+  await page.waitForSelector('.zone-card')
+  const cardsC = await page.$$('.zone-card')
+  let clickedC = false
+  for (const card of cardsC) {
+    const text = await card.evaluate((el) => el.textContent ?? '')
+    if (text.includes('暂无数据')) {
+      await card.click()
+      clickedC = true
+      break
+    }
+  }
+  await new Promise((r) => setTimeout(r, 500))
+  const zoneCText = await page.evaluate(() => document.body.textContent ?? '')
+  report(
+    'no_data 区域 C 可下钻展示 no_data 窗口',
+    clickedC && zoneCText.includes('三元组：S1 / C /') && zoneCText.includes('no_window_data'),
+  )
+
   /* 4. 历史窗口选择：切 W034（真实 0）与 W035（缺失） */
   await page.goto(`${BASE}/#/history`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('#hist-window-select')
-  // 下钻后全局区域为 D：先显式选择区域 A（历史页支持区域选择）
+  // 3b 末尾会话为 S2：先切回 S1，再显式选择区域 A
+  await page.select('#global-session', 'S1')
+  await new Promise((r) => setTimeout(r, 500))
   await page.select('#hist-zone-select', 'A')
   await new Promise((r) => setTimeout(r, 500))
   await page.select('#hist-window-select', 'W034')
@@ -120,6 +162,16 @@ try {
   await new Promise((r) => setTimeout(r, 500))
   detailText = await page.evaluate(() => document.body.textContent ?? '')
   report('历史窗口 W035 缺失不填零', detailText.includes('W035') && detailText.includes('人数 —'))
+
+  /* 4b. 历史窗口快速切换（无中间等待）：最终详情与最终选择一致 */
+  await page.select('#hist-window-select', 'W034')
+  await page.select('#hist-window-select', 'W038')
+  await new Promise((r) => setTimeout(r, 500))
+  detailText = await page.evaluate(() => document.body.textContent ?? '')
+  report(
+    '历史窗口快速切换后详情一致',
+    detailText.includes('窗口详情：S1 / A / W038') && !detailText.includes('窗口详情：S1 / A / W034'),
+  )
 
   /* 5. 会话往返切换：S1→S2→S1，质量问题不串会话（按消息文本判定，code 仅存在于展开行） */
   await page.goto(`${BASE}/#/quality`, { waitUntil: 'networkidle0' })

@@ -29,28 +29,31 @@ export const fixtureProvider: DataProvider = {
     const latest = snapshots.find((s) => s.sessionId === sessionId && s.zoneId === zoneId)
     if (!latest) throw new Error(`no fixture snapshot for ${sessionId}/${zoneId}`)
     if (latest.windowId === windowId) return clone(latest)
-    // 历史窗口：仅有基础观测信息；域明细不回放，避免伪造历史候选指标
+    // 历史窗口：仅保留窗口级基础观测（人数/峰值密度，来自历史序列记录）；
+    // 面积/帧统计/域明细不回放、不回填最新窗口属性，缺失原因明确标注。
     const point = historyOf(sessionId, zoneId).find((p) => p.windowId === windowId)
     if (!point) throw new Error(`no fixture window ${sessionId}/${zoneId}/${windowId}`)
     return {
       ...clone(latest),
       windowId: point.windowId,
-      windowStart: point.generatedAt.slice(0, 19) + '+08:00',
-      windowEnd: point.generatedAt.slice(0, 19) + '+08:00',
+      windowStart: point.windowStart,
+      windowEnd: point.windowEnd,
       generatedAt: point.generatedAt,
       status: point.status,
-      statusReason: point.status === 'ok' ? null : `历史窗口状态：${point.status}（回放）`,
+      statusReason:
+        point.status === 'ok'
+          ? '历史回放：仅保留窗口级基础观测（人数/峰值密度）；面积、帧统计与域明细不回放'
+          : `历史窗口状态：${point.status}（回放）`,
       lastObservedAt: null,
       counts: {
         headcount: point.headcount,
-        areaM2: latest.counts.areaM2,
+        areaM2: null, // 不回填最新窗口面积
         framesValid: null,
         framesTotal: null,
       },
       peakDensity: point.peakDensity,
       frameCoverage: null,
-      domains: [],
-      applicableDims: [], validDims: [], scoredDims: [], criticalDims: [],
+      domains: [], // 历史域明细不可用：不回放，不冒充已完成评估的空集合
       humanReview: null,
     }
   },

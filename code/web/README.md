@@ -39,30 +39,32 @@ cd code/web/frontend
 npm ci          # 锁文件可复现
 npm run dev     # 开发预览
 npm run build   # 类型检查 + 生产构建（vue-tsc --noEmit && vite build）
-npm test        # 53 个单元/组件测试（vitest）
+npm test        # 85 个单元/组件/语义/页面级测试（vitest）
 npm run test:browser    # 浏览器级验收（puppeteer-core 驱动本机 Edge，自托管 dist）
 npm run capture:evidence # 证据截图采集（覆盖 ../evidence/）
 npm run check:offline   # 构建产物无外部 URL 引用
 ```
 
-## W1 验收记录（2026-12-15，PR #26 集中整改后）
+## W1 验收记录（2026-12-16，限定收尾整改后）
 
 环境：Node v24.21.0 / npm 11.12.1（Windows 11，本机 Edge 无头）。
 
 | 验收项 | 结果 |
 | --- | --- |
 | 锁文件 + npm ci / build / typecheck / test 可复现 | npm ci 重装后 build/typecheck/test 全部通过 |
-| 单元/组件测试 | vitest **53/53 通过** |
-| 页面级浏览器测试 | `test:browser` **25/25 通过**（六页面走查、区域下钻三元组、fault 无残留、历史真实零值/缺失、S1→S2→S1 往返、未核验证据抑制、D7 pending 无分值、键盘可达、375/390px 无横向溢出），**非本地请求拦截 0 个**，日志见 `evidence/browser-test.log` |
+| 单元/组件/语义测试 | vitest **85/85 通过**（含 fixture 语义/时间因果 20 项） |
+| 页面级流程反例（jsdom + 真实路由 + 可控延迟/失败 provider） | 下钻 S1/D 后切区域 A/切会话 S2 不被旧 query 拉回、延迟旧请求不覆盖、失败无残留、no_data 区域 C 下钻、非法 query 回退 |
+| 页面级浏览器测试 | `test:browser` **29/29 通过**（六页面走查、下钻三元组、下钻后连续操作、历史快速切换、fault 无残留、历史真实零值/缺失、S1→S2→S1 往返、未核验证据抑制、D7 pending 无分值、键盘可达、375/390px 无横向溢出），**非本地请求拦截 0 个**，日志见 `evidence/browser-test.log` |
 | 六页面可交互、控件真实可用 | 顶栏全局会话切换、区域卡下钻（带 session/zone）、区域/历史页窗口选择器、质量行展开定位均真实驱动数据加载 |
-| 异步乱序防护 | 每条数据流独立请求代次守卫（`createRequestGuard`），迟到旧响应不覆盖当前选择；含可控延迟反例测试 |
+| 异步乱序防护 | 每页统一请求代次守卫；异步返回先核验代次再写入；路由离开使旧请求失效；含可控延迟反例测试 |
 | 四态/零值/null/过期语义 | 四态卡齐全（含 fault 强制第四态）；0 与 — 区分；趋势缺失留断点；回放数据标"历史"不套实时过期 |
-| 科研语义（P0.1） | A ⊇ V ⊇ V_score 集合口径；D1 峰值密度 0–100 INMV；D3 单域双成分；D4 原始 m/s 与偏离率分列；D7 候选分值恒 null；D8 独立诊断；标定无效无物理密度；evidenceChecked=false 真正抑制提示；purpose 与 formal 许可独立 |
-| ≥2 会话 × 多区域多窗口反例 | S1（A–D 四区域四态）/ S2（A–C 三区域），多窗口历史，含故障、缺失、not_evaluable |
-| 移动端响应式 | 真实修复 390px 溢出（移除全局 overflow-x:hidden 掩盖）；桌面 1280 + 390px + 375px 截图共 10 张（`evidence/01–10`），截图由 `capture:evidence` 脚本采集 |
+| 科研语义（D4/D5/D6 合同修正） | D4 严格采用 M3 公式 100×clip((μ−v)/μ,0,1)（v=1.05、μ=1.2 → 12.5，不再额外除以 0.5）；D3 成分含参考界可手算（7/20=0.35、0.0132/0.04=0.33 → 34.0）；D5=resultant_R、D6=reverse_ratio 无量纲；A/Critical 按 main csi_applicability.py 核对（D2/D5/D7 保留适用性，D6 仅 corridor 关键）；degraded 不入 V；D8 恒 diagnostic_only |
+| 时间身份 | 全部快照满足 start ≤ 末次观测 ≤ end ≤ 生成时间；no_data/fault 不伪造末次观测；HistoryPoint 保存真实窗口起止；历史快照不回填最新窗口面积/域明细 |
+| ≥2 会话 × 多区域多窗口反例 | S1（A–D 四区域四态）/ S2（A–C 三区域），多窗口历史，含故障、缺失、not_evaluable、no_data |
+| 移动端响应式 | 真实修复 390px 溢出（移除全局 overflow-x:hidden 掩盖）；桌面 1280 + 390px + 375px 截图共 10 张（`evidence/01–10`），由 `capture:evidence` 脚本采集 |
 | 导航选中态 / 信息层级 | router-link-active 选中态；顶栏全局上下文（会话下拉 + 回放标注）；KPI 口径次级文字 |
 | 键盘可达 | 原生 select / router-link / 统一 :focus-visible 样式；浏览器测试含 Tab 走查断言 |
-| 断网构建产物 + 体积 | check:offline 通过；ECharts 改 `echarts/core` 按需引入后 dist JS **607.28 kB（gzip 210.22 kB）** |
+| 断网构建产物 + 体积 | check:offline 通过；ECharts 改 `echarts/core` 按需引入后 dist JS **609.11 kB（gzip 210.46 kB）** |
 | 不触碰公共 CI | 本 PR 不含 CI 改动 |
 
 ## 后续阶段（不在本 PR）
