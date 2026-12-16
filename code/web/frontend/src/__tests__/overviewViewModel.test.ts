@@ -123,6 +123,25 @@ describe('buildOverview KPI 口径（P0.2）', () => {
     }
   })
 
+  it('合法区域响应互换（逐请求绑定）：仅查清单无法识别，绑定后全部隔离、汇总置空', () => {
+    // s1[0]=A、s1[1]=B；输入 [B 记录, A 记录] 对应请求 [A, B]——A/B 均属合法清单
+    const swapped = buildOverview('S1', [s1[1], s1[0]], ['A', 'B', 'C', 'D'], ['A', 'B'])
+    expect(swapped.identityAnomaly).toBe(true)
+    expect(swapped.identityNote).toContain('响应与请求不符')
+    expect(swapped.zoneCards).toHaveLength(0) // A/B 记录全部隔离
+    expect(swapped.kpi.observedHeadcount.value).toBeNull()
+    expect(swapped.kpi.maxPeakDensity.value).toBeNull()
+    expect(swapped.kpi.avgFrameCoverage.value).toBeNull()
+  })
+
+  it('逐请求绑定与响应一一对应且无异常：不触发身份异常，聚合正常', () => {
+    const ok = buildOverview('S1', [s1[0], s1[1]], ['A', 'B', 'C', 'D'], ['A', 'B'])
+    expect(ok.identityAnomaly).toBe(false)
+    expect(ok.identityNote).toBeNull()
+    expect(ok.kpi.observedHeadcount.value).toBe(18 + 6)
+    expect(ok.zoneCards).toHaveLength(2)
+  })
+
   it('混窗时峰值密度与平均覆盖率也不得输出误导性数值', () => {
     const mixed = buildOverview('S1', [s1[0], { ...s1[1], windowId: 'W099' }])
     expect(mixed.kpi.observedHeadcount.value).toBeNull()

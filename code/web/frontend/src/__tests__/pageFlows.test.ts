@@ -332,3 +332,27 @@ describe('总览：返回数据身份校验（fail-closed，W1 技术债务整�
     expect(wrapper.find('.grid-kpi').text()).toContain('24')
   })
 })
+
+describe('总览：逐请求绑定身份核验（最小合并检查点）', { timeout: 20000 }, () => {
+  it('合法区域 A/B 响应互换：绑定核验识别，汇总置空、其余合法卡片保留', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async latestSnapshot(sessionId: string, zoneId: string) {
+        // 响应互换：请求 A 返回 B 的快照，请求 B 返回 A 的快照（均属合法清单）
+        const target = zoneId === 'A' ? 'B' : zoneId === 'B' ? 'A' : zoneId
+        return fixtureProvider.latestSnapshot(sessionId, target)
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('响应与请求不符')
+    expect(wrapper.text()).toContain('同窗汇总 KPI 已置空')
+    // A/B 记录全部隔离：卡片仅余合法 C/D，伪造互换值不展示
+    expect(wrapper.findAll('.zone-card')).toHaveLength(2)
+    const cardText = wrapper.findAll('.zone-card').map((c) => c.text()).join('')
+    expect(cardText).not.toContain('区域 A')
+    expect(cardText).not.toContain('区域 B')
+    // 三个同窗汇总 KPI 恒 null，不输出 18+6 等误导值
+    expect(wrapper.find('.grid-kpi').text()).not.toContain('24')
+  })
+})

@@ -69,7 +69,8 @@ watch(() => state.currentSessionId, load, { immediate: true })
 
 const model = computed(() =>
   state.currentSessionId && snapshots.value.length > 0
-    ? buildOverview(state.currentSessionId, snapshots.value, zoneIds.value)
+    ? // 逐请求绑定：zoneIds 既是合法清单也是按位置的请求清单（请求 A 必须返回 A）
+      buildOverview(state.currentSessionId, snapshots.value, zoneIds.value, zoneIds.value)
     : null,
 )
 

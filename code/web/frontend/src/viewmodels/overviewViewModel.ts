@@ -87,6 +87,9 @@ function sameSyncWindow(sessionId: string, snapshots: ZoneWindowSnapshot[]): boo
 
 /**
  * 数据身份校验（fail-closed 保守合同）：
+ * - 逐请求绑定（requestZones 与 snapshots 按位置对应）：第 i 条响应必须
+ *   与该次请求的 sessionId、zoneId 完全一致，防止合法区域间响应互换
+ *   （A/B 均属于合法清单时仅查清单无法识别互换）；
  * - 错误会话记录：剔除；
  * - 同会话但不在合法区域清单（legalZones）：拒绝；
  * - 同区域重复冲突：该区域全部记录隔离（不采用保留首项的任意选择，
@@ -103,30 +106,39 @@ export function verifyIdentity(
   sessionId: string,
   snapshots: ZoneWindowSnapshot[],
   legalZones?: string[],
+  requestZones?: string[],
 ): IdentityVerdict {
   const seen = new Set<string>()
   const conflictZones = new Set<string>()
   const wrongSession: string[] = []
   const wrongZone: string[] = []
+  const mismatched: string[] = []
   const valid: ZoneWindowSnapshot[] = []
-  for (const s of snapshots) {
+  // 逐请求绑定仅在清单与响应一一对应时生效
+  const hasBinding = requestZones != null && requestZones.length === snapshots.length
+  snapshots.forEach((s, i) => {
+    if (hasBinding && (s.sessionId !== sessionId || s.zoneId !== requestZones[i])) {
+      mismatched.push(`${s.sessionId}/${s.zoneId}（请求 ${sessionId}/${requestZones[i]}）`)
+      return
+    }
     if (s.sessionId !== sessionId) {
       wrongSession.push(`${s.sessionId}/${s.zoneId}`)
-      continue
+      return
     }
     if (legalZones && !legalZones.includes(s.zoneId)) {
       wrongZone.push(`${s.sessionId}/${s.zoneId}`)
-      continue
+      return
     }
     if (seen.has(s.zoneId)) {
       conflictZones.add(s.zoneId) // 冲突区域全部记录隔离
-      continue
+      return
     }
     seen.add(s.zoneId)
     valid.push(s)
-  }
+  })
   const legal = valid.filter((s) => !conflictZones.has(s.zoneId))
   const parts: string[] = []
+  if (mismatched.length > 0) parts.push(`已隔离响应与请求不符的记录：${mismatched.join('、')}`)
   if (wrongSession.length > 0) parts.push(`已剔除错误会话记录：${wrongSession.join('、')}`)
   if (wrongZone.length > 0) parts.push(`已拒绝同会话错误区域：${wrongZone.join('、')}`)
   if (conflictZones.size > 0) parts.push(`已隔离同区域冲突记录：${[...conflictZones].join('、')}`)
@@ -144,9 +156,10 @@ export function buildOverview(
   sessionId: string,
   snapshots: ZoneWindowSnapshot[],
   legalZones?: string[],
+  requestZones?: string[],
 ): OverviewModel {
-  // 数据身份校验：fail-closed，异常时汇总置空，防止污染（含输入顺序交换反例）
-  const verdict = verifyIdentity(sessionId, snapshots, legalZones)
+  // 数据身份校验：fail-closed，异常时汇总置空，防止污染（含互换/输入顺序交换反例）
+  const verdict = verifyIdentity(sessionId, snapshots, legalZones, requestZones)
   snapshots = verdict.legal
   const zoneCards = snapshots.map(buildZoneCard)
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
