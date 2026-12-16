@@ -5,7 +5,7 @@
  * - 区域卡点击下钻对应会话+区域（query 传参）；请求代次守卫防迟到覆盖；
  * - 加载 / 空 / 错误三态分明，失败不残留旧数据。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import KpiCard from '../components/KpiCard.vue'
 import StatusBadge from '../components/StatusBadge.vue'
 import TrendChart from '../components/TrendChart.vue'
@@ -62,18 +62,32 @@ const model = computed(() =>
 )
 
 const trendModel = ref<ReturnType<typeof buildTrend> | null>(null)
+/** 趋势请求失败：可见提示，不摧毁已加载的总览数据 */
+const trendError = ref<string | null>(null)
 watch(
   () => [state.currentSessionId, snapshots.value[0]?.zoneId] as const,
   async ([sid, zid]) => {
     const gen = trendGuard.begin()
     trendModel.value = null // 先清空
+    trendError.value = null
     if (!sid || !zid) return
-    const points = await appStore.provider.history(sid, zid)
-    if (trendGuard.isStale(gen)) return
-    trendModel.value = points.length > 0 ? buildTrend(points) : null
+    try {
+      const points = await appStore.provider.history(sid, zid)
+      if (trendGuard.isStale(gen)) return
+      trendModel.value = points.length > 0 ? buildTrend(points) : null
+    } catch (e) {
+      if (trendGuard.isStale(gen)) return
+      trendError.value = e instanceof Error ? e.message : String(e)
+    }
   },
   { immediate: true },
 )
+
+/** 路由离开：使未完成的旧请求（总览 + 趋势两流）失效，禁止写入已卸载页面 */
+onBeforeUnmount(() => {
+  guard.begin()
+  trendGuard.begin()
+})
 
 function zoneQualityIssues(zoneId: string) {
   return quality.value?.issues.filter((i) => i.zoneId === zoneId) ?? []
@@ -119,6 +133,7 @@ function zoneQualityIssues(zoneId: string) {
     </div>
 
     <p class="note" style="margin: 10px 0 4px">{{ model.syncNote }}</p>
+    <p v-if="model.identityNote" class="hint-warn" style="margin: 0 0 4px" role="note">{{ model.identityNote }}</p>
     <p v-if="model.overlapNote" class="note" style="margin: 0 0 16px">⚠ {{ model.overlapNote }}</p>
 
     <div class="grid grid-zones" style="margin-bottom: 16px">
@@ -154,6 +169,12 @@ function zoneQualityIssues(zoneId: string) {
     <div class="grid grid-2">
       <div class="card" v-if="trendModel">
         <TrendChart :trend="trendModel" :title="`人数历史趋势（区域 ${trendModel.zoneId} · 断点不填零）`" />
+      </div>
+      <div class="card" v-else-if="trendError">
+        <div class="card-title">人数历史趋势</div>
+        <div class="empty-state" role="alert">
+          趋势加载失败：{{ trendError }}（仅趋势区受影响，总览数据不受影响）
+        </div>
       </div>
       <div class="card" v-else>
         <div class="card-title">人数历史趋势</div>

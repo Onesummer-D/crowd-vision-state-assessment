@@ -63,6 +63,26 @@ describe('域口径（P0.1）', () => {
     expect(d8.inA).toBe(false)
   })
 
+  it('历史评分资格为不可用占位（null，未知），区别于真实空集合 0', () => {
+    const historical = buildZoneDetail({
+      ...zoneA,
+      historicalReplay: true,
+      validDims: [],
+      scoredDims: [],
+      domains: [],
+    })
+    expect(historical.validCount).toBeNull()
+    expect(historical.scoredCount).toBeNull()
+    expect(historical.setInfo).toContain('历史不回放，未知')
+    expect(historical.setInfo).not.toContain('|V| = 0')
+    // 真实空集合（当前窗口标定无效，V 确实为空）仍如实显示 0
+    const detailB = buildZoneDetail(zoneB)
+    expect(detailB.validCount).toBe(0)
+    expect(detailB.scoredCount).toBe(0)
+    expect(detailB.setInfo).toContain('|V| = 0')
+    expect(detailB.setInfo).toContain('满足 V_score ⊆ V ⊆ A')
+  })
+
   it('关键域为具体域编号', () => {
     expect(detailA.criticalDims.every((d) => /^D\d/.test(d))).toBe(true)
   })

@@ -38,6 +38,8 @@ export interface OverviewModel {
   syncNote: string
   /** 区域未去重声明 */
   overlapNote: string | null
+  /** 数据身份校验：被剔除的错误会话/重复区域说明（null = 全部合法） */
+  identityNote: string | null
 }
 
 export const STATUS_LABEL: Record<ZoneWindowSnapshot['status'], string> = {
@@ -82,6 +84,18 @@ function sameSyncWindow(sessionId: string, snapshots: ZoneWindowSnapshot[]): boo
 }
 
 export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]): OverviewModel {
+  // 数据身份校验：剔除请求会话不符与区域重复的数据，防止污染卡片与汇总 KPI
+  // （真实接口接入前严格校验返回数据身份；被剔除项在 identityNote 可见）
+  const seen = new Set<string>()
+  const dropped: string[] = []
+  snapshots = snapshots.filter((s) => {
+    if (s.sessionId !== sessionId || seen.has(s.zoneId)) {
+      dropped.push(`${s.sessionId}/${s.zoneId}`)
+      return false
+    }
+    seen.add(s.zoneId)
+    return true
+  })
   const zoneCards = snapshots.map(buildZoneCard)
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
   const uncovered = snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId)
@@ -140,6 +154,10 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
     overlapNote:
       observed.length > 1
         ? '各区域人数独立统计，未做跨区域去重核验；人数之和仅表示区域人次合计，非独立人员总数。'
+        : null,
+    identityNote:
+      dropped.length > 0
+        ? `已剔除身份不符或重复的区域数据：${dropped.join('、')}（真实接口接入前严格校验返回数据身份）`
         : null,
   }
 }
