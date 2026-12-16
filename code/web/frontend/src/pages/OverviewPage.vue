@@ -19,7 +19,10 @@ const state = appStore.state
 const guard = appStore.createRequestGuard()
 const trendGuard = appStore.createRequestGuard()
 const snapshots = ref<ZoneWindowSnapshot[]>([])
+const zoneIds = ref<string[]>([]) // 请求返回的合法区域清单（身份校验依据）
 const quality = ref<{ issues: { zoneId: string; severity: string; code: string; message: string }[] } | null>(null)
+/** 质量报告身份核验失败：局部提示，不写入质量摘要 */
+const qualityIdentityError = ref<string | null>(null)
 const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
 
@@ -27,7 +30,9 @@ async function load() {
   // 先清空 + 提升代次：迟到响应不得覆盖新会话数据（P0.3 反例）
   const gen = guard.begin()
   snapshots.value = []
+  zoneIds.value = []
   quality.value = null
+  qualityIdentityError.value = null
   loadError.value = null
   loadState.value = 'loading'
   const sid = state.currentSessionId
@@ -39,15 +44,22 @@ async function load() {
     const zones = await appStore.provider.listZones(sid)
     const snaps = await Promise.all(zones.map((z) => appStore.provider.latestSnapshot(sid, z)))
     if (guard.isStale(gen)) return // 丢弃迟到响应
+    zoneIds.value = zones
     snapshots.value = snaps
     // 先暂存异步质量结果，核验请求代次与身份后再写入页面状态（防迟到覆盖）
     const q = await appStore.provider.qualityReport(sid)
     if (guard.isStale(gen)) return
-    quality.value = q
+    if (q.sessionId !== sid) {
+      // 身份核验失败：拒绝写入，局部提示
+      qualityIdentityError.value = `质量报告身份不符：请求会话 ${sid}，返回 ${q.sessionId}；已拒绝展示`
+    } else {
+      quality.value = q
+    }
     loadState.value = snapshots.value.length > 0 ? 'ready' : 'empty'
   } catch (e) {
     if (guard.isStale(gen)) return
     snapshots.value = [] // 失败不残留
+    zoneIds.value = []
     loadError.value = e instanceof Error ? e.message : String(e)
     loadState.value = 'error'
   }
@@ -57,15 +69,16 @@ watch(() => state.currentSessionId, load, { immediate: true })
 
 const model = computed(() =>
   state.currentSessionId && snapshots.value.length > 0
-    ? buildOverview(state.currentSessionId, snapshots.value)
+    ? buildOverview(state.currentSessionId, snapshots.value, zoneIds.value)
     : null,
 )
 
 const trendModel = ref<ReturnType<typeof buildTrend> | null>(null)
-/** 趋势请求失败：可见提示，不摧毁已加载的总览数据 */
+/** 趋势请求失败/身份不符：可见提示，不摧毁已加载的总览数据 */
 const trendError = ref<string | null>(null)
+// 趋势区域来自已核验合法卡片（model.zoneCards），禁止用未过滤的 snapshots[0]
 watch(
-  () => [state.currentSessionId, snapshots.value[0]?.zoneId] as const,
+  () => [state.currentSessionId, model.value?.zoneCards[0]?.zoneId ?? null] as const,
   async ([sid, zid]) => {
     const gen = trendGuard.begin()
     trendModel.value = null // 先清空
@@ -74,6 +87,11 @@ watch(
     try {
       const points = await appStore.provider.history(sid, zid)
       if (trendGuard.isStale(gen)) return
+      // 历史返回身份不符：拒绝展示并局部提示
+      if (points.some((p) => p.sessionId !== sid || p.zoneId !== zid)) {
+        trendError.value = `历史返回身份不符（请求 ${sid}/${zid}），已拒绝展示`
+        return
+      }
       trendModel.value = points.length > 0 ? buildTrend(points) : null
     } catch (e) {
       if (trendGuard.isStale(gen)) return
@@ -182,6 +200,9 @@ function zoneQualityIssues(zoneId: string) {
       </div>
       <div class="card">
         <div class="card-title">数据质量摘要</div>
+        <div v-if="qualityIdentityError" class="empty-state" role="alert" style="margin: 8px 0">
+          {{ qualityIdentityError }}
+        </div>
         <template v-if="quality && quality.issues.length > 0">
           <p v-for="i in quality.issues" :key="i.code + i.zoneId" style="margin: 6px 0; font-size: 13px">
             <span
@@ -193,7 +214,7 @@ function zoneQualityIssues(zoneId: string) {
             {{ i.message }}
           </p>
         </template>
-        <p v-else class="note">本窗口无质量问题记录。</p>
+        <p v-else-if="quality" class="note">本窗口无质量问题记录。</p>
         <p style="margin: 12px 0 0">
           <router-link to="/quality">查看质量诊断 ›</router-link>
         </p>

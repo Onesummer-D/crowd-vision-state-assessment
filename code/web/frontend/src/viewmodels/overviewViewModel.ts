@@ -38,8 +38,10 @@ export interface OverviewModel {
   syncNote: string
   /** 区域未去重声明 */
   overlapNote: string | null
-  /** 数据身份校验：被剔除的错误会话/重复区域说明（null = 全部合法） */
+  /** 数据身份异常说明（null = 全部合法） */
   identityNote: string | null
+  /** 存在身份异常（错误会话/错误区域/重复冲突）时三个同窗汇总 KPI 一律置空 */
+  identityAnomaly: boolean
 }
 
 export const STATUS_LABEL: Record<ZoneWindowSnapshot['status'], string> = {
@@ -83,26 +85,77 @@ function sameSyncWindow(sessionId: string, snapshots: ZoneWindowSnapshot[]): boo
   )
 }
 
-export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]): OverviewModel {
-  // 数据身份校验：剔除请求会话不符与区域重复的数据，防止污染卡片与汇总 KPI
-  // （真实接口接入前严格校验返回数据身份；被剔除项在 identityNote 可见）
+/**
+ * 数据身份校验（fail-closed 保守合同）：
+ * - 错误会话记录：剔除；
+ * - 同会话但不在合法区域清单（legalZones）：拒绝；
+ * - 同区域重复冲突：该区域全部记录隔离（不采用保留首项的任意选择，
+ *   交换输入顺序不得改变结果）；
+ * - 存在任一身份异常：三个同窗汇总 KPI 一律置空；其他合法区域仍可单独查看。
+ */
+export interface IdentityVerdict {
+  legal: ZoneWindowSnapshot[]
+  anomaly: boolean
+  note: string | null
+}
+
+export function verifyIdentity(
+  sessionId: string,
+  snapshots: ZoneWindowSnapshot[],
+  legalZones?: string[],
+): IdentityVerdict {
   const seen = new Set<string>()
-  const dropped: string[] = []
-  snapshots = snapshots.filter((s) => {
-    if (s.sessionId !== sessionId || seen.has(s.zoneId)) {
-      dropped.push(`${s.sessionId}/${s.zoneId}`)
-      return false
+  const conflictZones = new Set<string>()
+  const wrongSession: string[] = []
+  const wrongZone: string[] = []
+  const valid: ZoneWindowSnapshot[] = []
+  for (const s of snapshots) {
+    if (s.sessionId !== sessionId) {
+      wrongSession.push(`${s.sessionId}/${s.zoneId}`)
+      continue
+    }
+    if (legalZones && !legalZones.includes(s.zoneId)) {
+      wrongZone.push(`${s.sessionId}/${s.zoneId}`)
+      continue
+    }
+    if (seen.has(s.zoneId)) {
+      conflictZones.add(s.zoneId) // 冲突区域全部记录隔离
+      continue
     }
     seen.add(s.zoneId)
-    return true
-  })
+    valid.push(s)
+  }
+  const legal = valid.filter((s) => !conflictZones.has(s.zoneId))
+  const parts: string[] = []
+  if (wrongSession.length > 0) parts.push(`已剔除错误会话记录：${wrongSession.join('、')}`)
+  if (wrongZone.length > 0) parts.push(`已拒绝同会话错误区域：${wrongZone.join('、')}`)
+  if (conflictZones.size > 0) parts.push(`已隔离同区域冲突记录：${[...conflictZones].join('、')}`)
+  const anomaly = parts.length > 0
+  return {
+    legal,
+    anomaly,
+    note: anomaly
+      ? `${parts.join('；')}。存在数据身份异常，同窗汇总 KPI 已置空；合法区域仍可单独查看`
+      : null,
+  }
+}
+
+export function buildOverview(
+  sessionId: string,
+  snapshots: ZoneWindowSnapshot[],
+  legalZones?: string[],
+): OverviewModel {
+  // 数据身份校验：fail-closed，异常时汇总置空，防止污染（含输入顺序交换反例）
+  const verdict = verifyIdentity(sessionId, snapshots, legalZones)
+  snapshots = verdict.legal
   const zoneCards = snapshots.map(buildZoneCard)
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
   const uncovered = snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId)
-  const synced = sameSyncWindow(sessionId, snapshots)
+  // 保守聚合合同：存在身份异常时强制置空，即使剩余数据窗口同步
+  const synced = !verdict.anomaly && sameSyncWindow(sessionId, snapshots)
   const windowId = synced ? snapshots[0].windowId : null
 
-  // 同窗汇总 KPI：仅在同步窗口下计算；混窗 / 错误会话 / 重复区域一律置空，避免误导
+  // 同窗汇总 KPI：仅在同步窗口且身份核验通过时计算；异常/混窗一律置空
   const observedHeadcount =
     synced && observed.length > 0
       ? observed.reduce((acc, s) => acc + (s.counts.headcount ?? 0), 0)
@@ -133,11 +186,11 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
     kpi: {
       observedHeadcount: {
         value: observedHeadcount,
-        caliber: `${base} · 已观测 ${observed.length}/${total} 区域求和（仅同步窗口）· 区域未去重，非独立人员总数`,
+        caliber: `${base} · 已观测 ${observed.length}/${total} 区域求和（仅同步窗口且身份核验通过）· 区域未去重，非独立人员总数`,
       },
       maxPeakDensity: {
         value: maxPeakDensity,
-        caliber: `${base} · ${validZones}/${total} 区域有可靠密度值，取最大值（非平均，仅同步窗口）`,
+        caliber: `${base} · ${validZones}/${total} 区域有可靠密度值，取最大值（非平均，仅同步窗口且身份核验通过）`,
       },
       csi: {
         value: null,
@@ -145,7 +198,7 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
       },
       avgFrameCoverage: {
         value: avgFrameCoverage,
-        caliber: `${base} · ${coverageZones}/${total} 区域有覆盖统计，算术平均（仅同步窗口）`,
+        caliber: `${base} · ${coverageZones}/${total} 区域有覆盖统计，算术平均（仅同步窗口且身份核验通过）`,
       },
     },
     syncNote: synced
@@ -155,9 +208,7 @@ export function buildOverview(sessionId: string, snapshots: ZoneWindowSnapshot[]
       observed.length > 1
         ? '各区域人数独立统计，未做跨区域去重核验；人数之和仅表示区域人次合计，非独立人员总数。'
         : null,
-    identityNote:
-      dropped.length > 0
-        ? `已剔除身份不符或重复的区域数据：${dropped.join('、')}（真实接口接入前严格校验返回数据身份）`
-        : null,
+    identityNote: verdict.note,
+    identityAnomaly: verdict.anomaly,
   }
 }
