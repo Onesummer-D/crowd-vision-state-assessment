@@ -156,20 +156,35 @@ describe('历史回溯：窗口快速切换与 no_data 下钻', { timeout: 20000
 })
 
 describe('总览：异步质量结果先核验代次再写入（限定收尾 C）', { timeout: 20000 }, () => {
-  it('S1 质量响应迟于 S2，最终质量摘要为 S2 内容', async () => {
+  it('S1 质量响应严格迟于 S2（门控保证逆序），不得覆盖 S2', async () => {
+    // 可控门控：S1 质量报告卡在门后，先放 S2 落地再释放 S1，保证响应逆序到达
+    let releaseS1!: () => void
+    let s1Waiting = false
+    const gateS1 = new Promise<void>((resolve) => {
+      releaseS1 = resolve
+    })
     swapProvider({
       ...fixtureProvider,
       async qualityReport(sessionId: string) {
-        await sleep(60) // 真正可控的乱序：S1 质量报告在途时切换会话
+        if (sessionId === 'S1') {
+          s1Waiting = true // 确认 S1 已进入等待
+          await gateS1
+        }
         return fixtureProvider.qualityReport(sessionId)
       },
     })
     const { wrapper } = await mountAt('/')
-    // S1 快照已到、质量报告仍在途时切换会话
+    // S1 快照已到、质量报告卡在门后；切换会话
     await appStore.selectSession('S2')
-    await sleep(150)
     await flushPromises()
-    // S2 质量内容（C 无数据）生效；S1 特有的 D 区故障消息不得出现
+    // 释放前确认：S1 确实在等待，且 S2 已成功落地（S2 质量内容可见）
+    expect(s1Waiting).toBe(true)
+    expect(wrapper.text()).toContain('区域 C 本窗口无数据')
+    expect(wrapper.text()).not.toContain('边缘节点心跳丢失')
+    releaseS1() // S1 迟到响应随后到达，必须被代次守卫丢弃
+    await sleep(30)
+    await flushPromises()
+    // S2 内容保持；S1 特有的 D 区故障消息不得出现
     expect(wrapper.text()).toContain('区域 C 本窗口无数据')
     expect(wrapper.text()).not.toContain('边缘节点心跳丢失')
     // 同窗汇总 KPI 为 S2 口径（9+3=12），不是 S1 的 24
@@ -201,7 +216,7 @@ describe('区域详情：冷启动深链接（限定收尾 C）', { timeout: 200
 })
 
 describe('区域详情：历史评分资格不回放（限定收尾 A）', { timeout: 20000 }, () => {
-  it('历史无数据窗口 W034/W035 不继承最新窗口 V/V_score', async () => {
+  it('历史无数据窗口 W034/W035 不继承最新窗口 V/V_score，且显示不可用占位（区别于 0）', async () => {
     const { wrapper } = await mountAt('/zone?session=S1&zone=A')
     await flushPromises()
     // 最新窗口：资格完整（|V| = 3）
@@ -210,16 +225,16 @@ describe('区域详情：历史评分资格不回放（限定收尾 A）', { tim
       await wrapper.find('#window-select').setValue(wid)
       await flushPromises()
       expect(wrapper.text()).toContain('历史回放 · 域明细不回放')
-      expect(wrapper.text()).toContain('|V| = 0')
-      expect(wrapper.text()).toContain('|V_score| = 0')
+      // 未知占位：不得显示为 0，也不得继承最新窗口的 |V| = 3
+      expect(wrapper.text()).toContain('|V| = —（历史不回放，未知）')
+      expect(wrapper.text()).toContain('|V_score| = —（历史不回放，未知）')
       expect(wrapper.text()).toContain('评分资格不可用')
       expect(wrapper.text()).not.toContain('|V| = 3')
     }
   })
 })
 
-describe('历史回溯：详情失败局部化并可恢复（限定收尾 C）', { timeout: 20000 }, () => {
-  it('详情请求失败仅作用于详情区，历史趋势保留，重选窗口恢复正常', async () => {
+describe('历史回溯：详情失败局部化并可恢复（限定收尾 C）', { timeout: 20000 }, () => {  it('详情请求失败仅作用于详情区，历史趋势保留，重选窗口恢复正常', async () => {
     swapProvider({
       ...fixtureProvider,
       async snapshotByWindow(sessionId: string, zoneId: string, windowId: string) {
@@ -241,5 +256,103 @@ describe('历史回溯：详情失败局部化并可恢复（限定收尾 C）',
     await flushPromises()
     expect(wrapper.text()).toContain('窗口详情：S1 / A / W038')
     expect(wrapper.text()).not.toContain('detail boom')
+  })
+})
+
+describe('总览：趋势请求失败局部提示（W1 技术债务）', { timeout: 20000 }, () => {
+  it('趋势加载失败可见且不摧毁总览数据', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async history() {
+        throw new Error('trend down（合成故障注入）')
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('趋势加载失败')
+    expect(wrapper.text()).toContain('trend down')
+    // 总览 KPI 与区域卡不受影响（S1 人数 24）
+    expect(wrapper.find('.grid-kpi').text()).toContain('24')
+    expect(wrapper.findAll('.zone-card').length).toBeGreaterThan(0)
+  })
+})
+
+describe('总览：返回数据身份校验（fail-closed，W1 技术债务整改）', { timeout: 20000 }, () => {
+  it('同会话错误区域混入（返回快照区域标签与请求不符）：剔除、身份声明可见、汇总置空', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async latestSnapshot(sessionId: string, zoneId: string) {
+        if (zoneId === 'A') {
+          const base = await fixtureProvider.latestSnapshot(sessionId, 'A')
+          // 请求 A 但返回标签错位的 X 记录（同会话错误区域混入）
+          return { ...base, zoneId: 'X', counts: { ...base.counts, headcount: 999 } }
+        }
+        return fixtureProvider.latestSnapshot(sessionId, zoneId)
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('S1/X') // 身份异常说明可见
+    expect(wrapper.text()).toContain('同窗汇总 KPI 已置空')
+    // 伪造人数不出现在任何卡片或 KPI；合法区域卡片仍可查看（A 无合法记录，剩 B/C/D）
+    expect(wrapper.text()).not.toContain('999')
+    expect(wrapper.findAll('.zone-card').length).toBe(3)
+    expect(wrapper.find('.grid-kpi').text()).not.toContain('999')
+  })
+
+  it('质量报告返回身份不符：拒绝写入，局部提示可见', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async qualityReport(sessionId: string) {
+        const report = await fixtureProvider.qualityReport(sessionId)
+        return { ...report, sessionId: 'SX' } // 伪造身份
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('质量报告身份不符')
+    expect(wrapper.text()).toContain('已拒绝展示')
+    // 伪造会话的质量问题条目不得出现（区域卡 statusReason 属合法快照，不在此列）
+    expect(wrapper.text()).not.toContain('区域 D 边缘节点心跳丢失')
+  })
+
+  it('历史趋势返回身份不符：拒绝展示并局部提示', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async history(sessionId: string, zoneId: string) {
+        const points = await fixtureProvider.history(sessionId, zoneId)
+        return points.map((p) => ({ ...p, zoneId: 'ZZ' })) // 伪造身份
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('历史返回身份不符')
+    expect(wrapper.text()).toContain('已拒绝展示')
+    // 总览数据不受影响
+    expect(wrapper.find('.grid-kpi').text()).toContain('24')
+  })
+})
+
+describe('总览：逐请求绑定身份核验（最小合并检查点）', { timeout: 20000 }, () => {
+  it('合法区域 A/B 响应互换：绑定核验识别，汇总置空、其余合法卡片保留', async () => {
+    swapProvider({
+      ...fixtureProvider,
+      async latestSnapshot(sessionId: string, zoneId: string) {
+        // 响应互换：请求 A 返回 B 的快照，请求 B 返回 A 的快照（均属合法清单）
+        const target = zoneId === 'A' ? 'B' : zoneId === 'B' ? 'A' : zoneId
+        return fixtureProvider.latestSnapshot(sessionId, target)
+      },
+    })
+    const { wrapper } = await mountAt('/')
+    await flushPromises()
+    expect(wrapper.text()).toContain('响应与请求不符')
+    expect(wrapper.text()).toContain('同窗汇总 KPI 已置空')
+    // A/B 记录全部隔离：卡片仅余合法 C/D，伪造互换值不展示
+    expect(wrapper.findAll('.zone-card')).toHaveLength(2)
+    const cardText = wrapper.findAll('.zone-card').map((c) => c.text()).join('')
+    expect(cardText).not.toContain('区域 A')
+    expect(cardText).not.toContain('区域 B')
+    // 三个同窗汇总 KPI 恒 null，不输出 18+6 等误导值
+    expect(wrapper.find('.grid-kpi').text()).not.toContain('24')
   })
 })

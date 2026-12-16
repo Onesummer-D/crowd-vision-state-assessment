@@ -45,6 +45,9 @@ export interface ZoneDetailModel {
   lastObservedAt: string | null
   domains: DomainRowModel[]
   setInfo: string
+  /** |V| / |V_score|：null = 不可用/未知（历史不回放），与真实空集合（0）区分 */
+  validCount: number | null
+  scoredCount: number | null
   setViolations: string[]
   criticalDims: string[]
   /** 人工核查：仅 evidenceChecked=true 展示；false 输出抑制说明（不展示提示本体） */
@@ -90,6 +93,11 @@ export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
       ? '人工核查提示已抑制：无已核验证据，不得由候选分数或设备/标定质量问题自行产生人群异常提示。'
       : null
   const historical = s.historicalReplay ?? (s.domains.length === 0 && s.status === 'ok')
+  // 历史不回放：V/V_score 为未知（不可用占位），禁止显示为 0（0 仅表达真实空集合）
+  const setInfo = historical
+    ? `|A| = ${A.size}（适用域，区域静态配置） · |V| = —（历史不回放，未知） · |V_score| = —（历史不回放，未知）` +
+      ' · A/Critical 为区域静态配置；V/V_score 历史不回放，评分资格不可用（未知区别于真实空集合 0）'
+    : `|A| = ${A.size}（适用域） · |V| = ${V.size}（M4 门控有效域） · |V_score| = ${VS.size}（归一化最终有效域） · 满足 V_score ⊆ V ⊆ A`
   return {
     triple: `${s.sessionId} / ${s.zoneId} / ${s.windowId}`,
     windowRange: `${s.windowStart.slice(11, 19)}–${s.windowEnd.slice(11, 19)}`,
@@ -104,9 +112,9 @@ export function buildZoneDetail(s: ZoneWindowSnapshot): ZoneDetailModel {
     generatedAt: s.generatedAt,
     lastObservedAt: s.lastObservedAt,
     domains,
-    setInfo:
-      `|A| = ${A.size}（适用域） · |V| = ${V.size}（M4 门控有效域） · |V_score| = ${VS.size}（归一化最终有效域） · 满足 V_score ⊆ V ⊆ A` +
-      (historical ? ' · A/Critical 为区域静态配置；V/V_score 历史不回放，评分资格不可用' : ''),
+    setInfo,
+    validCount: historical ? null : V.size,
+    scoredCount: historical ? null : VS.size,
     setViolations: violations,
     criticalDims: s.criticalDims,
     humanReview: s.humanReview?.evidenceChecked ? s.humanReview : null,

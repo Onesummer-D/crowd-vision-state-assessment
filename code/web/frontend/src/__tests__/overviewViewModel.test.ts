@@ -66,9 +66,13 @@ describe('buildOverview KPI 口径（P0.2）', () => {
     expect(mixed.syncNote).toContain('禁止')
   })
 
-  it('跨会话快照混入不被视为同步窗口', () => {
+  it('跨会话快照混入被剔除：汇总 KPI 置空（保守合同），身份声明可见', () => {
     const mixed = buildOverview('S1', [s1[0], s2[0]])
     expect(mixed.kpi.observedHeadcount.value).toBeNull()
+    expect(mixed.kpi.maxPeakDensity.value).toBeNull()
+    expect(mixed.kpi.avgFrameCoverage.value).toBeNull()
+    expect(mixed.identityNote).toContain(`S2/${s2[0].zoneId}`)
+    expect(mixed.identityAnomaly).toBe(true)
   })
 
   it('错误会话（请求 S1、快照全为 S2）：全部同窗汇总 KPI 置空', () => {
@@ -76,14 +80,66 @@ describe('buildOverview KPI 口径（P0.2）', () => {
     expect(wrong.kpi.observedHeadcount.value).toBeNull()
     expect(wrong.kpi.maxPeakDensity.value).toBeNull()
     expect(wrong.kpi.avgFrameCoverage.value).toBeNull()
+    expect(wrong.identityAnomaly).toBe(true)
     expect(wrong.syncNote).toContain('禁止')
   })
 
-  it('重复区域（区域唯一性破坏）：全部同窗汇总 KPI 置空', () => {
-    const dup = buildOverview('S1', [s1[0], { ...s1[0] }])
-    expect(dup.kpi.observedHeadcount.value).toBeNull()
-    expect(dup.kpi.maxPeakDensity.value).toBeNull()
-    expect(dup.kpi.avgFrameCoverage.value).toBeNull()
+  it('错误会话记录剔除：合法区域卡片仍可单独查看，但汇总 KPI 置空（保守合同）', () => {
+    const wrong = buildOverview('S1', [...s1, s2[0]])
+    expect(wrong.identityNote).toContain(`${s2[0].sessionId}/${s2[0].zoneId}`)
+    // S2/A 被剔除，S1 合法区域卡片保留
+    expect(wrong.zoneCards).toHaveLength(s1.length)
+    expect(wrong.zoneCards.find((c) => c.zoneId === 'A')?.headcount).toBe(s1[0].counts.headcount)
+    // 存在身份异常：即使其余数据同步，三个汇总 KPI 一律置空
+    expect(wrong.kpi.observedHeadcount.value).toBeNull()
+    expect(wrong.kpi.maxPeakDensity.value).toBeNull()
+    expect(wrong.kpi.avgFrameCoverage.value).toBeNull()
+  })
+
+  it('同会话错误区域（legalZones 清单外）被拒绝：卡片剔除、汇总置空', () => {
+    const wrong = buildOverview('S1', [...s1, { ...s1[0], zoneId: 'X' }], ['A', 'B', 'C', 'D'])
+    expect(wrong.identityNote).toContain('S1/X')
+    expect(wrong.zoneCards.some((c) => c.zoneId === 'X')).toBe(false)
+    expect(wrong.kpi.observedHeadcount.value).toBeNull()
+    expect(wrong.identityAnomaly).toBe(true)
+  })
+
+  it('重复区域冲突：全部记录隔离（不保留首项），且输入顺序交换结果一致', () => {
+    const forged = { ...s1[0], counts: { ...s1[0].counts, headcount: 999 } }
+    for (const input of [
+      [s1[0], forged, ...s1.slice(1)],
+      [forged, s1[0], ...s1.slice(1)],
+    ]) {
+      const dup = buildOverview('S1', input)
+      // 冲突区域 A 全部记录隔离：无区域 A 卡片，其余合法区域保留
+      expect(dup.zoneCards.some((c) => c.zoneId === 'A')).toBe(false)
+      expect(dup.zoneCards).toHaveLength(s1.length - 1)
+      // 三个汇总 KPI 置空，顺序交换不得改变结论
+      expect(dup.kpi.observedHeadcount.value).toBeNull()
+      expect(dup.kpi.maxPeakDensity.value).toBeNull()
+      expect(dup.kpi.avgFrameCoverage.value).toBeNull()
+      expect(dup.identityAnomaly).toBe(true)
+      expect(dup.identityNote).toContain('冲突')
+    }
+  })
+
+  it('合法区域响应互换（逐请求绑定）：仅查清单无法识别，绑定后全部隔离、汇总置空', () => {
+    // s1[0]=A、s1[1]=B；输入 [B 记录, A 记录] 对应请求 [A, B]——A/B 均属合法清单
+    const swapped = buildOverview('S1', [s1[1], s1[0]], ['A', 'B', 'C', 'D'], ['A', 'B'])
+    expect(swapped.identityAnomaly).toBe(true)
+    expect(swapped.identityNote).toContain('响应与请求不符')
+    expect(swapped.zoneCards).toHaveLength(0) // A/B 记录全部隔离
+    expect(swapped.kpi.observedHeadcount.value).toBeNull()
+    expect(swapped.kpi.maxPeakDensity.value).toBeNull()
+    expect(swapped.kpi.avgFrameCoverage.value).toBeNull()
+  })
+
+  it('逐请求绑定与响应一一对应且无异常：不触发身份异常，聚合正常', () => {
+    const ok = buildOverview('S1', [s1[0], s1[1]], ['A', 'B', 'C', 'D'], ['A', 'B'])
+    expect(ok.identityAnomaly).toBe(false)
+    expect(ok.identityNote).toBeNull()
+    expect(ok.kpi.observedHeadcount.value).toBe(18 + 6)
+    expect(ok.zoneCards).toHaveLength(2)
   })
 
   it('混窗时峰值密度与平均覆盖率也不得输出误导性数值', () => {
