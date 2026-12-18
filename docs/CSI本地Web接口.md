@@ -1,6 +1,9 @@
-# CSI 本地 Web 接口约定（草案 v0.3 draft，2026-12-16 修订）
+# CSI 本地 Web 接口约定（草案 v0.3，2026-12-18 双方候选语义确认修订）
 
-状态：**草案 v0.3（draft，未冻结），数据语义待黄签认**（Web 责任人：邓；算法与数据契约：黄）。
+状态：**草案 v0.3（双方候选接口语义已确认 2026-12-18，未冻结）**（Web 责任人：邓；
+算法与数据契约：黄）。**2026-12-18 黄已在 PR #28（评论 7833427698）正式接受
+全部补充会签意见（原第七节第 11–19 项），负责人侧已确认**；真实 M7 输出
+及正式数据接入仍待实施和验收，正式结果 schema 未冻结。
 本版在 2026-12-15 v0.3 draft 基础上按 PR #26 限定收尾复审（收尾 D）纠正
 残余合同错误：全部 JSON 示例通过标准解析；删除候选综合聚合数值演示
 （M5 未实施，且有效域数不得低于候选门槛 4）；D4/D5/D6/D7 及集合资格
@@ -9,10 +12,10 @@
 `docs/RQ2第三批CSI工程拆分.md`（v2）、PR #22/#24/#25 已合并工程
 （csi_rules v3.1 / csi_applicability / csi_quality_gate / csi_inmv /
 csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
-（M2）、`code/scripts/csi_inmv.py`（M3）。差异明细见
-`code/web/docs/03-接口v0.2差异审查与v0.3待确认清单.md`；**具体字段名、
-端点、分页、错误合同及 M7 绑定合同留待双方确认，确认前不实现正式业务
-端点**。
+（M2）、`code/scripts/csi_inmv.py`（M3）、PR #28 候选窗口集成（Draft，
+v0.2，待最终验收）。差异明细见
+`code/web/docs/03-接口v0.2差异审查与v0.3待确认清单.md`；端点风格、
+分页、刷新与错误合同按 2026-12-18 会签结论修订（见 §五、§七）。
 
 批准范围（继承 PR #18 复审 §四）：起草接口约定及 JSON Schema，可用合成数据
 建立只读离线原型并明确标注数据来源；**不得实现与对方前端不兼容的接口**
@@ -27,23 +30,26 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
   （`data_origin: "authorized"`）；
 - 标识三元组：每次评估结果必须携带 `zone_id`（区域）、`session_id`
   （采集/标定会话，合成数据用合成会话 id，不得为 null）、`window_id`
-  （窗口序号 + 起止帧/时刻）；历史查询与最新结果查询均以三元组定位；
+  （窗口序号 + 起止帧/时刻 + 修订号，见 §五 P0.3）；历史查询与最新结果
+  查询均以三元组定位；
 - 版本：`schema_version: "0.3"`（`contract_version` 保持 `"1.2"`，轨迹
   契约未变）、`config_version`（参考界/阈值配置版本，候选期必填并标注
-  `candidate: true`）；`rules_config_version`（工程 v3.1）与
-  `formal_scoring_permitted` 由 M2 透传，是否入结果 schema 顶层**待黄
-  确认**；
-- **数据身份三维度独立表达**（替代 v0.2 单字段 `mode`；字段名待黄
-  确认，维度划分与独立语义已锁定）：
-  | 维度 | 候选取值 | 语义 |
+  `candidate: true`）；**`rules_config_version`（工程 v3.1）与
+  `window_config` 快照入结果 schema 顶层**（2026-12-18 会签确认，
+  原第 12 项），`formal_scoring_permitted` 由 M2 透传；
+- **数据身份四字段独立表达**（2026-12-18 会签确认字段名，原第 11 项；
+  替代 v0.2 单字段 `mode`）：
+  | 字段 | 取值 | 语义 |
   |---|---|---|
-  | 数据来源 `data_origin` | `synthetic` / `authorized` | 数据是合成还是获授权真实数据 |
-  | 运行方式 `run_mode` | `replay` / `live` | 离线回放还是实时轮询 |
-  | 算法用途及许可 | `debug` / `candidate` / `formal_scoring_permitted`（布尔，当前恒 false） | 用途性质与是否具备正式评分许可 |
+  | `data_origin` | `synthetic` / `authorized` | 数据是合成还是获授权真实数据 |
+  | `run_mode` | `replay` / `live` | 离线回放还是实时轮询 |
+  | `purpose` | `debug` / `candidate` | 算法用途性质 |
+  | `formal_scoring_permitted` | 布尔，**当前恒 false** | 是否具备正式评分许可 |
 
-  三个维度语义必须独立：例如**获授权真实视频可用于离线候选算法回放**
-  （authorized + replay + candidate），并不意味着它具有正式评分许可。
-  前端按三维度分别渲染标注，禁止用单一 badge 混写；
+  四个字段语义必须独立：例如**获授权真实视频可用于离线候选算法回放**
+  （authorized + replay + candidate + formal_scoring_permitted=false），
+  并不意味着它具有正式评分许可。
+  前端按字段分别渲染标注，禁止用单一 badge 混写；
 - 合成示例必须 `data_origin: "synthetic"`、用途标注 `debug` 或
   `candidate`；正式评分许可未授予前 `formal_scoring_permitted: false`，
   此时 `csi` 与 `level` 必须为 null（见 §二）；
@@ -70,12 +76,24 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
 - **D8 趋势恒 `diagnostic_only`**（会签方案 C）：不入 A、不入评分分母，
   永不进入 `participating_dims` 与 `weights`，仅作解释展示（单列
   `diagnostics` 区块或 metrics 中状态 `diagnostic_only`）；
-- 候选评分域 D1–D7 共 7 域；D7 在线原始统计已完成（PR #25），adapter
-  与 M3 归一化接线仍 pending——字段须能表达"统计可用、评分未接线"
-  两态，接线验收前 D7 候选分值恒 null、不进入 V_score；
+- 候选评分域 D1–D7 共 7 域；D7 独立在线原始统计已验收（PR #25），
+  adapter 与 M3 归一化接线为候选集成（PR #28，Draft，尚待最终验收）
+  ——字段须能表达"统计可用、评分未接线"两态，接线验收前 D7 候选分值
+  恒 null、不进入 V_score；普通入口 D7 保守 missing；
+- **双资格分层（2026-12-18 会签确认，原第 13 项）**：密度等域区分
+  `local_eligible`（本窗口局部可计算/可展示）与 `scoring_eligible`
+  （严格进入评分流程）；仅 `scoring_eligible: true` 的域可进入
+  V/V_score。同时区分**原始门控状态与归一化后最终资格**（如集成侧
+  `raw_gate_state`：原始门控 computable ≠ 最终可评分，归一化参考
+  无效后须重新核对最终资格）；**历史未知资格与真实空集合必须区分**
+  ——历史查询不回放 V/V_score（未知，置 null/占位并标注"历史不回放"），
+  真实空集合（当前窗口 V=∅）如实显示 0，禁止混写；
+- **未生产字段保持 PENDING**：分子排除留痕计数、`n_excluded_pairs`
+  等尚未由算法侧生产的字段在 schema 中保留占位说明，**不伪造数值**，
+  不随双资格分层提前宣称已生产；
 - **degraded（降级）值可展示；按现行 M4 质量门控，degraded 不进入
   V**，本草案不预设任何"降级可参与评分"的新例外；若未来开放，必须由
-  算法侧显式声明参与条件，前端不得自行计入；
+  算法侧显式声明参与条件字段，前端不得自行计入；
 - 候选最少有效域数 `min_valid_domains = 4` 为整数候选口径，不冻结；
   **聚合分母 = 有效集合权重和 Σwᵢ**，`|V|/|A|` 仅作覆盖信息展示；
   前端不得硬编码域数门槛；
@@ -107,7 +125,13 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
   过期不改变 `status`；观测新鲜度不得仅依据 `generated_at` 判定；
 - **新鲜度以实际观测为准**：对历史数据重新打包产生的新
   `generated_at` 不代表数据新鲜，观测新鲜度以 `last_valid_ts` 为准；
-  回放模式不按 `generated_at` 裁剪。
+  回放模式不按 `generated_at` 裁剪；
+- **no_data 不补零、不继承旧结果**：no_data 窗口人数/指标一律 null
+  （禁止回填 0 或继承最近可用窗口数值）；最近可用窗口只能作为
+  **明确标注的历史记录**展示，不得冒充当前状态；
+- **HTTP 传输错误与结果状态分离**：请求失败（4xx/5xx、连接异常）
+  与成功返回中 `status: "fault"` 是两层语义，分别处理（错误响应
+  建议见 §五）；
 
 ## 四、结果 JSON 结构（M7 输出 = 本接口载荷）
 
@@ -118,6 +142,8 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
   "schema_version": "0.3",
   "contract_version": "1.2",
   "config_version": "csi-candidate-0.1",
+  "rules_config_version": "csi-rules-v3.1",
+  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
   "candidate": true,
   "data_origin": "synthetic",
   "run_mode": "replay",
@@ -126,7 +152,7 @@ csi_dwell_online / csi_window_adapter）、`code/scripts/csi_applicability.py`
   "status": "ok",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
-  "window_id": {"index": 12, "frame_start": 120, "frame_end": 419, "start_ts": 4.0, "end_ts": 13.97, "last_valid_frame": 419, "last_valid_ts": 13.97},
+  "window_id": {"index": 12, "revision": 1, "frame_start": 120, "frame_end": 419, "start_ts": 4.0, "end_ts": 13.97, "last_valid_frame": 419, "last_valid_ts": 13.97},
   "time_basis": "video_relative",
   "generated_at": 1764348800,
   "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": ["D1", "D3", "D4", "D6"], "V_score": ["D1", "D3", "D4", "D6"], "critical": ["D1", "D3", "D6"]},
@@ -167,6 +193,8 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "schema_version": "0.3",
   "contract_version": "1.2",
   "config_version": "csi-candidate-0.1",
+  "rules_config_version": "csi-rules-v3.1",
+  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
   "candidate": true,
   "data_origin": "synthetic",
   "run_mode": "replay",
@@ -175,7 +203,7 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "status": "not_evaluable",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
-  "window_id": {"index": 13, "frame_start": 420, "frame_end": 719, "start_ts": 14.0, "end_ts": 23.96, "last_valid_frame": 719, "last_valid_ts": 23.96},
+  "window_id": {"index": 13, "revision": 1, "frame_start": 420, "frame_end": 719, "start_ts": 14.0, "end_ts": 23.96, "last_valid_frame": 719, "last_valid_ts": 23.96},
   "time_basis": "video_relative",
   "generated_at": 1764348810,
   "not_evaluable_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"},
@@ -198,6 +226,53 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
 趋势仍按质量面板如实给出；`level: null`（人群状态不可评估）与
 `status: "not_evaluable"`（数据/系统状态）分离。
 
+### 示例 C：降级值展示窗口（degraded 可展示但不进入 V，双资格分层演示）
+
+```json
+{
+  "schema_version": "0.3",
+  "contract_version": "1.2",
+  "config_version": "csi-candidate-0.1",
+  "rules_config_version": "csi-rules-v3.1",
+  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
+  "candidate": true,
+  "data_origin": "synthetic",
+  "run_mode": "replay",
+  "purpose": "candidate",
+  "formal_scoring_permitted": false,
+  "status": "ok",
+  "zone_id": "east_corridor",
+  "session_id": "sess_synth_001",
+  "window_id": {"index": 14, "revision": 1, "frame_start": 720, "frame_end": 1019, "start_ts": 24.0, "end_ts": 33.97, "last_valid_frame": 1019, "last_valid_ts": 33.97},
+  "time_basis": "video_relative",
+  "generated_at": 1764348825,
+  "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": ["D3", "D4", "D6"], "V_score": ["D3", "D4", "D6"], "critical": ["D1", "D3", "D6"]},
+  "sets_note": "D1 降级值可展示但不进入 V/V_score（现行 M4 门控）；V/V_score 为真实有效集合（非空集合占位）",
+  "coverage": {"valid_over_applicable": "3/7", "scoring_over_valid": "3/3", "min_valid_domains": 4},
+  "csi": null,
+  "csi_null_reason": "formal_scoring_pending_signoff",
+  "level": null,
+  "metrics": [
+    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "unit": "person/m2"}, "inmv": null, "direction": "forward", "state": "degraded", "eligibility": {"local_eligible": true, "scoring_eligible": false}, "degraded_reason": {"layer": "quality", "detail": "partial_window_coverage: det_coverage_below_threshold"}, "note": "降级值可展示并注明原因；按现行 M4 不进入 V，不自动获得有效评分资格"},
+    {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "inmv": 34.0, "direction": "forward", "state": "valid", "eligibility": {"local_eligible": true, "scoring_eligible": true}},
+    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "eligibility": {"local_eligible": true, "scoring_eligible": true}},
+    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "eligibility": {"local_eligible": true, "scoring_eligible": true}},
+    {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 42.5, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state_note": "评分未接线", "state": "missing", "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}}
+  ],
+  "human_review": {"evidence_checked": false, "recommended": false, "note": "无可靠异常证据：不得因候选分数或降级状态自行产生人工核查提示"},
+  "quality": {"usable": true, "valid_frame_coverage": 0.88, "det_coverage": 0.83, "track_obs_to_det_ratio": 0.79, "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall", "calibration": {"valid": true, "source": "synthetic", "version": "syn-calib-0.1", "reason": "det_coverage_degraded_partial_window"}, "degraded_dims": ["D1"]},
+  "device_fault": null
+}
+```
+
+要点：D1 降级时 raw 值如实给出（可展示）、`inmv: null`、
+`state: "degraded"`、双资格 `local_eligible: true /
+scoring_eligible: false`，且 **不出现在 V/V_score**——验证"degraded
+可展示但不自动进入 V"；本窗口 |V_score| = 3 < min_valid_domains=4，
+候选评分资格不足（覆盖信息如实展示）；人工核查提示仍独立于 level，
+降级状态不得自行触发提示；`n_excluded_pairs` 等排除留痕计数未生产，
+本示例不携带、不伪造。
+
 ### 字段约定
 
 - 空值语义：`null` 一律表示"不可评估/不适用/未确认"三者之一，必须在
@@ -209,20 +284,40 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   输出一致（`peak_per_m2`、`N_stag`、`growth_per_s`、
   `person_median_mps`、`resultant_R`（D5，无量纲）、`reverse_ratio`
   （D6，无量纲）、`median_lower_bound_s` 等），避免前端再做一次映射；
-- `metrics[].state` 取值：`valid` / `degraded` / `missing` /
+- `metrics[].state` 取值统一（2026-12-18 会签确认措辞，原第 14 项）：
+  `valid` / `degraded` / `missing` /
   `not_applicable`（真实结构不适用）/ `config_not_ready`（配置未就绪，
-  保留适用性）/ `diagnostic_only`（D8）；
+  保留适用性；**统一废弃 `pending_config` 旧措辞**）/
+  `diagnostic_only`（D8）；非适用/诊断域从 missing 集合单列，不伪装
+  缺失；
+- **域级资格字段**：`local_eligible`（本窗口局部可计算/可展示）与
+  `scoring_eligible`（严格进入评分流程）双布尔分层；degraded 域
+  `local_eligible: true` 时仍可展示原始值，但 `scoring_eligible`
+  不得自动为 true；`n_excluded_pairs` 等未生产字段保持 PENDING 占位，
+  不伪造数值；
+- **时间合同（2026-12-18 会签确认）**：`generated_at`（Unix 秒，结果
+  生成时刻，服务端时钟）；`window_id.last_valid_ts`（实际末次有效观测，
+  视频相对时间）；`time_basis`（时间基声明）；服务连接状态（`/health`
+  与前端连接态）——四者分别表达，禁止互相推断。**固定帧率离线契约**
+  中视频时间为相对秒（`timestamp_s = frame_index / fps`，帧号/帧率
+  同源时钟）；**禁止直接用 Unix 时间减去视频相对时间计算观测陈旧**
+  ；真实实时模式须有可信时间转换锚点及同源时钟依据，无法转换时
+  观测陈旧程度明确为**未知**；窗口时间轴直接使用 `start_ts/end_ts`
+  渲染，不重采样；
 - **数值精度**：`raw` 与 INMV 保留计算精度；`inmv_display` 等展示
   字段才做舍入（展示层职责）；聚合用未舍入值加权后再舍入展示；
 - `status` 仅表示**计算或数据状态正常与否**，不表示人群状态；人群
   状态一律由 `level` 表达；不凭 `status: "ok"` 推导评分资格——
   区域窗口质量计数与域资格分层独立；
 - `window_id` 含窗口边界、末次有效观测（last_valid_frame/
-  last_valid_ts）与窗口序号；`generated_at` 为结果生成时刻（Unix）；
+  last_valid_ts）、窗口序号与**单调递增 `revision`**（同窗口修订
+  判定依据，见 §五 5.3）；`generated_at` 为结果生成时刻（Unix）；
+- 结果顶层携带 `rules_config_version` 与 `window_config` 快照
+  （绑定时生效的配置版本与窗口长度/帧率，第 12 项已确认）；查询
+  作用域绑定 session / zone / 配置版本；
 - `quality.det_coverage`：无人工 GT 时为字符串 `"N/A"`（口径不可用
-  而非数据缺失）；质量面板扩充字段（分子排除留痕、
-  `local_eligible` vs `scoring_eligible` 双资格分层等）**待黄确认**
-  后冻结；
+  而非数据缺失）；质量面板扩充字段已确认采用双资格分层（原第 13
+  项），排除留痕计数 `n_excluded_pairs` 等**未生产字段保持 PENDING**；
 - `device_fault`：设备/解码故障对象 `{"component": ..., "detail": ...}`
   或 null；存在故障的窗口 status 不得为 ok；fault/no_data 窗口不得
   输出伪造指标或末次观测时间；
@@ -232,27 +327,83 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
 - `config_version` + `candidate: true`：任何阈值/参考界均为候选，
   接口层如实透传，不替后端隐藏候选性质。
 
-## 五、端点草案（继承 v0.2，待双方确认）
+## 五、查询、分页、刷新与错误合同（v0.3 双方确认）
+
+### 5.1 端点与作用域（第 15、18 项已确认）
 
 | 端点 | 说明 |
 |---|---|
 | `GET /zones` | 区域列表（zone_id、类型、瓶颈属性、坐标系声明） |
 | `GET /result/latest?zone_id=&session_id=` | 最新窗口结果（含三元组；无则 no_data） |
-| `GET /result/window?zone_id=&session_id=&index=` | 指定窗口结果（按 window_id.index 定位） |
-| `GET /series?zone_id=&session_id=&metric=csi&from=&to=` | 历史序列（csi/level/单指标 INMV），分页 |
+| `GET /result/window?zone_id=&session_id=&index=` | 指定窗口结果（按 window_id.index 精确定位） |
+| `GET /series?zone_id=&session_id=&metric=csi&from=&to=&offset=&limit=` | 历史序列（csi/level/单指标 INMV），排序与分页见 5.2 |
 | `GET /quality/latest?zone_id=&session_id=` | 最新质量面板（覆盖率、标定状态、比值语义、not_evaluable 原因） |
 | `GET /health` | 服务与数据目录健康；异常时 fault 结构 |
 
-- 所有结果端点的响应均携带三元组，历史与最新查询**均以 session_id +
-  zone_id 定位**（session_id 必填，禁止只按时间模糊匹配跨会话取数）；
-- 错误与故障响应统一包 `{"status": "fault", "detail": ..., "at": ...}`;
-- **回放 vs 实时与两类时间判断**：回放模式展示全部历史窗口，不按
-  `generated_at` 裁剪；实时模式才应用**结果生成滞后**判定（依据
-  `generated_at`）。**观测陈旧**以 `window_id.last_valid_ts` 为准，
-  与生成滞后相互独立判断，不互相推断。服务连接状态
-  由 `/health` 与前端连接态表达，与上述时间判断分离；
-- 端点风格、分页参数、错误合同及 M7 绑定合同**留待双方确认**，
-  本草案不冻结。
+- 端点风格确认为**查询参数风格**（不引入 RESTful 路径参数改造）；
+- 所有结果端点**均以 session_id + zone_id 定位**（session_id 必填，
+  禁止只按时间模糊匹配跨会话取数）；查询作用域进一步绑定
+  **配置版本**（`rules_config_version`），同 zone 在不同配置版本下
+  的结果视为不同数据域；
+- 多区域全局视图**不新增聚合端点**：由前端对每个区域独立请求
+  `/result/latest`（第 18 项已确认）；
+- 响应均携带可核验查询身份（回显请求 session_id / zone_id /
+  配置版本），前端逐请求比对身份，不一致即按第 5.4 节保守拒绝
+  （沿用 PR #27 验收的数据身份校验纪律）。
+
+### 5.2 排序与分页（第 15 项已确认）
+
+- `/series` 统一按 `window_id.index` **降序**返回（新窗口在前），
+  使用 `offset` / `limit` 分页；
+- 每轮分页查询在**固定查询快照**上进行：分页过程中新窗口插入或
+  旧窗口修订不得改变已定页的组成；
+- 快照一致性**优先采用不透明 snapshot token**（候选设计，跟随
+  响应返回、后续请求原样回传）。**注意：snapshot token 为候选
+  机制，服务端尚未实现，本文档不宣称其已可用**；未实现前以
+  `window_id.index` 区间上界（固定本轮快照或显式查询上界）约束
+  分页范围；
+- 快照失效（token 过期或上界被压缩）时服务端返回错误（见 5.4），
+  前端重查首屏，不得在原快照上续翻。
+
+### 5.3 窗口修订与刷新（第 16 项已确认）
+
+- **禁止单独使用 `generated_at` 判定增量**。增量判定规则：
+  1. 新窗口：按 `window_id.index`（大于本地最大已知 index）；
+  2. 同窗口修订：服务端为该窗口维护**单调递增的 `revision`**
+     （入 `window_id`，见 §四示例）；高 revision 覆盖旧结果，
+     同 revision 幂等，**迟到的低 revision 不得覆盖高 revision**；
+  3. `revision` 与配置版本绑定，配置版本变更后旧 revision 序列
+     不再适用；
+- `generated_at` 仅表达**结果生成滞后**（结果生成时间与末次有效
+  观测时间的差距），不参与增量判定；
+- replay 模式默认**手动刷新**；live 模式可选 5 s 轮询（建议值，
+  不冻结）。
+
+### 5.4 错误合同（HTTP 层与结果层分离）
+
+| 情形 | HTTP 行为 |
+|---|---|
+| 参数非法（缺 session_id、index 非整数等） | 400 |
+| 资源不存在（未知 zone / 未知 index） | 404 |
+| 快照失效（token 过期或上界被压缩） | 409（建议值，410 亦可，实现前再定） |
+| 服务异常（数据目录不可读、内部错误） | 5xx，包 `{"status": "fault", "detail": ..., "at": ...}` |
+
+- **HTTP 传输/服务错误与结果内 `status:"fault"` 严格分离**（第 19 项
+  相关已确认）：前者是请求未得到有效响应，后者是请求成功但该区
+  域该窗口的结果本身为故障态；
+- `not_evaluable` 窗口**仍可查询**人数、趋势与质量面板（第 19 项
+  已确认）；
+- 前端收到响应后逐项核验返回身份（session_id / zone_id / 配置
+  版本与请求一致）；批次或逐请求身份不一致、响应数量与请求不符
+  时，保守拒绝该批次（沿用 PR #27 验收纪律）。
+
+### 5.5 回放 vs 实时与两类时间判断
+
+- 回放模式展示全部历史窗口，不按 `generated_at` 裁剪；
+- 实时模式才应用**结果生成滞后**判定（依据 `generated_at`）；
+- **观测陈旧**以 `window_id.last_valid_ts` 为准，与生成滞后相互
+  独立判断，不互相推断；服务连接状态由 `/health` 与前端连接态
+  表达，与上述时间判断分离。
 
 ## 六、前端展示要求
 
@@ -274,18 +425,29 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
    仅作覆盖信息；A 与 Critical 按 M2 判定，待决/未就绪域保留适用性；
    前端不硬编码 `min_valid_domains` 门槛；
 7. **degraded**：降级值可展示并注明降级原因；按现行 M4 不进入 V，
-   不自动获得有效评分资格，不预设评分例外。
+   不自动获得有效评分资格，不预设评分例外；
+8. **no_data 不补零**：无数据窗口的指标、人数与域集合一律展示
+   no_data 占位，禁止补 0、禁止继承最近可用窗口的指标或资格；
+   最近可用窗口仅可作"历史参考"标注展示；
+9. **数据身份校验**：前端逐请求比对返回的 session_id / zone_id /
+   配置版本；发现错误会话、重复区域冲突或身份不符时，汇总 KPI
+   保守置空、异常记录隔离并给出身份异常说明（沿用 PR #27 验收
+   纪律）。
 
-## 七、待黄签认清单（v0.3 未冻结项）
+## 七、会签结果（2026-12-18 双方确认）
 
-**已定结论（依据会签/负责人终审/已验收工程，直接修订）**
+会签依据：PR #28 评论 7833427698（thisisCarys，2026-12-18），黄正式
+接受原第七节第 11–19 项全部会签意见。本版文档已按确认结果完成
+修订。
+
+**已定结论（第 1–10 项，此前已确认，维持有效）**
 1. D8 趋势移出评分表达（diagnostic_only，会签方案 C）；
 2. D1 主标量 `peak_per_m2`，`mean_per_m2` 仅附列；
 3. 候选单域 INMV 按 D1–D7 域集合表达；聚合分母 Σwᵢ、
    min_valid_domains=4 候选口径（M5 实施前不提供综合分值载荷）；
 4. D7 在线下界口径（`median_lower_bound_s`），"统计可用、评分未接线"
    两态表达；禁止用完整停留段中位数冒充；
-5. 三维度独立表达替代单字段 mode（字段名待确认，维度语义锁定）；
+5. 三维度独立表达替代单字段 mode；
 6. D4 阶段参考偏离率 `clip((μ−v)/μ,0,1)×100`；
 7. 数值精度：未舍入加权、展示层舍入；
 8. 人工核查独立于 level；
@@ -293,21 +455,41 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
    均无量纲；D6 仅 corridor 适用且关键；
 10. degraded 按现行 M4 不进入 V，不预设评分例外。
 
-**待黄确认（字段级，P1）**
-11. 三维度具体字段名（`data_origin` / `run_mode` / `purpose` /
-    `formal_scoring_permitted` 为候选命名）；
-12. `window_config` 快照 / `rules_config_version` 是否入结果 schema 顶层；
-13. 质量面板扩充字段（排除留痕计数、`local_eligible` vs
-    `scoring_eligible` 双资格分层）；
-14. `config_not_ready` 与 `pending_config` 的措辞统一。
+**本轮会签确认（第 11–19 项）**
+11. **三维度字段名已确认**：`data_origin` / `run_mode` / `purpose`
+    三字段独立表达，另加 `formal_scoring_permitted`（当前恒 false）；
+    语义维度独立，获授权真实数据 replay 候选算法不自动具有正式
+    评分许可（§一）；
+12. **已确认**：`rules_config_version` 与 `window_config` 快照入结果
+    schema 顶层（§一、§四）；
+13. **已确认**：质量面板采用双资格分层（`local_eligible` /
+    `scoring_eligible`），区分原始门控与最终评分资格、历史未知
+    资格与真实空集合；`n_excluded_pairs` 等未生产字段保持 PENDING，
+    不伪造（§二）；
+14. **已确认**：state 措辞统一为 `config_not_ready`，废弃
+    `pending_config`（§四）；
+15. **已确认**：端点查询参数风格；查询作用域绑定 session / zone /
+    配置版本；`window_id.index` 降序 + offset/limit 分页；每轮固定
+    查询快照（本轮快照或显式查询上界）（§五 5.1/5.2）；
+16. **已确认**：禁止单独用 `generated_at` 判增量；新窗口按 index，
+    同窗口修订须加 `revision` 或内容指纹，`generated_at` 仅表达
+    生成滞后；replay 手动刷新（§五 5.3）；
+17. **已确认**：时间轴前端按 `start_ts`/`end_ts` 直渲，不重采样
+    （§四时间合同）；
+18. **已确认**：多区域全局视图由前端每区域独立请求 `/result/latest`，
+    不新增聚合端点（§五 5.1）；
+19. **已确认**：`not_evaluable` 窗口可展开质量面板，并可查询可用
+    人数与趋势（§五 5.4）；HTTP 请求错误与结果 `status:"fault"`
+    分离。
 
-**待双方确认（P2，可随原型推进逐步确认）**
-15. 端点风格与分页（默认查询参数 + offset/limit）；
-16. 轮询与刷新（离线手动刷新 + 可选 5 s 轮询；增量用 window_id.index
-    与 generated_at）；
-17. 时间轴展示（前端按 start_ts/end_ts 渲染窗口轴，不重采样）；
-18. 多区域全局视图（前端每区域一次 /result/latest，暂不增聚合端点）；
-19. not_evaluable 交互形态（允许展开质量面板与可用人数/趋势）。
+**仍 PENDING（不得宣称已解决）**
+- M7 尚未实现，真实输出 schema 未冻结；本文档为双方确认的候选
+  契约，以 M7 实施验收时的实际输出为准做最终对齐；
+- `n_excluded_pairs` 等排除留痕计数字段未生产（保持 PENDING）；
+- snapshot token 分页机制为候选设计，服务端尚未实现；
+- live 模式下视频相对时间 → 墙上时钟的转换锚点待 W3 接入时
+  与采集侧确认；
+- `formal_scoring_permitted` 在正式评分资格获批前恒为 false。
 
 ## 八、v0.2 归档说明
 
