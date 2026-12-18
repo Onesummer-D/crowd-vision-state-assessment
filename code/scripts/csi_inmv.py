@@ -571,6 +571,13 @@ def evaluate_scores(gating, indicator_states=None, references=None,
     """
     if not isinstance(gating, dict):
         raise ValueError("evaluate_scores: gating 须为字典")
+    # 整改 B3：候选开关仅严格布尔 True/False 有效（True 为候选 debug
+    # 接线入口）；字符串/整数/其他类型显式 ValueError 拒绝（如 "true"/1
+    # 不得冒充开启，也不得静默按 False 处理）
+    if not isinstance(d7_candidate, bool):
+        raise ValueError("evaluate_scores: d7_candidate 须为严格布尔 "
+                         "True/False（拒绝字符串/整数等非法类型），实际 "
+                         f"{d7_candidate!r}")
     state = gating.get("output_state")
     if state not in _GATE_STATES:
         raise ValueError(f"gating.output_state 非法：{state!r}"

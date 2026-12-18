@@ -1,9 +1,12 @@
 # -*- coding: utf-8 -*-
-"""CSI 候选窗口集成验收测试（handoff v3.11 授权，P0.4）。
+"""CSI 候选窗口集成验收测试（handoff v3.11 授权 P0.4 + v3.12 复审整改 C）。
 
-链路均为**实际模块调用**（rq2_joint_consume → csi_window_adapter →
+链路均为**实际模块调用**（trusted_consume → csi_window_adapter →
 csi_quality_gate → csi_inmv，D7 另经 csi_dwell_online），禁止手拼最终
-输出字典。覆盖任务书 P0.4 十二项：
+输出字典。覆盖：
+
+原 P0.4 十二组场景（1–12，S9c 门槛 3 恢复资格的预期已按整改 B4 删除，
+改为门槛 3 显式拒绝）：
 
 1. 两会话、两区域、多窗口正常集成；
 2. A/B 区域数据互换及同标签不同载荷（指纹拒绝）；
@@ -18,9 +21,31 @@ csi_quality_gate → csi_inmv，D7 另经 csi_dwell_online），禁止手拼最�
 11. 默认旧入口仍保持 D7 pending；
 12. 所有入口 CSI/level 恒 null、formal=false。
 
+整改 C 针对性反例（13–24，对应复审裁定 §五 1–12）：
+
+13. 合法 W1 身份消费合法 W2 请求 → 拒绝；
+14. 非法请求索引（字符串/bool/浮点/负/越界）；
+15. 必需指纹缺失、部分指纹、必需文件缺失、无可信印记 joint；
+16. loaded 内存载荷被替换（跨会话/会话字段篡改）；
+17. 原 meta 下 joint 动态/占用/D1 窗口结果被替换（可信印记摘要拒绝）；
+18. 前缀帧状态错配（loaded 篡改）/joint 帧缺失与重复；
+19. 同参考版本不同配置内容（参考内容摘要拒绝）；
+20. A 区 D4 参考错误用于 B 区（D4 保守 missing，不拒绝整窗）；
+21. 主方向已配置但 D6 单向准入证据缺失/错绑 → D6 保守 missing；
+    证据绑定齐全 → D6 有效；
+22. 字符串及整数候选开关 → 显式 ValueError；
+23. 门槛 3 不得恢复候选资格（显式 ValueError，不得降低）；
+24. 原始门控 computable 但归一化参考失败后最终资格不足。
+
+**合成证据隔离声明（整改 B1）**：本文件全部参考（admission 证据
+"synthetic_fixture_not_real_cosign"）与会签（wiring.SIGNOFFS 合成夹具）
+均为合成测试夹具，仅驱动候选链路验收，**不冒充真实会签或实际采集
+结果**；正式参考准入与会签仍待真实证据。
+
 用法（仓库根目录）：
     python code/tests/test_csi_window_integration.py
 """
+import copy
 import sys
 import tempfile
 from pathlib import Path
@@ -31,7 +56,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import csi_rules as cr                       # noqa: E402
 import csi_inmv as m3                        # noqa: E402
 import csi_window_adapter as wa              # noqa: E402
-import csi_window_integration as wi          # noqa: E402
+import csi_window_integration as wi            # noqa: E402
 import rq2_joint_consume as rj               # noqa: E402
 import test_csi_m1_m2_m4_wiring as wiring    # noqa: E402  复用 v1.3 合法目录构造
 
@@ -41,7 +66,7 @@ WIN = 10
 FAILS = []
 
 CALIB = wiring.CALIB
-SIGNOFFS = wiring.SIGNOFFS
+SIGNOFFS = wiring.SIGNOFFS    # 合成会签夹具（非真实会签，见模块声明）
 
 ZONES_AB = {"camera_id": "cam_01",
             "coordinate_system": "image_px_top_left_y_down",
@@ -71,8 +96,11 @@ ZONE_CFGS_AB = {"A": CFG_A, "B": CFG_B}
 WC = {"window_frames": WIN, "step_frames": WIN,
       "coverage_min": 0.8, "min_samples": 3}
 REF_VERSION = "ref-cand-0.1"
+# 合成 D4 阶段参考作用域（space=A；供 A 区消费；B1：他区作用域不得误用）
 D4_SCOPE = {"caliber": "person_median_mps", "space": "A",
             "phase": "live", "purpose": "normal_circulation"}
+# 合成准入证据隔离标注（不得冒充真实会签/实际采集，整改 B1）
+SYNTHETIC_EVIDENCE = "synthetic_fixture_not_real_cosign"
 
 
 def check(name, cond, detail=""):
@@ -115,12 +143,25 @@ def scene_one_leaves():
 def build(root, dets, trks, session="sess_1", calib=CALIB,
           zones_cam=ZONES_AB, zone_cfgs=None, status_rows=None,
           calib_session_sync=True, bound=True):
+    """可信构造（trusted_consume 实际加载 + 联合消费 + 可信印记）。"""
     zone_cfgs = ZONE_CFGS_AB if zone_cfgs is None else zone_cfgs
     if calib is not None and calib_session_sync:
         calib = dict(calib, session_id=session)   # 标定会话与运行会话一致
     d = wiring.make_dir(root, dets, trks, n_frames=N_FRAMES, calib=calib,
                         session=session, status_rows=status_rows,
                         zones_cam=zones_cam, bound=bound)
+    return wi.trusted_consume(
+        d, coverage_min=WC["coverage_min"], window_frames=WIN,
+        step_frames=WIN, zone_cfgs=zone_cfgs, min_samples=WC["min_samples"])
+
+
+def build_raw(root, dets, trks, session="sess_raw", zones_cam=ZONES_AB,
+              zone_cfgs=None):
+    """无可信印记的原始构造（仅用于反例：untrusted_joint 拒绝）。"""
+    zone_cfgs = ZONE_CFGS_AB if zone_cfgs is None else zone_cfgs
+    calib = dict(CALIB, session_id=session)
+    d = wiring.make_dir(root, dets, trks, n_frames=N_FRAMES, calib=calib,
+                        session=session, zones_cam=zones_cam)
     loaded = rj.load_model_dir(d)
     joint = rj.joint_consume(loaded, coverage_min=WC["coverage_min"],
                              window_frames=WIN, step_frames=WIN,
@@ -129,9 +170,11 @@ def build(root, dets, trks, session="sess_1", calib=CALIB,
     return loaded, joint
 
 
-def make_identity(joint, zone, w_index, ref_version=REF_VERSION):
+def make_identity(joint, zone, w_index, references=None,
+                  ref_version=REF_VERSION):
+    refs = references if references is not None else make_references()
     return wi.build_default_identity(joint, None, zone, w_index,
-                                     dict(WC), ref_version)
+                                     dict(WC), ref_version, refs)
 
 
 def make_references(d4_mu=2.5, d7=True, d1_unit=None, d7_bounds=None):
@@ -143,21 +186,24 @@ def make_references(d4_mu=2.5, d7=True, d1_unit=None, d7_bounds=None):
     if d7:
         b["D7"] = d7_bounds or {"low": 0, "high": 29,
                                 "unit": cr.DOMAIN_UNITS["D7"]}
+    # 合成准入证据（隔离标注，不得冒充真实会签/实际采集结果）
     return {"config_version": REF_VERSION, "bounds": b,
             "D4": {"mu": d4_mu, "unit": cr.DOMAIN_UNITS["D4"],
                    "version": "d4ref-v1",
                    "admission": {"basis": "normal_circulation",
-                                 "evidence": "synthetic_candidate"},
+                                 "evidence": SYNTHETIC_EVIDENCE},
                    "scope": dict(D4_SCOPE)}}
 
 
 def integrate(joint, loaded, zone, w_index=2, identity=None,
               references=None, allow_d7=False, gating_params=None,
               domain_context=None, current_scopes=None):
+    refs = references if references is not None else make_references()
+    ident = identity if identity is not None else make_identity(
+        joint, zone, w_index, refs)
     return wi.integrate_window(
         joint=joint, loaded=loaded, zone=zone, window_index=w_index,
-        identity=identity or make_identity(joint, zone, w_index),
-        references=references or make_references(),
+        identity=ident, references=refs,
         current_scopes=current_scopes or {"D4": dict(D4_SCOPE)},
         domain_context=domain_context, allow_d7_candidate=allow_d7,
         gating_params=gating_params)
@@ -169,6 +215,15 @@ def null_contract(name, out):
           and out.get("formal_scoring_permitted") is False
           and out.get("candidate_only") is True,
           str({k: out.get(k) for k in ("csi", "level")}))
+
+
+def expect_value_error(name, fn):
+    try:
+        fn()
+    except ValueError:
+        check(name, True)
+    else:
+        check(name, False, "未抛出 ValueError")
 
 
 def main():
@@ -197,8 +252,17 @@ def main():
                       set(out["V_score"]) <= set(out["raw_valid_set"])
                       <= set(out["applicable"])
                       and set(out["critical"]) <= set(out["applicable"]))
+                check(f"S1 {sess}/{zone}/W{w} 原始门控状态与最终资格分列",
+                      out["raw_gate_state"] == out["output_state"]
+                      and "candidate_scoring_eligible" in
+                      out["final_qualification"])
+                check(f"S1 {sess}/{zone}/W{w} 参考配置版本与内容摘要留痕",
+                      out["reference_config"]["config_version"]
+                      == REF_VERSION
+                      and isinstance(out["reference_config"]["digest"], str)
+                      and len(out["reference_config"]["digest"]) == 64)
                 null_contract(f"S1 {sess}/{zone}/W{w}", out)
-        # D4 手算：v=0.5、μ=2.5 → (2.5−0.5)/2.5×100 = 80.0
+        # D4 手算：v=0.5、μ=2.5 → (2.5−0.5)/2.5×100 = 80.0（A 区，作用域匹配）
         out_a2 = integrate(joint1, loaded1, "A", 2)
         d4 = out_a2["scores"]["scores"]["D4"]
         check("S1 D4 候选分值手算 80.0（阶段参考偏离率，未舍入）",
@@ -209,6 +273,14 @@ def main():
               out_a2["final_qualification"]
               and isinstance(out_a2["final_qualification"]["reasons"],
                              list))
+        # B1：消费 B 区时唯一 D4 参考作用域为 A → D4 保守 missing（他区
+        # 作用域不得套用到 B 区，整窗不拒绝）
+        out_b2 = integrate(joint1, loaded1, "B", 2)
+        d4b = out_b2["scores"]["scores"]["D4"]
+        check("S1/B1 B 区消费 A 区 D4 参考 → D4 保守 missing（不拒绝整窗）",
+              out_b2["integration_state"] == "integrated"
+              and d4b["missing"] and "B" not in out_b2["V_score"],
+              str(d4b["reason"]))
 
         # ==== 场景 2：A/B 区域互换 + 同标签不同载荷 =====================
         # (a) 同标签不同载荷：两目录同 session_id、不同轨迹内容
@@ -317,11 +389,11 @@ def main():
         dets_stay, trks_stay = prefix_scene("stay")
         dets_out, trks_out = prefix_scene("out")
         loaded_s, joint_s = build(td / "s4stay", dets_stay, trks_stay,
-                                  session="sess_p", zones_cam=ZONES_AO,
-                                  zone_cfgs={"A": CFG_AO})
+                                    session="sess_p", zones_cam=ZONES_AO,
+                                    zone_cfgs={"A": CFG_AO})
         loaded_t, joint_t = build(td / "s4out", dets_out, trks_out,
-                                  session="sess_p", zones_cam=ZONES_AO,
-                                  zone_cfgs={"A": CFG_AO})
+                                    session="sess_p", zones_cam=ZONES_AO,
+                                    zone_cfgs={"A": CFG_AO})
         o_stay = wi.integrate_window(
             joint=joint_s, loaded=loaded_s, zone="A", window_index=1,
             identity=make_identity(joint_s, "A", 1),
@@ -340,6 +412,9 @@ def main():
               f"out={o_out['scores']['scores']['D7']}")
         check("S4 历史窗口 D7 分值有效（含候选归一化快照）",
               not o_stay["scores"]["scores"]["D7"]["missing"])
+        check("S4 截至窗末完整前缀对账通过（identity/future 因果性保留）",
+              o_stay["integration_state"] == "integrated"
+              and o_out["integration_state"] == "integrated")
         null_contract("S4", o_stay)
 
         # ==== 场景 5：缺失参考 / 错误单位 / 非法参考界 ===================
@@ -463,11 +538,7 @@ def main():
               and any("insufficient_valid_domains" in r
                       for r in out["final_qualification"]["reasons"]),
               str((out["V_score"], out["final_qualification"]["reasons"])))
-        out = integrate(joint_f, loaded_f, "A", 2, allow_d7=True,
-                        gating_params={"min_valid_domains": 3})
-        check("S9c 同一不合格输入门槛 3（候选）→ 恢复资格（门槛未冻结）",
-              out["final_qualification"]["candidate_scoring_eligible"]
-              is True, str(out["final_qualification"]["reasons"]))
+        # 整改 B4：S9c（门槛 3 恢复资格）已删除——门槛 3 显式拒绝，见 C23
 
         # ==== 场景 10：关键域缺失禁止综合评分资格 ======================
         calib_bad = dict(CALIB, session_id="sess_other")
@@ -507,6 +578,16 @@ def main():
               and "pending" in sc["scores"]["D7"]["reason"]
               and "D7" not in sc["V_score"],
               str(sc["scores"]["D7"]["reason"]))
+        # 整改 B3：adapter 对非法 D7 候选结构保守 missing（不产出数值）
+        forged = {"quality_state": "ok", "n_persons": -1}
+        built_bad = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            d7_candidate=forged)
+        check("S11/B3 adapter 结构非法 D7 候选（负样本数）→ 保守 missing",
+              built_bad["indicator_states"]["D7"]["status"] == "missing"
+              and built_bad["indicator_states"]["D7"]["reason"].startswith(
+                  "d7_candidate_invalid"),
+              str(built_bad["indicator_states"]["D7"]))
         out = integrate(joint1, loaded1, "A", 2, allow_d7=False)
         check("S11 集成默认入口 D7 不入 V_score 且无在线统计回声",
               "D7" not in out["V_score"] and out["d7_online"] is None,
@@ -524,8 +605,325 @@ def main():
         for i, o in enumerate(outs):
             null_contract(f"S12 入口{i}", o)
 
+        # =================================================================
+        # 整改 C：针对性反例（实际模块合成链路，复审裁定 §五 1–12）
+        # =================================================================
+
+        # ---- C13 反例1：合法 W1 身份消费合法 W2 请求 → 拒绝 ------------
+        ident_w1 = make_identity(joint1, "A", 1)
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=ident_w1, references=make_references())
+        check("C13 合法 W1 身份消费 W2 请求 → 拒绝（身份窗口须等于请求窗口）",
+              out["integration_state"] == "rejected"
+              and any("identity.window.index" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        null_contract("C13", out)
+
+        # ---- C14 反例2：非法请求索引 ----------------------------------
+        for label, bad in (("字符串", "2"), ("bool", True), ("浮点", 2.0)):
+            expect_value_error(
+                f"C14 请求索引非法类型（{label}）→ ValueError",
+                lambda b=bad: wi.integrate_window(
+                    joint=joint1, loaded=loaded1, zone="A",
+                    window_index=b, identity=make_identity(joint1, "A", 2),
+                    references=make_references()))
+        for label, bad in (("负索引", -1), ("越界", 99)):
+            out = wi.integrate_window(
+                joint=joint1, loaded=loaded1, zone="A", window_index=bad,
+                identity=make_identity(joint1, "A", 2),
+                references=make_references())
+            check(f"C14 请求索引{label} → 结构化拒绝",
+                  out["integration_state"] == "rejected"
+                  and any("window_index" in r
+                          for r in out["rejection_reasons"]),
+                  str(out["rejection_reasons"]))
+
+        # ---- C15 反例3：缺失/部分指纹、必需文件缺失、无印记 joint -------
+        # (a) 必需指纹不完整（缺 tracks.csv 指纹，不能只核验部分指纹）
+        ident = make_identity(joint1, "A", 2)
+        del ident["input_fingerprints"]["tracks.csv"]
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=ident, references=make_references())
+        check("C15a 必需输入指纹不完整（部分指纹）→ 拒绝",
+              out["integration_state"] == "rejected"
+              and any("缺少必需输入指纹" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        # (b) 必需文件缺失（构造后移除 tracks.csv，不得跳过）
+        loaded_m, joint_m = build(td / "c15b", dets1, trks1,
+                                  session="sess_c15b")
+        Path(loaded_m["input_files"]["tracks.csv"]).unlink()
+        out = wi.integrate_window(
+            joint=joint_m, loaded=loaded_m, zone="A", window_index=2,
+            identity=make_identity(joint_m, "A", 2),
+            references=make_references())
+        check("C15b 必需文件缺失（构造后被移除）→ 拒绝，不跳过",
+              out["integration_state"] == "rejected"
+              and any("input_file_missing" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        # (c) 无可信印记 joint（调用方自报内容/哈希不得冒充同源）
+        loaded_r, joint_r = build_raw(td / "c15c", dets1, trks1)
+        out = wi.integrate_window(
+            joint=joint_r, loaded=loaded_r, zone="A", window_index=2,
+            identity=make_identity(joint_r, "A", 2),
+            references=make_references())
+        check("C15c 无可信印记 joint（未走 trusted_consume）→ 拒绝",
+              out["integration_state"] == "rejected"
+              and any("untrusted_joint" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- C16 反例4：loaded 内存载荷被替换 --------------------------
+        # (a) 跨会话 loaded 替换（文件指纹对账拒绝）
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded2, zone="A", window_index=2,
+            identity=make_identity(joint1, "A", 2),
+            references=make_references())
+        check("C16a loaded 跨会话替换（joint/loaded 不同源）→ 拒绝",
+              out["integration_state"] == "rejected"
+              and any("loaded_joint_binding_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        # (b) loaded 会话字段内存篡改（结构对账拒绝）
+        loaded_tampered = copy.deepcopy(loaded1)
+        loaded_tampered["run_meta"] = dict(loaded_tampered["run_meta"],
+                                           session_id="sess_fake")
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded_tampered, zone="A",
+            window_index=2, identity=make_identity(joint1, "A", 2),
+            references=make_references())
+        check("C16b loaded 内存会话字段篡改 → 拒绝",
+              out["integration_state"] == "rejected"
+              and any("loaded_joint_binding_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- C17 反例5：原 meta 下替换动态/占用/D1 窗口结果 -----------
+        loaded_t5, joint_t5 = build(td / "c17", dets1, trks1,
+                                    session="sess_c17")
+        joint_tampered = copy.deepcopy(joint_t5)
+        wd_t = joint_tampered["windows"][2]["window_density"]["A"]
+        wd_t["peak_per_m2"] = wd_t["peak_per_m2"] * 2 + 1.0
+        out = wi.integrate_window(
+            joint=joint_tampered, loaded=loaded_t5, zone="A",
+            window_index=2,
+            identity=make_identity(joint_t5, "A", 2),
+            references=make_references())
+        check("C17 原 meta 下替换占用/D1 窗口密度结果 → 可信印记拒绝",
+              out["integration_state"] == "rejected"
+              and any("trusted_digest_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        joint_tampered2 = copy.deepcopy(joint_t5)
+        joint_tampered2["dynamic_digest"]["windows"][2]["zones"]["A"] \
+            ["speed"]["person_median_mps"] = 9.9
+        out = wi.integrate_window(
+            joint=joint_tampered2, loaded=loaded_t5, zone="A",
+            window_index=2,
+            identity=make_identity(joint_t5, "A", 2),
+            references=make_references())
+        check("C17b 原 meta 下替换动态速度结果 → 可信印记拒绝",
+              out["integration_state"] == "rejected"
+              and any("trusted_digest_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- C18 反例6：前缀帧状态缺失/错配、joint 帧缺失与重复 -------
+        # (a) loaded 帧状态内存篡改（无效帧不得携带有效前缀）→ D7 完整
+        #     前缀对账拒绝
+        loaded_t6, joint_t6 = build(td / "c18a", dets1, trks1,
+                                    session="sess_c18a")
+        loaded_t6["frame_status"][5] = "invalid"
+        out = wi.integrate_window(
+            joint=joint_t6, loaded=loaded_t6, zone="A", window_index=2,
+            identity=make_identity(joint_t6, "A", 2),
+            references=make_references(), allow_d7_candidate=True)
+        check("C18a loaded 前缀帧状态篡改 → D7 完整前缀对账拒绝",
+              out["integration_state"] == "rejected"
+              and any("same_source_prefix_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        # (b) joint per_frame 帧缺失 → 可信印记/前缀核验拒绝
+        joint_missing = copy.deepcopy(joint_t6)
+        del joint_missing["per_frame"][7]
+        out = wi.integrate_window(
+            joint=joint_missing, loaded=loaded_t6, zone="A",
+            window_index=2,
+            identity=make_identity(joint_t6, "A", 2),
+            references=make_references(), allow_d7_candidate=True)
+        check("C18b joint per_frame 帧缺失 → 拒绝（帧身份不完整）",
+              out["integration_state"] == "rejected"
+              and any("trusted_digest_mismatch" in r
+                      or "same_source_prefix_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        # (c) joint per_frame 重复帧 → 拒绝
+        joint_dup = copy.deepcopy(joint_t6)
+        joint_dup["per_frame"].append(dict(joint_dup["per_frame"][3]))
+        out = wi.integrate_window(
+            joint=joint_dup, loaded=loaded_t6, zone="A", window_index=2,
+            identity=make_identity(joint_t6, "A", 2),
+            references=make_references(), allow_d7_candidate=True)
+        check("C18c joint per_frame 重复帧 → 拒绝（帧身份不唯一）",
+              out["integration_state"] == "rejected"
+              and any("trusted_digest_mismatch" in r
+                      or "same_source_prefix_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- C19 反例7：同参考版本不同配置内容 -------------------------
+        refs_a = make_references()
+        refs_b = make_references(d4_mu=3.0)   # 同 config_version，不同内容
+        check("C19 预置：两参考同版本不同内容（摘要不相同）",
+              refs_a["config_version"] == refs_b["config_version"]
+              and wi.reference_config_digest(refs_a)
+              != wi.reference_config_digest(refs_b))
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=make_identity(joint1, "A", 2, references=refs_a),
+            references=refs_b)
+        check("C19 同参考版本不同配置内容 → 参考摘要拒绝",
+              out["integration_state"] == "rejected"
+              and any("reference_digest_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- C20 反例8：A 区 D4 参考错误用于 B 区（保守 missing）-------
+        # B 区 3 人（D4 原始门控可用），参考作用域 space=A 与实际消费
+        # 区域 B 不匹配 → D4 在归一化层保守 missing（不拒绝整窗）
+        dets_c20, trks_c20 = [], []
+        for f in range(N_FRAMES):
+            for tid, x in ((1, 5 + f // 2), (2, 10 + f // 2),
+                           (3, 15 + f // 2), (4, 55 + f // 2),
+                           (5, 60 + f // 2), (6, 65 + f // 2)):
+                dets_c20.append(wiring.box_det(f, x, "20",
+                                               str(int(x) + 15), "40"))
+                trks_c20.append(wiring.box_trk(f, tid, x, "20",
+                                                 str(int(x) + 15), "40"))
+        loaded_c20, joint_c20 = build(td / "c20", dets_c20, trks_c20,
+                                      session="sess_c20")
+        out = integrate(joint_c20, loaded_c20, "B", 2,
+                        current_scopes={"D4": {"caliber":
+                                       "person_median_mps", "space": "B",
+                                       "phase": "live",
+                                       "purpose": "normal_circulation"}})
+        d4w = out["scores"]["scores"]["D4"]
+        check("C20 A 区参考错误用于 B 区（B 区 D4 原始可用）→ D4 保守 "
+              "missing（作用域不匹配，不拒绝整窗）",
+              out["integration_state"] == "integrated"
+              and "D4" in out["raw_valid_set"]
+              and d4w["missing"] and "D4" not in out["V_score"]
+              and "scope" in d4w["reason"], str(d4w["reason"]))
+
+        # ---- C21 反例9：D6 单向准入证据不足/错绑 -----------------------
+        d6_base = {"zone_type": "corridor",
+                   "main_direction": "configured_single",
+                   "direction_admission": "single_main_direction"}
+        ident_a = make_identity(joint1, "A", 2)
+        roi_v = ident_a["roi_version"]
+        good_adm = {"session_id": "sess_1", "zone_id": "A",
+                    "roi_version": roi_v, "direction_version": "md-v1",
+                    "evidence": SYNTHETIC_EVIDENCE}
+        # (a) 主方向已配置但无单向准入证据 → D6 保守 missing
+        out = integrate(joint1, loaded1, "A", 2,
+                        domain_context={"D6": dict(d6_base)})
+        check("C21a 主方向生效但单向准入证据缺失 → D6 保守 missing",
+              out["integration_state"] == "integrated"
+              and out["scores"]["scores"]["D6"]["missing"]
+              and "D6" not in out["V_score"]
+              and "丢弃" in out["d6_note"],
+              str(out["d6_note"]))
+        # (b) 错绑会话/错区证据 → 保守 missing
+        bad_adm = dict(good_adm, session_id="sess_other")
+        out = integrate(joint1, loaded1, "A", 2,
+                        domain_context={"D6": dict(d6_base,
+                                                    admission=bad_adm)})
+        check("C21b 单向准入证据错绑会话 → D6 保守 missing",
+              out["integration_state"] == "integrated"
+              and out["scores"]["scores"]["D6"]["missing"]
+              and "D6" not in out["V_score"]
+              and "丢弃" in out["d6_note"], str(out["d6_note"]))
+        bad_adm2 = dict(good_adm, zone_id="B")
+        out = integrate(joint1, loaded1, "A", 2,
+                        domain_context={"D6": dict(d6_base,
+                                                    admission=bad_adm2)})
+        check("C21c 单向准入证据错区 → D6 保守 missing",
+              out["integration_state"] == "integrated"
+              and out["scores"]["scores"]["D6"]["missing"]
+              and "丢弃" in out["d6_note"], str(out["d6_note"]))
+        # (c) 证据绑定齐全 → D6 有效进入 V_score
+        out = integrate(joint1, loaded1, "A", 2,
+                        domain_context={"D6": dict(d6_base,
+                                                    admission=good_adm)})
+        check("C21d 单向准入证据绑定齐全（会话/区域/ROI/方向版本）→ D6 有效",
+              out["integration_state"] == "integrated"
+              and "D6" in out["V_score"]
+              and not out["scores"]["scores"]["D6"]["missing"],
+              str(out["V_score"]))
+
+        # ---- C22 反例10：字符串及整数候选开关 → 显式拒绝 ---------------
+        expect_value_error(
+            "C22a 集成候选开关字符串 \"yes\" → ValueError",
+            lambda: wi.integrate_window(
+                joint=joint1, loaded=loaded1, zone="A", window_index=2,
+                identity=make_identity(joint1, "A", 2),
+                references=make_references(), allow_d7_candidate="yes"))
+        expect_value_error(
+            "C22b 集成候选开关整数 1 → ValueError",
+            lambda: wi.integrate_window(
+                joint=joint1, loaded=loaded1, zone="A", window_index=2,
+                identity=make_identity(joint1, "A", 2),
+                references=make_references(), allow_d7_candidate=1))
+        expect_value_error(
+            "C22c M3 候选开关字符串 \"true\" → ValueError",
+            lambda: m3.evaluate_scores(
+                gating, indicator_states=built["indicator_states"],
+                references=make_references(), d7_candidate="true"))
+        expect_value_error(
+            "C22d M3 候选开关整数 1 → ValueError",
+            lambda: m3.evaluate_scores(
+                gating, indicator_states=built["indicator_states"],
+                references=make_references(), d7_candidate=1))
+
+        # ---- C23 反例11：门槛 3 不得恢复候选资格 -----------------------
+        expect_value_error(
+            "C23a min_valid_domains=3（低于候选门槛 4）→ ValueError",
+            lambda: integrate(joint_o, loaded_o, "A", 2, allow_d7=True,
+                              gating_params={"min_valid_domains": 3}))
+        expect_value_error(
+            "C23b min_valid_domains=1 → ValueError（不得降低门槛）",
+            lambda: integrate(joint_o, loaded_o, "A", 2, allow_d7=True,
+                              gating_params={"min_valid_domains": 1}))
+        out = integrate(joint_o, loaded_o, "A", 2, allow_d7=True)
+        check("C23c 默认门槛保持 4（当前候选，未冻结但不降级）",
+              out["final_qualification"]["min_valid_domains"] == 4
+              and out["final_qualification"]["candidate_scoring_eligible"]
+              is True, str(out["final_qualification"]))
+
+        # ---- C24 反例12：原始门控 computable 但参考失败后资格不足 -----
+        out = integrate(joint_o, loaded_o, "A", 2, allow_d7=True,
+                        references=make_references(d7_bounds={
+                            "low": 9, "high": 1, "unit": "s"}))
+        fq = out["final_qualification"]
+        check("C24 原始门控 computable 但 D7 参考倒置 → V_score=3，"
+              "最终资格不足（raw computable ≠ 最终可评估）",
+              out["output_state"] == "computable"
+              and out["V_score"] == ["D1", "D3", "D4"]
+              and fq["candidate_scoring_eligible"] is False
+              and any("insufficient_valid_domains" in r for r in
+                      fq["reasons"]),
+              str((out["output_state"], out["V_score"], fq["reasons"])))
+        check("C24 资格理由明确引用归一化后集合（区别于原始门控）",
+              any("V_score" in r or "valid_domains" in r
+                  for r in fq["reasons"]))
+        null_contract("C24", out)
+
     print(f"\n候选窗口集成验收 {'全部通过' if not FAILS else '失败'}："
-          "12 组场景（实际模块合成链路）")
+          "原 12 组场景 + 整改 C 十二反例（实际模块合成链路）")
     return 1 if FAILS else 0
 
 

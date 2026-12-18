@@ -57,6 +57,78 @@ def _finite(v):
         and math.isfinite(v)
 
 
+def _is_str(v):
+    return isinstance(v, str) and bool(v.strip())
+
+
+# D7 在线统计质量状态合法集（csi_dwell_online 已验收输出合同）
+_D7_QUALITY_STATES = ("ok", "no_reliable_sample", "insufficient_samples",
+                      "low_coverage", "binding_missing")
+
+
+def _validate_d7_candidate(d7_candidate, zone, session_id):
+    """D7 候选统计结果结构核验（PR #28 复审整改 B3）：关键绑定字段
+    （bindings.zone/session/ROI）、配置快照（config_snapshot 版本）、
+    样本数、覆盖率、质量状态及非负有限中位值；candidate_only 必须为
+    True。仅做**受信任调用边界**内的结构核验，不宣称能验证任意外部伪造
+    字典的语义真实性（完整同源绑定由窗口集成模块可信构造入口保证）。
+
+    返回 (echo, reason)：合法返回 (在线回声 dict, None)；非法返回
+    (None, 结构化 reason)——调用方一律保守 missing，不补 0。"""
+    if not isinstance(d7_candidate, dict):
+        return None, ("d7_candidate_invalid: D7 候选统计结果须为字典（"
+                      "csi_dwell_online.dwell_online_stats 输出）")
+    qs = d7_candidate.get("quality_state")
+    if qs not in _D7_QUALITY_STATES:
+        return None, (f"d7_candidate_invalid: quality_state={qs!r} 非法"
+                      f"（须 ∈ {_D7_QUALITY_STATES}）")
+    n = d7_candidate.get("n_persons")
+    if isinstance(n, bool) or not isinstance(n, int) or n < 0:
+        return None, (f"d7_candidate_invalid: n_persons={n!r} 非法（须为非"
+                      "负整数样本数）")
+    med = d7_candidate.get("median_lower_bound_s")
+    if med is not None:
+        if not _finite(med):
+            return None, (f"d7_candidate_invalid: median_lower_bound_s="
+                          f"{med!r} 非有限数（拒绝布尔/NaN/Inf）")
+        if med < 0:
+            return None, (f"d7_candidate_invalid: median_lower_bound_s="
+                          f"{med!r} 为负（须非负秒数）")
+    cov = d7_candidate.get("coverage")
+    if not isinstance(cov, dict) or not _finite(cov.get("ratio")) \
+            or not 0.0 <= cov["ratio"] <= 1.0:
+        return None, ("d7_candidate_invalid: coverage 缺失或 ratio 非法"
+                      "（须在 [0,1] 有限）")
+    snap = d7_candidate.get("config_snapshot")
+    if not isinstance(snap, dict) or not _is_str(snap.get("config_version")):
+        return None, ("d7_candidate_invalid: config_snapshot 缺失或配置"
+                      "版本留痕为空")
+    b = d7_candidate.get("bindings")
+    if not isinstance(b, dict):
+        return None, "d7_candidate_invalid: bindings 缺失（非字典）"
+    if b.get("zone") != zone:
+        return None, (f"d7_candidate_invalid: bindings.zone={b.get('zone')!r}"
+                      f" 与适配区域 {zone!r} 不符")
+    if session_id is not None and b.get("session_id") != session_id:
+        return None, ("d7_candidate_invalid: bindings.session_id 与适配会话"
+                      "不符")
+    if not _is_str(b.get("roi_version")):
+        return None, "d7_candidate_invalid: bindings.roi_version 留痕为空"
+    if d7_candidate.get("candidate_only") is not True:
+        return None, ("d7_candidate_invalid: candidate_only 须为严格 True"
+                      "（正式评分结果不得进入候选指标状态）")
+    echo = {
+        "quality_state": qs,
+        "n_persons": n,
+        "n_excluded": len(d7_candidate.get("excluded") or []),
+        "coverage": cov,
+        "candidate_only": True,
+        "config_version": snap.get("config_version"),
+        "note": "csi_dwell_online（PR #25 已验收）只读消费；结构核验为受"
+                "信任调用边界，完整同源绑定由集成模块可信构造入口保证"}
+    return echo, None
+
+
 def offline_dwell_diagnostic(track_rows, zone, frame_start, frame_end):
     """**离线诊断**（不参与正式评分）：窗口 [frame_start, frame_end] 内
     指定区域的可靠口径（dwell_status ∈ observed/lower_bound）中位停留。
@@ -118,10 +190,12 @@ def build_indicator_states(zone, applicability, dyn_window,
     coverage_min/min_samples，csi_rules.normalize_window_config 输出）；
     d7_candidate：可选——csi_dwell_online.dwell_online_stats 单窗输出
     （候选 debug 入口接线，PR #25 已验收模块的只读消费）。**默认 None
-    保持保守行为**（D7 恒 missing/dwell_online_basis_pending）；仅当
-    调用方显式提供已验收在线统计结果、且其结果自身质量门控通过时，
-    D7 才以 valid 候选态进入指标状态；不合格/缺失一律保守 missing 并
-    携带结构化质量原因，不补 0。
+    保持保守行为**（D7 恒 missing/dwell_online_basis_pending）；提供时
+    先经结构核验（关键绑定字段/配置/样本/覆盖率/质量状态/非负有限
+    中位，受信任调用边界，不宣称能验证任意外部伪造字典），仅当核验
+    通过、且其结果自身质量门控通过时，D7 才以 valid 候选态进入指标
+    状态；不合格/缺失/结构非法一律保守 missing 并携带结构化原因，
+    不补 0。
 
     窗口级资格剥夺（本轮裁定 §三）：窗口不可用（usable=False）或
     valid_frame_coverage < coverage_min 时，**全部域** scoring_eligible
@@ -249,38 +323,37 @@ def build_indicator_states(zone, applicability, dyn_window,
     # scoring_eligible=false；完整段仅用于 offline_dwell_diagnostic
     # （区域过滤、明确标注的离线诊断），不得仅截断结束时间后继承最终
     # 质量状态。
-    # 候选接线（d7_candidate 为 dwell_online_stats 输出时）：该模块自身
-    # 已做前缀因果性与质量门控（quality_state/绑定/样本数/覆盖），此处
-    # 只读消费其结果——quality_state="ok" 且中位下界有限 → valid 候选
-    # （真实零值 0.0 与 None 区分由该模块保证）；否则保守 missing，原因
-    # 携带其质量状态（不补 0、不放宽门槛）。
+    # 候选接线（d7_candidate 为 dwell_online_stats 输出时）：先经
+    # _validate_d7_candidate 结构核验（整改 B3：关键绑定字段/配置/样本/
+    # 覆盖率/质量状态/非负有限中位；受信任调用边界，不宣称能验证任意
+    # 外部伪造字典）——核验通过后该模块自身的质量状态决定候选态：
+    # quality_state="ok" 且中位下界有限 → valid 候选（真实零值 0.0 与
+    # None 区分由该模块保证）；否则保守 missing，原因携带其质量状态
+    # （不补 0、不放宽门槛）；核验失败一律保守 missing（d7_candidate_
+    # invalid），不产出任何数值。
     d7_online = None
     if d7_candidate is None:
         states["D7"] = _state("missing", "dwell_online_basis_pending",
                               unit=cr.DOMAIN_UNITS["D7"], samples=0)
     else:
-        d7_online = {
-            "quality_state": d7_candidate.get("quality_state"),
-            "n_persons": d7_candidate.get("n_persons"),
-            "n_excluded": len(d7_candidate.get("excluded") or []),
-            "coverage": d7_candidate.get("coverage"),
-            "candidate_only": d7_candidate.get("candidate_only"),
-            "config_version": (d7_candidate.get("config_snapshot") or {})
-                .get("config_version"),
-            "note": "csi_dwell_online（PR #25 已验收）只读消费；调用方须"
-                    "保证 zone/window/fps/session/ROI 身份绑定一致"}
-        med = d7_candidate.get("median_lower_bound_s")
-        if d7_candidate.get("quality_state") == "ok" and _finite(med):
-            states["D7"] = _state(
-                "valid", None, value=med, eligible=True,
-                unit=cr.DOMAIN_UNITS["D7"],
-                samples=d7_candidate.get("n_persons"))
+        d7_online, d7_err = _validate_d7_candidate(d7_candidate, zone,
+                                                     session_id)
+        if d7_err is not None:
+            states["D7"] = _state("missing", d7_err,
+                                  unit=cr.DOMAIN_UNITS["D7"], samples=0)
         else:
-            states["D7"] = _state(
-                "missing",
-                "dwell_online_" + str(d7_candidate.get("quality_state")),
-                unit=cr.DOMAIN_UNITS["D7"],
-                samples=d7_candidate.get("n_persons") or 0)
+            med = d7_candidate.get("median_lower_bound_s")
+            if d7_candidate.get("quality_state") == "ok" and _finite(med):
+                states["D7"] = _state(
+                    "valid", None, value=med, eligible=True,
+                    unit=cr.DOMAIN_UNITS["D7"],
+                    samples=d7_candidate.get("n_persons"))
+            else:
+                states["D7"] = _state(
+                    "missing",
+                    "dwell_online_" + str(d7_candidate.get("quality_state")),
+                    unit=cr.DOMAIN_UNITS["D7"],
+                    samples=d7_candidate.get("n_persons") or 0)
 
     # ---- 窗口级资格剥夺（低覆盖/不可用窗口不得标记 valid 资格）----------
     window_ok = dyn_window.get("usable") is not False and (
