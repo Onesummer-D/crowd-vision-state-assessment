@@ -1,9 +1,10 @@
 # Web 工作线（code/web/）
 
-人群视觉感知与状态评估系统的本地监测工作台。**当前为 W1 静态原型**：只读观察界面，
-全部数据为本地合成 fixture（synthetic/debug），无后端服务、无真实设备接入。
+人群视觉感知与状态评估系统的本地监测工作台。**当前进度：W1 静态原型已合并；
+W2 本地只读 HTTP 服务与前后端联调（本分支，Draft PR）**。
+全部数据为本地合成数据（synthetic/debug），不读真实 M7、不开启正式评分。
 
-## 边界与纪律（W1）
+## 边界与纪律（W1 + W2 延续）
 
 - `csi=null`、`level=null`、`formal_scoring_permitted=false` 贯穿全部演示窗口；
   不提供任何模拟综合评分或人群等级，不自行计算 INMV/CSI/阈值。
@@ -16,20 +17,102 @@
 - 数据来源 / 运行方式 / 算法用途三维独立声明（`types/domain.ts` 的 DemoContext）。
 - 无自动控制、告警推送、用户管理、事故预测功能。
 
+## W2 服务端（`server/` + `fixtures/` + `tests/server/`）
+
+Python 3.11+ 标准库薄服务（零第三方运行时依赖），JSON 文件 + 内存索引（过渡方案，
+存储抽象保留，后续可换本地数据库）。**只读**：服务端从不修改数据目录；
+载荷原样透传，服务不做任何归一化/评分计算。
+
+- 七端点（仅 GET，兼容 `/api/` 前缀）：
+  `/health` `/sessions` `/zones` `/result/latest` `/result/window` `/series` `/quality/latest`
+- 固定快照分页（W2 核心）：`/series` 首请求不传 `snapshot` → 服务端发 token 冻结
+  结果修订视图；后续原样回传；`offset/limit` 不属于快照身份（换身份回传 → 409）；
+  快照 TTL 300s / 最多 64 个 / 32MB 上限（`--snapshot-ttl` 可调）
+- 索引键 `(session_id, zone_id, scope, window_id.index)`；
+  `scope` 为服务端不透明 ID，映射 `config_version` + `rules_config_version` +
+  `window_config` 内容身份（sha256 前 16 位）
+- revision 规则：同 revision 同内容幂等；同 revision 异内容 → 该窗口查询 500（冲突显式可见，
+  不毒化同区域其他窗口）；低 revision 文件视为已被取代的归档；冲突窗口不进入 `latest`/`series`
+- 错误合同：400（缺参/非法值）/ 404（窗口不存在）/ 409（快照失效或身份不匹配）/ 500（冲突）；
+  HTTP 错误与结果内 `status=fault` 分离；错误响应不泄漏内部路径
+- 安全边界：默认仅监听 `127.0.0.1`，局域网访问须显式 `--host 0.0.0.0`；
+  静态托管 realpath 防路径穿越、无目录列表、SPA 无后缀回退 index.html；
+  数据文件上限 20000 个 / 单文件 5MB；JSON 严格解析（拒重复键、NaN/Inf），
+  损坏文件隔离进 health 计数而不拖垮服务
+
+### 数据目录结构
+
+```text
+<data>/
+├── sessions.json                 # 会话清单 + 每会话可用 scope（配置身份）
+└── <session>/<zone>/w_<index>.<scope_tag>[.r<rev>].json
+```
+
+文件名含 scope 身份：同区域同序号的不同配置身份不互相覆盖；`.r<N>` 为低 revision 归档。
+每个结果文件必填身份字段：`session_id` `zone_id` `window_id{index,revision}` `status`
+（ok/not_evaluable/no_data/fault）`generated_at` `data_origin`（synthetic/authorized）
+`run_mode` `purpose` `scope_id`。
+
+### 启动（Windows / Linux 相同）
+
+```bash
+# 1. 生成合成数据集（synthetic/debug）
+python code/web/fixtures/gen_synthetic.py
+#    大规模资源测量集：python code/web/fixtures/gen_synthetic.py --windows 720 --zones 4
+
+# 2. 构建前端
+cd code/web/frontend && npm ci && npm run build && cd ../..
+
+# 3. 启动只读服务（同源托管 dist；默认仅本机）
+python -m server.app --data fixtures/server-data --dist frontend/dist --port 8000
+#    从 code/web/ 目录执行（server 为相对导入包）；局域网显式放开：
+#    python -m server.app --data ... --dist ... --host 0.0.0.0 --port 8000
+
+# 4. 浏览器访问 http://127.0.0.1:8000/ （默认 http provider；?mode=fixture 走 W1 演示）
+```
+
+### 测试
+
+```bash
+# 服务端集成测试（实际启动 HTTP 服务，27 项，stdlib unittest）
+python -m unittest discover -s code/web/tests/server -v
+# 前端（Vitest 默认 fixture 模式，HTTP 用例 mock fetch）
+cd code/web/frontend && npm test
+# HTTP 联调浏览器验收（自起 Python 服务 + puppeteer-core 驱动本机 Edge）
+node scripts/browser-test-http.mjs
+```
+
+## 字段映射与 PENDING 清单（W2）
+
+| 项 | 状态 |
+| --- | --- |
+| csi / level | 恒 null（服务端强制），正式评分未开通 |
+| `formal_scoring_permitted` | 恒 false |
+| headcount / peak_density | **synthetic 扩展 metric**（`metric_origin=synthetic_extension`），非 v0.3 签认 metric；M7 接入时人数来源需与算法侧确认 |
+| D1–D7 INMV、域级双资格 | 合成手算常量/声明（文档 A/C 同型），前端不做归一化 |
+| 设备信息 | v0.3 无来源：前端显示空/未知，不凭服务可连接宣称设备正常 |
+| 时间新鲜度 | `generated_at` 为 Unix 生成时刻；生成滞后=当前绝对时间−生成时刻；末次观测=窗口内 `last_valid_ts`；live 时间锚点待 M7 |
+| `qualityReport` | v0.3 为区域级；前端 HTTP provider 内部逐区域查询合并为会话视图（不虚构跨区域统计） |
+| `n_excluded_pairs` 等明细 | M7 未生产，接口保留、前端不展示伪造值 |
+| RK3588 实测 | 未进行；资源数字均为 Windows 开发机测量 |
+
 ## 目录
 
 ```text
 code/web/
 ├── docs/          W0 设计审查回填版文档（01–05）
-├── evidence/      W1 验收证据（页面截图：桌面 + 375/390px 移动端；浏览器测试日志）
-└── frontend/      Vue 3 + Vite + TypeScript + ECharts（按需模块引入）原型
+├── evidence/      W1 验收证据（页面截图/日志）；w2/ 为 W2 联调证据
+├── server/        W2 只读 HTTP 服务（Python stdlib：validate/repository/snapshots/app）
+├── fixtures/      合成数据生成器 gen_synthetic.py + server-data/（synthetic/debug）
+├── tests/server/  服务端集成测试（unittest，实际起 HTTP 服务）
+└── frontend/      Vue 3 + Vite + TypeScript + ECharts（按需模块引入）
     ├── src/components/    AppShell / StatusBadge / KpiCard / TrendChart / SourceTag
     ├── src/pages/         监测总览 / 区域详情 / 历史回溯 / 质量诊断 / 设备信息 / 关于
     ├── src/viewmodels/    独立 ViewModel 层 + 展示层格式化（唯一舍入入口）
-    ├── src/providers/     数据适配层接口（types.ts）+ fixture provider（W1 唯一实现）
-    ├── src/fixtures/      本地合成数据（synthetic/debug，与算法输出隔离）
+    ├── src/providers/     数据适配层：types 接口 + fixture provider + http provider（W2）
+    ├── src/fixtures/      本地合成数据（fixture 演示模式，与算法输出隔离）
     ├── src/state/         全局上下文（会话/区域选择、加载与错误态、请求代次守卫）
-    └── src/__tests__/     Vitest 单元与组件测试
+    └── src/__tests__/     Vitest 单元/组件/页面级测试（默认 fixture 模式）
 ```
 
 ## 本地运行
@@ -37,12 +120,13 @@ code/web/
 ```bash
 cd code/web/frontend
 npm ci          # 锁文件可复现
-npm run dev     # 开发预览
+npm run dev     # 开发预览（?mode=fixture 无后端演示）
 npm run build   # 类型检查 + 生产构建（vue-tsc --noEmit && vite build）
-npm test        # 85 个单元/组件/语义/页面级测试（vitest）
-npm run test:browser    # 浏览器级验收（puppeteer-core 驱动本机 Edge，自托管 dist）
-npm run capture:evidence # 证据截图采集（覆盖 ../evidence/）
-npm run check:offline   # 构建产物无外部 URL 引用
+npm test        # Vitest 单元/组件/语义/页面级测试（默认 fixture 模式）
+npm run test:browser      # W1 浏览器级验收（fixture 模式，自托管 dist）
+npm run test:browser:http # W2 HTTP 联调浏览器验收（自起 Python 只读服务）
+npm run capture:evidence  # 证据截图采集（覆盖 ../evidence/）
+npm run check:offline     # 构建产物无外部 URL 引用
 ```
 
 ## W1 验收记录（2026-12-16，限定收尾整改后）
@@ -69,7 +153,6 @@ npm run check:offline   # 构建产物无外部 URL 引用
 
 ## 后续阶段（不在本 PR）
 
-- W2：Python stdlib 只读 GET 服务实现 `providers/types.ts`，JSON + 内存索引仅为过渡；
-  保留存储抽象，阶段五本地数据库要求不取消。
-- W3：按 v0.3（双方签认后）对齐字段，消费 M7 真实输出。
-- W4：RK3588 板端静态托管部署与局域网访问联调。
+- W3：按 v0.3 对齐字段，消费 M7 真实输出（本服务 Repository 抽象保留，JSON 仅为过渡）。
+- W4：RK3588 板端静态托管部署与局域网访问联调（`--host 0.0.0.0` 显式放开 +
+  局域网安全要求，见任务书）。

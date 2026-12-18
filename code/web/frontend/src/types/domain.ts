@@ -37,6 +37,7 @@ export type DomainEligibility =
   | 'not_applicable'
   | 'missing'
   | 'pending_config'
+  | 'config_not_ready'
   | 'diagnostic_only'
 
 export interface TripleId {

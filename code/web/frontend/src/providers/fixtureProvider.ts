@@ -65,7 +65,7 @@ export const fixtureProvider: DataProvider = {
   async history(sessionId: string, zoneId: string) {
     return clone(historyOf(sessionId, zoneId))
   },
-  async qualityReport(sessionId: string) {
+  async qualityReport(sessionId: string, _zoneId?: string) {
     return clone(qualityOf(sessionId))
   },
   async devices() {

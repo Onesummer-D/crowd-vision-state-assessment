@@ -22,6 +22,10 @@ export interface DataProvider {
   snapshotByWindow(sessionId: string, zoneId: string, windowId: string): Promise<ZoneWindowSnapshot>
   /** 某区域全部窗口历史；缺失窗口以 headcount=null 表达，调用方不得填零 */
   history(sessionId: string, zoneId: string): Promise<HistoryPoint[]>
-  qualityReport(sessionId: string): Promise<QualityReport>
+  /**
+   * 质量报告：W1 为会话级 fixture；v0.3 合同为区域级，HTTP 实现内部逐区域
+   * 查询合并为会话视图（不虚构跨区域统计）。可选 zoneId 用于区域级查询。
+   */
+  qualityReport(sessionId: string, zoneId?: string): Promise<QualityReport>
   devices(): Promise<DeviceInfo[]>
 }

@@ -1,0 +1,241 @@
+{
+ "schema_version": "0.3",
+ "contract_version": "1.2",
+ "config_version": "csi-candidate-0.1",
+ "rules_config_version": "csi-rules-v3.1",
+ "window_config": {
+  "window_frames": 300,
+  "step_frames": 300,
+  "min_samples": 200,
+  "coverage_min": 0.8,
+  "fps": 30.0
+ },
+ "scope_id": "sc-e18ddb0f68574ed1",
+ "candidate": true,
+ "data_origin": "synthetic",
+ "run_mode": "replay",
+ "purpose": "candidate",
+ "formal_scoring_permitted": false,
+ "status": "ok",
+ "zone_id": "A",
+ "session_id": "S1",
+ "window_id": {
+  "index": 9,
+  "revision": 1,
+  "frame_start": 2700,
+  "frame_end": 2999,
+  "start_ts": 90.0,
+  "end_ts": 99.966667,
+  "last_valid_frame": 2999,
+  "last_valid_ts": 99.966667
+ },
+ "time_basis": "video_relative",
+ "generated_at": 1766000136,
+ "csi": null,
+ "csi_null_reason": "formal_scoring_pending_signoff",
+ "level": null,
+ "human_review": {
+  "evidence_checked": false,
+  "recommended": false,
+  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
+ },
+ "device_fault": null,
+ "counts": {
+  "headcount": 12,
+  "area_m2": 120.0,
+  "frames_valid": 291,
+  "frames_total": 300,
+  "peak_density": 0.1
+ },
+ "metrics": [
+  {
+   "dim": "D1",
+   "name": "peak_density",
+   "source": "dets",
+   "raw": {
+    "peak_per_m2": 1.85,
+    "mean_per_m2": 1.42,
+    "unit": "person/m2"
+   },
+   "inmv": 91.666667,
+   "direction": "forward",
+   "state": "valid",
+   "local_eligible": true,
+   "scoring_eligible": true,
+   "normalization": {
+    "L": 0.2,
+    "U": 2.0,
+    "saturated": false,
+    "basis": "candidate_P10_P90"
+   }
+  },
+  {
+   "dim": "D3",
+   "name": "stagnation",
+   "source": "tracks",
+   "raw": {
+    "N_stag": 7,
+    "growth_per_s": 0.0132,
+    "unit": "person|person/s"
+   },
+   "inmv": 34.0,
+   "direction": "forward",
+   "state": "valid",
+   "local_eligible": true,
+   "scoring_eligible": true,
+   "components": [
+    {
+     "component": "N_stag",
+     "raw": 7,
+     "bounds": [
+      0,
+      20
+     ],
+     "component_score": 0.35,
+     "scale": "0-1"
+    },
+    {
+     "component": "growth_per_s",
+     "raw": 0.0132,
+     "bounds": [
+      0,
+      0.04
+     ],
+     "component_score": 0.33,
+     "scale": "0-1",
+     "growth_basis": "ok"
+    }
+   ]
+  },
+  {
+   "dim": "D4",
+   "name": "speed",
+   "source": "tracks",
+   "raw": {
+    "person_median_mps": 1.05,
+    "unit": "m/s"
+   },
+   "inmv": 12.5,
+   "direction": "reverse",
+   "state": "valid",
+   "local_eligible": true,
+   "scoring_eligible": true,
+   "deviation": {
+    "phase_reference_mps": 1.2,
+    "deviation_ratio": 0.125,
+    "formula": "clip((mu-v)/mu,0,1), mu>0"
+   }
+  },
+  {
+   "dim": "D7",
+   "name": "dwell_online_lower_bound",
+   "source": "tracks",
+   "raw": {
+    "median_lower_bound_s": 8.4,
+    "n_persons": 7,
+    "unit": "s"
+   },
+   "online_stats": {
+    "available": true,
+    "stats_version": "dwell_online_PR25",
+    "entry_basis": "window_end_present"
+   },
+   "adapter_wiring": {
+    "state": "pending",
+    "detail": "adapter_m3_wiring_pending_signoff"
+   },
+   "inmv": null,
+   "state": "missing",
+   "local_eligible": true,
+   "scoring_eligible": false,
+   "missing_reason": {
+    "layer": "engineering",
+    "detail": "dwell_online_stats_ready_scoring_not_wired"
+   }
+  },
+  {
+   "dim": "D2",
+   "name": "flow_ratio",
+   "source": "tracks",
+   "raw": null,
+   "inmv": null,
+   "state": "config_not_ready",
+   "local_eligible": false,
+   "scoring_eligible": false,
+   "not_ready_reason": {
+    "layer": "engineering",
+    "detail": "D2_integration_pending"
+   }
+  },
+  {
+   "dim": "D5",
+   "name": "resultant_R",
+   "source": "tracks",
+   "raw": null,
+   "inmv": null,
+   "state": "config_not_ready",
+   "local_eligible": false,
+   "scoring_eligible": false,
+   "not_ready_reason": {
+    "layer": "engineering",
+    "detail": "D5_integration_pending"
+   }
+  }
+ ],
+ "diagnostics": [
+  {
+   "dim": "D8",
+   "name": "trend",
+   "state": "diagnostic_only",
+   "raw": {
+    "slope_per_min": 0.4,
+    "unit": "person/min"
+   },
+   "note": "D8 恒诊断域，不入 A/V/V_score，不参与任何聚合"
+  }
+ ],
+ "domain_sets": {
+  "A": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "V": [
+   "D1",
+   "D3",
+   "D4"
+  ],
+  "V_score": [
+   "D1",
+   "D3",
+   "D4"
+  ],
+  "critical": [
+   "D1",
+   "D3"
+  ]
+ },
+ "coverage": {
+  "valid_over_applicable": "3/6",
+  "scoring_over_valid": "3/3",
+  "min_valid_domains": 4
+ },
+ "raw_gate_state": "partial",
+ "final_qualification": "candidate_met",
+ "quality": {
+  "usable": true,
+  "valid_frame_coverage": 0.97,
+  "det_coverage": "N/A",
+  "track_obs_to_det_ratio": 0.802,
+  "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall",
+  "calibration": {
+   "valid": true,
+   "source": "synthetic",
+   "version": "syn-calib-0.1",
+   "reason": null
+  }
+ }
+}

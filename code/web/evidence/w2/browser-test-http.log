@@ -1,0 +1,15 @@
+PASS  HTTP 页面走查 /
+PASS  HTTP 页面走查 /zone
+PASS  HTTP 页面走查 /history
+PASS  HTTP 页面走查 /quality
+PASS  HTTP 页面走查 /device
+PASS  HTTP 页面走查 /about
+PASS  服务连接状态：已连接声明可见
+PASS  区域卡片下钻（HTTP：S1/A 三元组） — http://127.0.0.1:18793/#/zone?session=S1&zone=A
+PASS  历史回溯：HTTP 序列窗口可见
+PASS  质量诊断：HTTP 会话质量视图可见
+PASS  设备页：无设备信息来源声明（不凭连接宣称设备正常）
+PASS  深链接冷启动：?session=S2 消费路由意图
+PASS  断网运行：非本地请求拦截计数 — 0 个外部请求
+
+HTTP 浏览器验收：13/13 通过；外部请求 0 个

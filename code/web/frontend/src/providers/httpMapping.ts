@@ -1,0 +1,227 @@
+/**
+ * v0.3 HTTP 载荷 → 前端领域类型映射（W2）。
+ *
+ * 纪律：
+ * - 服务透传 v0.3 载荷，本模块只做字段搬运与类型收窄，不做任何归一化/评分计算；
+ * - 保留计算精度，仅把时间戳转成展示字符串（相对秒 → mm:ss.s）；
+ * - null（缺失）与 0（真实零值）原样保留；detail_missing 的 V/V_score 映射为
+ *   未知占位（historicalReplay + 说明），绝不误读为真实空集合；
+ * - csi / level 恒 null、formalScoringPermitted 恒 false（服务端已强制，这里再次钳制）。
+ */
+import type {
+  DomainEligibility,
+  DomainRecord,
+  HistoryPoint,
+  ZoneStatus,
+  ZoneWindowSnapshot,
+} from '../types/domain'
+
+/** 窗口身份：W + 三位序号（与 W1 fixture 的 W038 形态一致） */
+export function windowIdOf(index: number): string {
+  return `W${String(index).padStart(3, '0')}`
+}
+
+/** 视频相对秒 → 展示字符串 mm:ss.s；null → 占位 */
+export function fmtRelTs(ts: number | null | undefined): string {
+  if (ts === null || ts === undefined || !Number.isFinite(ts)) return '—'
+  const m = Math.floor(ts / 60)
+  const s = ts - m * 60
+  return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`
+}
+
+/** Unix 生成时刻 → ISO 字符串（freshnessOf 兼容） */
+export function fmtGeneratedAt(gen: number | null | undefined): string {
+  if (!gen || !Number.isFinite(gen)) return '—'
+  return new Date(gen * 1000).toISOString()
+}
+
+const ELIGIBILITY_BY_STATE: Record<string, DomainEligibility> = {
+  valid: 'valid',
+  degraded: 'degraded',
+  missing: 'missing',
+  config_not_ready: 'config_not_ready',
+  diagnostic_only: 'diagnostic_only',
+  not_applicable: 'not_applicable',
+}
+
+function firstNumeric(raw: unknown): number | null {
+  if (!raw || typeof raw !== 'object') return null
+  for (const v of Object.values(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v)) return v
+  }
+  return null
+}
+
+interface MetricPayload {
+  dim?: string
+  name?: string
+  raw?: Record<string, unknown> | null
+  inmv?: number | null
+  state?: string
+  source?: string
+  provenance?: string
+  note?: string
+  local_eligible?: boolean
+  scoring_eligible?: boolean
+  components?: Array<{
+    component?: string
+    raw?: number | null
+    bounds?: [number, number]
+    component_score?: number | null
+  }>
+  deviation?: { deviation_ratio?: number | null }
+  adapter_wiring?: { state?: string; detail?: string }
+  online_stats?: { available?: boolean }
+  [k: string]: unknown
+}
+
+function mapMetric(m: MetricPayload): DomainRecord | null {
+  const dim = m.dim
+  if (!dim) return null
+  const raw = m.raw ?? null
+  const rec: DomainRecord = {
+    dimId: dim,
+    label: m.name ?? dim,
+    eligibility: ELIGIBILITY_BY_STATE[m.state ?? ''] ?? 'not_applicable',
+    rawValue: firstNumeric(raw),
+    rawUnit: (raw?.unit as string | undefined) ?? null,
+    inmv: typeof m.inmv === 'number' && Number.isFinite(m.inmv) ? m.inmv : null,
+  }
+  if (dim === 'D3' && Array.isArray(m.components)) {
+    const comp = (name: string) => m.components!.find((c) => c.component === name)
+    const n = comp('N_stag')
+    const g = comp('growth_per_s')
+    rec.d3Components = {
+      n_stag: n?.raw ?? null,
+      growth_per_s: g?.raw ?? null,
+      n_stag_norm: n?.component_score ?? null,
+      growth_norm: g?.component_score ?? null,
+      n_stag_bounds: n?.bounds,
+      growth_bounds: g?.bounds,
+    }
+  }
+  if (dim === 'D4' && m.deviation) {
+    const r = m.deviation.deviation_ratio
+    rec.d4Deviation = typeof r === 'number' && Number.isFinite(r) ? r : null
+  }
+  if (dim === 'D7') {
+    const bits: string[] = []
+    if (m.adapter_wiring?.state) bits.push(`adapter：${m.adapter_wiring.state}`)
+    if (m.online_stats?.available) bits.push('在线统计可用（adapter/M3 接线 pending）')
+    rec.provenanceNote = bits.length ? bits.join('；') : '在线统计口径'
+  }
+  return rec
+}
+
+function statusReasonOf(p: Record<string, unknown>): string | null {
+  const ner = p.not_evaluable_reason
+  if (ner && typeof ner === 'object' && (ner as { detail?: string }).detail) {
+    return (ner as { detail: string }).detail
+  }
+  const df = p.device_fault
+  if (df && typeof df === 'object') {
+    const c = df as { component?: string; detail?: string }
+    return `设备故障：${c.component ?? '未知组件'}（${c.detail ?? '无详情'}）`
+  }
+  if (p.detail_note && typeof p.detail_note === 'string') return p.detail_note
+  return null
+}
+
+/** 服务端 200/no_data（无任何结果窗口）与错误 fault 载荷的区分由 provider 完成 */
+export function isEmptyPayload(body: Record<string, unknown>): boolean {
+  return body.status === 'no_data' && body.identity !== undefined
+}
+
+export function mapWindow(
+  sessionId: string,
+  zoneId: string,
+  p: Record<string, unknown>,
+): ZoneWindowSnapshot {
+  const wid = (p.window_id ?? {}) as { index?: number; last_valid_ts?: number }
+  const counts = (p.counts ?? {}) as Record<string, unknown>
+  const sets = (p.domain_sets ?? {}) as Record<string, unknown>
+  const quality = (p.quality ?? null) as Record<string, unknown> | null
+  const metrics = Array.isArray(p.metrics) ? (p.metrics as MetricPayload[]) : []
+  const diags = Array.isArray(p.diagnostics) ? (p.diagnostics as MetricPayload[]) : []
+
+  const num = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) ? v : null
+  const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const detailMissing = Boolean(p.detail_missing)
+
+  const headcount = num(counts.headcount)
+  const areaM2 = num(counts.area_m2)
+  const framesValid = num(counts.frames_valid)
+  const framesTotal = num(counts.frames_total)
+
+  return {
+    sessionId,
+    zoneId,
+    windowId: windowIdOf(typeof wid.index === 'number' ? wid.index : -1),
+    status: (p.status as ZoneStatus) ?? 'no_data',
+    statusReason: statusReasonOf(p),
+    windowStart: fmtRelTs((p.window_id as { start_ts?: number }).start_ts),
+    windowEnd: fmtRelTs((p.window_id as { end_ts?: number }).end_ts),
+    generatedAt: fmtGeneratedAt(num(p.generated_at)),
+    lastObservedAt:
+      typeof wid.last_valid_ts === 'number' ? fmtRelTs(wid.last_valid_ts) : null,
+    counts: { headcount, areaM2, framesValid, framesTotal },
+    peakDensity: num(counts.peak_density),
+    frameCoverage:
+      quality && typeof quality.valid_frame_coverage === 'number'
+        ? (quality.valid_frame_coverage as number)
+        : null,
+    domains: [...metrics, ...diags]
+      .map(mapMetric)
+      .filter((d): d is DomainRecord => d !== null),
+    applicableDims: strs(sets.A),
+    // detail_missing：V/V_score 未知（null），不得误读为真实空集合；
+    // 其余窗口按服务端保存的资格如实回放（含历史窗口）
+    validDims: detailMissing ? [] : (sets.V === null ? [] : strs(sets.V)),
+    scoredDims: detailMissing ? [] : (sets.V_score === null ? [] : strs(sets.V_score)),
+    criticalDims: strs(sets.critical),
+    historicalReplay: detailMissing || undefined,
+    humanReview: (() => {
+      const hr = p.human_review as { recommended?: boolean; note?: string } | null
+      if (!hr || hr.recommended !== true) return null
+      return { reason: hr.note ?? '人工核查提示（已核验证据）', evidenceChecked: true }
+    })(),
+    csi: null,
+    level: null,
+    formalScoringPermitted: false,
+  }
+}
+
+/** series 点 → HistoryPoint（headcount=null 保持断点语义） */
+export function mapPoint(
+  sessionId: string,
+  zoneId: string,
+  pt: Record<string, unknown>,
+): HistoryPoint {
+  return {
+    sessionId,
+    zoneId,
+    windowId: windowIdOf(typeof pt.index === 'number' ? pt.index : -1),
+    windowStart: fmtRelTs(pt.start_ts as number | null),
+    windowEnd: fmtRelTs(pt.end_ts as number | null),
+    generatedAt: fmtGeneratedAt(
+      typeof pt.generated_at === 'number' ? pt.generated_at : null,
+    ),
+    status: (pt.status as ZoneStatus) ?? 'no_data',
+    headcount:
+      typeof pt.headcount === 'number' && Number.isFinite(pt.headcount)
+        ? pt.headcount
+        : null,
+    peakDensity:
+      typeof pt.peak_density === 'number' && Number.isFinite(pt.peak_density)
+        ? pt.peak_density
+        : null,
+  }
+}
+
+/** 从 Wxxx 窗口身份解析序号 */
+export function indexOfWindowId(windowId: string): number {
+  const m = /^W(\d+)$/.exec(windowId)
+  if (!m) throw new Error(`非法窗口身份：${windowId}`)
+  return parseInt(m[1], 10)
+}
