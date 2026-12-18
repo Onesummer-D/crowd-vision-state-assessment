@@ -80,17 +80,24 @@ v0.2，待最终验收）。差异明细见
   adapter 与 M3 归一化接线为候选集成（PR #28，Draft，尚待最终验收）
   ——字段须能表达"统计可用、评分未接线"两态，接线验收前 D7 候选分值
   恒 null、不进入 V_score；普通入口 D7 保守 missing；
-- **双资格分层（2026-12-18 会签确认，原第 13 项）**：密度等域区分
-  局部展示资格（本窗口可计算/可展示）与评分资格（严格进入评分
-  流程）；字段表达统一为每域平铺 **`raw_gate_state`**（原始质量
-  门控输出：`computable` / `degraded` / `excluded` /
-  `not_computable`）与 **`final_qualification`**（归一化后最终资格：
-  `scoring_eligible` / `display_only` / `not_scoring` /
-  `unknown`），A/B/C 示例字段位置一致；仅
-  `final_qualification: scoring_eligible` 的域可进入 V/V_score。
-  同时区分**原始门控状态与归一化后最终资格**（原始门控
-  `computable` ≠ 最终可评分，归一化参考无效后须重新核对最终
-  资格）；
+- **域级双资格（2026-12-18 会签确认，原第 13 项）**：每域两个平铺
+  布尔字段 **`local_eligible`**（本窗口局部可计算/可展示）与
+  **`scoring_eligible`**（严格进入评分流程），A/B/C 示例字段位置
+  一致；仅 `scoring_eligible: true` 的域可进入 V/V_score；degraded
+  域 `local_eligible: true` 时原始值仍可展示，但 `scoring_eligible`
+  不得自动为 true；
+- **窗口级门控与最终资格（独立于域级双资格）**：`raw_gate_state`
+  （原始质量门控窗口级输出：`passed` / `degraded` / `failed`）与
+  `final_qualification`（归一化后窗口级最终资格：
+  `candidate_met` / `candidate_not_met` / `not_evaluable`）为结果
+  顶层独立字段，**不替代域级双资格**；域级归一化参考无效时须重新
+  核对该域最终资格；
+- **V 与 V_score 分别判定，不得合并**：V 对应 M4 原始质量门控输出
+  集合，V_score 对应 M3 归一化后的最终有效集合，必须满足
+  V_score ⊆ V，但**允许 V ⊋ V_score**——如归一化参考（如 D4 阶段
+  参考速度、D1 P10/P90 参考界）无效或窗口配置不兼容时，该域
+  ∈ V 但 ∉ V_score（示例：D4 ∈ V，但阶段参考未标定 → D4 ∉
+  V_score，前端按两集合分别渲染，不得以 |V| 顶替 |V_score|）；
 - **历史资格回放**：历史结果中**实际保存的资格信息如实回放**，不得
   一律置空；仅当历史明细未保存/不可用（未知）时，V/V_score 与资格
   字段置 null/占位并标注"历史明细不可用/未知"，与真实空集合（当前
@@ -152,16 +159,18 @@ v0.2，待最终验收）。差异明细见
   "contract_version": "1.2",
   "config_version": "csi-candidate-0.1",
   "rules_config_version": "csi-rules-v3.1",
-  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
+  "window_config": {"window_frames": 300, "step_frames": 300, "min_samples": 200, "coverage_min": 0.8, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度/步长/帧率与采样门槛"},
   "candidate": true,
   "data_origin": "synthetic",
   "run_mode": "replay",
   "purpose": "candidate",
   "formal_scoring_permitted": false,
   "status": "ok",
+  "raw_gate_state": "passed",
+  "final_qualification": "candidate_met",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
-  "window_id": {"index": 12, "revision": 1, "frame_start": 3600, "frame_end": 3899, "start_ts": 120.0, "end_ts": 129.97, "last_valid_frame": 3899, "last_valid_ts": 129.97},
+  "window_id": {"index": 12, "revision": 1, "frame_start": 3600, "frame_end": 3899, "start_ts": 120.0, "end_ts": 129.966667, "last_valid_frame": 3899, "last_valid_ts": 129.966667},
   "time_basis": "video_relative",
   "generated_at": 1764348800,
   "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": ["D1", "D3", "D4", "D6"], "V_score": ["D1", "D3", "D4", "D6"], "critical": ["D1", "D3", "D6"]},
@@ -170,13 +179,13 @@ v0.2，待最终验收）。差异明细见
   "csi_null_reason": "formal_scoring_pending_signoff",
   "level": null,
   "metrics": [
-    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "unit": "person/m2"}, "inmv": 91.666667, "inmv_display": 91.67, "direction": "forward", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible", "normalization": {"L": 0.2, "U": 2.0, "saturated": false, "basis": "candidate_P10_P90"}, "note": "D1 唯一主标量为 peak_per_m2；mean 仅附列展示不参与归一化"},
-    {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "components": [{"component": "N_stag", "raw": 7, "bounds": [0, 20], "component_score": 0.35, "scale": "0-1"}, {"component": "growth_per_s", "raw": 0.0132, "bounds": [0, 0.04], "component_score": 0.33, "scale": "0-1", "growth_basis": "first_window"}], "inmv": 34.0, "direction": "forward", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible", "normalization": {"basis": "component_equal_weight", "note": "两成分域内等权合成域 0-100 分值；成分尺度 0-1 与域尺度 0-100 分开；缺一则 D3 整体 missing"}},
-    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible", "normalization": {"basis": "phase_reference_deviation", "note": "阶段参考偏离率尺度 0-100；与原始速度分列，不重复百分号"}},
-    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible", "normalization": {"L": 0.0, "U": 1.0, "basis": "candidate_unit_interval"}, "note": "D6 为逆向比例（无量纲）；corridor 适用且关键；M3 正向映射：逆向比例越高 INMV 越高"},
-    {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 8.4, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state": "missing", "raw_gate_state": "computable", "final_qualification": "not_scoring", "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}, "note": "在线原始统计已完成；adapter/M3 接线 pending 期间候选分值恒 null、不入 V_score；禁止用完整停留段中位数冒充"},
-    {"dim": "D2", "name": "flow_ratio", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "raw_gate_state": "not_computable", "final_qualification": "not_scoring", "not_ready_reason": {"layer": "engineering", "detail": "D2_integration_pending"}, "note": "待决映射保留适用性（M2）：不移出 A，集成未就绪"},
-    {"dim": "D5", "name": "resultant_R", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "raw_gate_state": "not_computable", "final_qualification": "not_scoring", "not_ready_reason": {"layer": "engineering", "detail": "D5_integration_pending"}, "note": "D5 为方向集中度 resultant_R（无量纲）；保留适用性，集成未就绪"}
+    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "unit": "person/m2"}, "inmv": 91.666667, "inmv_display": 91.67, "direction": "forward", "state": "valid", "local_eligible": true, "scoring_eligible": true, "normalization": {"L": 0.2, "U": 2.0, "saturated": false, "basis": "candidate_P10_P90"}, "note": "D1 唯一主标量为 peak_per_m2；mean 仅附列展示不参与归一化"},
+    {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "components": [{"component": "N_stag", "raw": 7, "bounds": [0, 20], "component_score": 0.35, "scale": "0-1"}, {"component": "growth_per_s", "raw": 0.0132, "bounds": [0, 0.04], "component_score": 0.33, "scale": "0-1", "growth_basis": "ok"}], "inmv": 34.0, "direction": "forward", "state": "valid", "local_eligible": true, "scoring_eligible": true, "normalization": {"basis": "component_equal_weight", "note": "两成分域内等权合成域 0-100 分值；成分尺度 0-1 与域尺度 0-100 分开；缺一则 D3 整体 missing"}},
+    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "local_eligible": true, "scoring_eligible": true, "normalization": {"basis": "phase_reference_deviation", "note": "阶段参考偏离率尺度 0-100；与原始速度分列，不重复百分号"}},
+    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "local_eligible": true, "scoring_eligible": true, "normalization": {"L": 0.0, "U": 1.0, "basis": "candidate_unit_interval"}, "note": "D6 为逆向比例（无量纲）；corridor 适用且关键；M3 正向映射：逆向比例越高 INMV 越高"},
+    {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 8.4, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state": "missing", "local_eligible": true, "scoring_eligible": false, "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}, "note": "在线原始统计已完成；adapter/M3 接线 pending 期间候选分值恒 null、不入 V_score；禁止用完整停留段中位数冒充"},
+    {"dim": "D2", "name": "flow_ratio", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "local_eligible": false, "scoring_eligible": false, "not_ready_reason": {"layer": "engineering", "detail": "D2_integration_pending"}, "note": "待决映射保留适用性（M2）：不移出 A，集成未就绪"},
+    {"dim": "D5", "name": "resultant_R", "source": "tracks", "raw": null, "inmv": null, "state": "config_not_ready", "local_eligible": false, "scoring_eligible": false, "not_ready_reason": {"layer": "engineering", "detail": "D5_integration_pending"}, "note": "D5 为方向集中度 resultant_R（无量纲）；保留适用性，集成未就绪"}
   ],
   "diagnostics": [
     {"dim": "D8", "name": "trend", "state": "diagnostic_only", "raw": {"slope_per_min": 0.4, "unit": "person/min"}, "note": "D8 恒诊断域，不入 A/V/V_score，不参与任何聚合"}
@@ -190,10 +199,14 @@ v0.2，待最终验收）。差异明细见
 手算复核（候选单域分值，未舍入存储）：D1 = (1.85−0.2)/(2.0−0.2)×100
 = 91.666667；D3 = ((7/20)+(0.0132/0.04))/2×100 = (0.35+0.33)/2×100 =
 34.0；D4 = (1.2−1.05)/1.2×100 = 12.5；D6 = 0.18/1.0×100 = 18.0。
-窗口边界遵循 `frame_start = index × window_frames`、`timestamp_s =
-frame_index / fps`（300 帧/窗、30 fps，index 12 → 帧 3600–3899 →
-120.0–129.97 s）；D7 在线下界 8.4 s 不超过截至窗口末的实际观测
-时长（129.97 s）。
+窗口边界遵循 `frame_start = index × step_frames`、`timestamp_s =
+frame_index / fps`（300 帧/窗、步长 300、30 fps，index 12 → 帧
+3600–3899）；时间戳保留 frame/fps 计算精度（end_ts = 3899/30 =
+129.966667，展示层才舍入为 129.97）；D3 非首窗 `growth_basis: "ok"`
+（增长分母为相邻可评估统计时点的实际时间差，源码
+zone_metrics_dynamic 口径；first_window/prev_unusable/degenerate_dt
+仅在对应情形出现）；D7 在线下界 8.4 s 不超过截至窗口末的实际观测
+时长（129.966667 s）。
 V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domains=4，
 候选口径）；`csi: null` 为当前工程真实状态（M5 未实施、M4 输出恒 null），
 **本接口不提供候选综合分值载荷**；D2/D5 保留适用性（A 含 D2/D5）但
@@ -207,7 +220,7 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "contract_version": "1.2",
   "config_version": "csi-candidate-0.1",
   "rules_config_version": "csi-rules-v3.1",
-  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
+  "window_config": {"window_frames": 300, "step_frames": 300, "min_samples": 200, "coverage_min": 0.8, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度/步长/帧率与采样门槛"},
   "candidate": true,
   "data_origin": "synthetic",
   "run_mode": "replay",
@@ -216,17 +229,19 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "status": "not_evaluable",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
-  "window_id": {"index": 13, "revision": 1, "frame_start": 3900, "frame_end": 4199, "start_ts": 130.0, "end_ts": 139.97, "last_valid_frame": 4199, "last_valid_ts": 139.97},
+  "window_id": {"index": 13, "revision": 1, "frame_start": 3900, "frame_end": 4199, "start_ts": 130.0, "end_ts": 139.966667, "last_valid_frame": 4199, "last_valid_ts": 139.966667},
   "time_basis": "video_relative",
   "generated_at": 1764348810,
   "not_evaluable_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"},
+  "raw_gate_state": "failed",
+  "final_qualification": "not_evaluable",
   "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": [], "V_score": [], "critical": ["D1", "D3", "D6"]},
   "sets_note": "标定无效窗口 V 为空（原始质量门控不输出有效集合），V_score 不适用；A/Critical 为区域静态配置，缺失原因见 not_evaluable_reason",
   "csi": null,
   "level": null,
   "metrics": [
-    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": null, "mean_per_m2": null, "unit": "person/m2"}, "inmv": null, "direction": "forward", "state": "missing", "raw_gate_state": "not_computable", "final_qualification": "not_scoring", "missing_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"}},
-    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": null, "unit": "m/s"}, "inmv": null, "direction": "reverse", "state": "missing", "raw_gate_state": "not_computable", "final_qualification": "not_scoring", "missing_reason": {"layer": "quality", "detail": "calibration_invalid: absolute_speed_unavailable"}}
+    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": null, "mean_per_m2": null, "unit": "person/m2"}, "inmv": null, "direction": "forward", "state": "missing", "local_eligible": false, "scoring_eligible": false, "missing_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"}},
+    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": null, "unit": "m/s"}, "inmv": null, "direction": "reverse", "state": "missing", "local_eligible": false, "scoring_eligible": false, "missing_reason": {"layer": "quality", "detail": "calibration_invalid: absolute_speed_unavailable"}}
   ],
   "quality": {"usable": false, "valid_frame_coverage": 0.95, "det_coverage": "N/A", "track_obs_to_det_ratio": 0.79, "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall", "calibration": {"valid": false, "source": null, "version": null, "reason": "no_calibration"}},
   "trend": {"slope_per_min": 0.3, "unit": "person/min", "coverage": 0.95, "coverage_gated": true},
@@ -247,17 +262,19 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   "contract_version": "1.2",
   "config_version": "csi-candidate-0.1",
   "rules_config_version": "csi-rules-v3.1",
-  "window_config": {"window_frames": 300, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度与帧率"},
+  "window_config": {"window_frames": 300, "step_frames": 300, "min_samples": 200, "coverage_min": 0.8, "fps": 30.0, "window_s": 10.0, "note": "窗口配置快照：结果绑定时生效的窗口长度/步长/帧率与采样门槛"},
   "candidate": true,
   "data_origin": "synthetic",
   "run_mode": "replay",
   "purpose": "candidate",
   "formal_scoring_permitted": false,
   "status": "not_evaluable",
-  "not_evaluable_reason": {"layer": "eligibility", "detail": "candidate_min_valid_domains_not_met: |V_score|=3 < min_valid_domains=4; critical D1 degraded (display_only)"},
+  "not_evaluable_reason": {"layer": "eligibility", "detail": "candidate_min_valid_domains_not_met: |V_score|=3 < min_valid_domains=4; critical D1 degraded (local_eligible only)"},
+  "raw_gate_state": "degraded",
+  "final_qualification": "candidate_not_met",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
-  "window_id": {"index": 14, "revision": 1, "frame_start": 4200, "frame_end": 4499, "start_ts": 140.0, "end_ts": 149.97, "last_valid_frame": 4499, "last_valid_ts": 149.97},
+  "window_id": {"index": 14, "revision": 1, "frame_start": 4200, "frame_end": 4499, "start_ts": 140.0, "end_ts": 149.966667, "last_valid_frame": 4499, "last_valid_ts": 149.966667},
   "time_basis": "video_relative",
   "generated_at": 1764348825,
   "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": ["D3", "D4", "D6"], "V_score": ["D3", "D4", "D6"], "critical": ["D1", "D3", "D6"]},
@@ -267,11 +284,11 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   "csi_null_reason": "formal_scoring_pending_signoff",
   "level": null,
   "metrics": [
-    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "partial_exclusion_lower_bound": 1.62, "unit": "person/m2"}, "inmv": null, "direction": "forward", "state": "degraded", "raw_gate_state": "degraded", "final_qualification": "display_only", "degraded_reason": {"layer": "quality", "detail": "partial_exclusion_lower_bound: 观测峰值受部分排除影响，真实密度下界 1.62 person/m2；降级展示、不入评分"}, "note": "降级依据 partial_exclusion 口径（无 GT 时 det_coverage 保持 N/A，不以覆盖率数值冒充降级依据）；按现行 M4 不进入 V，不自动获得有效评分资格"},
-    {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "inmv": 34.0, "direction": "forward", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible"},
-    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible"},
-    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "raw_gate_state": "computable", "final_qualification": "scoring_eligible"},
-    {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 6.8, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state": "missing", "raw_gate_state": "computable", "final_qualification": "not_scoring", "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}}
+    {"dim": "D1", "name": "peak_density", "source": "dets", "raw": {"peak_per_m2": 1.85, "mean_per_m2": 1.42, "unit": "person/m2", "peak_basis": "reliable_lower_bound"}, "inmv": null, "direction": "forward", "state": "degraded", "local_eligible": true, "scoring_eligible": false, "degraded_reason": {"layer": "quality", "detail": "partial_exclusion：raw peak_per_m2 本身按可靠下界口径给出（部分排除后的保守值 1.85 person/m2）；降级展示、不入评分；无 GT 时 det_coverage 保持 N/A，不以覆盖率数值充当降级依据"}, "note": "降级值按可靠下界口径展示并注明原因；按现行 M4 不进入 V，不自动获得有效评分资格"},
+    {"dim": "D3", "name": "stagnation", "source": "tracks", "raw": {"N_stag": 7, "growth_per_s": 0.0132, "unit": "person|person/s"}, "inmv": 34.0, "direction": "forward", "state": "valid", "local_eligible": true, "scoring_eligible": true},
+    {"dim": "D4", "name": "speed", "source": "tracks", "raw": {"person_median_mps": 1.05, "unit": "m/s"}, "deviation": {"phase_reference_mps": 1.2, "deviation_ratio": 0.125, "formula": "clip((mu-v)/mu,0,1), mu>0"}, "inmv": 12.5, "inmv_display": 12.5, "direction": "reverse", "state": "valid", "local_eligible": true, "scoring_eligible": true},
+    {"dim": "D6", "name": "reverse_ratio", "source": "tracks", "raw": {"reverse_ratio": 0.18}, "inmv": 18.0, "direction": "forward", "state": "valid", "local_eligible": true, "scoring_eligible": true},
+    {"dim": "D7", "name": "dwell_online_lower_bound", "source": "tracks", "raw": {"median_lower_bound_s": 6.8, "n_persons": 7, "unit": "s"}, "online_stats": {"available": true, "stats_version": "dwell_online_PR25", "entry_basis": "window_end_present"}, "adapter_wiring": {"state": "pending", "detail": "adapter_m3_wiring_pending_signoff"}, "inmv": null, "state": "missing", "local_eligible": true, "scoring_eligible": false, "missing_reason": {"layer": "engineering", "detail": "dwell_online_stats_ready_scoring_not_wired"}}
   ],
   "human_review": {"evidence_checked": false, "recommended": false, "note": "无可靠异常证据：不得因候选分数或降级状态自行产生人工核查提示"},
   "quality": {"usable": true, "valid_frame_coverage": 0.88, "det_coverage": "N/A", "track_obs_to_det_ratio": 0.79, "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall", "calibration": {"valid": true, "source": "synthetic", "version": "syn-calib-0.1", "reason": "partial_exclusion_degraded"}, "degraded_dims": ["D1"]},
@@ -280,15 +297,17 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
 ```
 
 要点：关键域 D1 降级且 |V_score| = 3 < min_valid_domains=4，候选
-评分资格不足，`status: "not_evaluable"`（数据本身可用：
-`quality.usable: true`），独立可靠原始指标（D1 降级 raw 与下界）
-与候选单域分值（D3/D4/D6 INMV）**仍可展示**；D1 降级依据
-partial_exclusion 口径（无 GT 时 `det_coverage: "N/A"`，不使用
-未经 GT 支撑的覆盖率数值）；双资格字段在 A/B/C 中位置统一为
-平铺 `raw_gate_state`（原始门控）与 `final_qualification`（最终
-资格），degraded 域为 `degraded / display_only` 且**不出现在
-V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触发
-提示；`n_excluded_pairs` 等排除留痕计数未生产，本示例不携带、
+评分资格不足，`status: "not_evaluable"`、`final_qualification:
+"candidate_not_met"`（数据本身可用：`quality.usable: true`、窗口级
+`raw_gate_state: "degraded"`），独立可靠原始指标（D1 降级 raw 按
+可靠下界口径）与候选单域分值（D3/D4/D6 INMV）**仍可展示**；D1
+降级依据 partial_exclusion 口径（无 GT 时 `det_coverage: "N/A"`，
+不使用未经 GT 支撑的覆盖率数值）；域级双资格字段在 A/B/C 中位置
+统一为平铺 `local_eligible` / `scoring_eligible`，degraded 域为
+`true / false` 且**不出现在 V/V_score**；窗口级 `raw_gate_state` /
+`final_qualification` 为独立顶层字段，不替代域级双资格；人工核查
+提示仍独立于 level，降级状态不得自行触发提示；`n_excluded_pairs`
+等排除留痕计数未生产，本示例不携带、
 不伪造。
 
 ### 字段约定
@@ -308,14 +327,15 @@ V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触
   保留适用性；**统一废弃 `pending_config` 旧措辞**）/
   `diagnostic_only`（D8）；非适用/诊断域从 missing 集合单列，不伪装
   缺失；
-- **域级资格字段（A/B/C 示例统一平铺位置）**：`raw_gate_state`
-  （原始质量门控输出：`computable` / `degraded` / `excluded` /
-  `not_computable`）与 `final_qualification`（归一化后最终资格：
-  `scoring_eligible` / `display_only` / `not_scoring` / `unknown`）；
-  degraded 域 `raw_gate_state: degraded` 时原始值仍可展示
-  （`final_qualification: display_only`），但不得自动为
-  `scoring_eligible`；`n_excluded_pairs` 等未生产字段保持 PENDING 占位，
-  不伪造数值；
+- **域级双资格字段（A/B/C 示例统一平铺位置）**：`local_eligible`
+  （本窗口局部可计算/可展示）与 `scoring_eligible`（严格进入评分
+  流程）双布尔；degraded 域 `local_eligible: true` 时原始值仍可
+  展示，但 `scoring_eligible` 不得自动为 true；窗口级另有独立字段
+  `raw_gate_state`（原始质量门控：`passed` / `degraded` / `failed`）
+  与 `final_qualification`（归一化后窗口级最终资格：
+  `candidate_met` / `candidate_not_met` / `not_evaluable`），与
+  域级双资格并存、不互相替代；`n_excluded_pairs` 等未生产字段保持
+  PENDING 占位，不伪造数值；
 - **时间合同（2026-12-18 会签确认）**：`generated_at`（Unix 秒，结果
   生成时刻，服务端时钟）；`window_id.last_valid_ts`（实际末次有效观测，
   视频相对时间）；`time_basis`（时间基声明）；服务连接状态（`/health`
@@ -354,12 +374,12 @@ V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触
 
 | 端点 | 说明 |
 |---|---|
-| `GET /sessions` | 会话发现（session_id、数据目录、配置身份、时间基与起止），供前端在无任何本地状态时发现可查询会话 |
-| `GET /zones` | 区域列表（zone_id、类型、瓶颈属性、坐标系声明） |
-| `GET /result/latest?zone_id=&session_id=` | 最新窗口结果（含三元组；无则 no_data） |
-| `GET /result/window?zone_id=&session_id=&index=` | 指定窗口结果（按 window_id.index 精确定位） |
-| `GET /series?zone_id=&session_id=&metric=csi&from=&to=&offset=&limit=` | 历史序列（csi/level/单指标 INMV），排序与分页见 5.2 |
-| `GET /quality/latest?zone_id=&session_id=` | 最新质量面板（覆盖率、标定状态、比值语义、not_evaluable 原因） |
+| `GET /sessions` | 会话发现（session_id、标签、配置身份、时间基与起止；**不暴露内部数据目录实际路径**），供前端在无任何本地状态时发现可查询会话 |
+| `GET /zones?session_id=&scope=` | 区域列表（zone_id、类型、瓶颈属性、坐标系声明） |
+| `GET /result/latest?zone_id=&session_id=&scope=&snapshot=` | 最新窗口结果（含三元组；无则 no_data） |
+| `GET /result/window?zone_id=&session_id=&index=&scope=&snapshot=` | 指定窗口结果（按 window_id.index 精确定位） |
+| `GET /series?zone_id=&session_id=&metric=csi&from=&to=&offset=&limit=&scope=&snapshot=` | 历史序列（csi/level/单指标 INMV），排序与分页见 5.2 |
+| `GET /quality/latest?zone_id=&session_id=&scope=&snapshot=` | 最新质量面板（覆盖率、标定状态、比值语义、not_evaluable 原因） |
 | `GET /health` | 服务与数据目录健康；异常时 fault 结构 |
 
 - 端点风格确认为**查询参数风格**（不引入 RESTful 路径参数改造）；
@@ -368,12 +388,17 @@ V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触
 - **配置身份五元组**：查询作用域与 `revision` 作用域均须同时区分
   **session_id、zone_id、`config_version`（参考/阈值配置）、
   `rules_config_version`（规则配置版本）与窗口配置身份**
-  （`window_config` 快照内容，如窗口长度/帧率）；同 zone 在不同
-  配置身份下的结果视为不同数据域；
-- 各端点响应**回显完整查询身份**（session_id / zone_id /
-  config_version / rules_config_version / window_config 快照或哈希 /
-  查询 snapshot token），前端逐请求比对身份，不一致即按第 5.4 节
-  保守拒绝（沿用 PR #27 验收的数据身份校验纪律）；
+  （`window_config` 快照内容，如窗口长度/步长/帧率）；同 zone 在
+  不同配置身份下的结果视为不同数据域。端点以 `scope` 参数承载
+  后四项配置身份（显式四参数或等效 `scope_id`，二选一，W2 实现前
+  再定），与 session_id / zone_id 共同构成完整查询作用域；
+- **snapshot token 传递方式**：服务端在分页响应中返回不透明
+  `snapshot` token，前端后续分页请求原样回传；token 与查询条件及
+  配置身份绑定，不匹配不得复用（见 5.2）；
+- 各端点响应**回显完整查询身份**（session_id / zone_id / scope 各
+  项 / window_config 快照或哈希 / snapshot token），前端逐请求比对
+  身份，不一致即按第 5.4 节保守拒绝（沿用 PR #27 验收的数据身份
+  校验纪律）；
 - 多区域全局视图**不新增聚合端点**：由前端对每个区域独立请求
   `/result/latest`（第 18 项已确认）。
 
@@ -381,22 +406,20 @@ V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触
 
 - `/series` 统一按 `window_id.index` **降序**返回（新窗口在前），
   使用 `offset` / `limit` 分页；
-- **W2 必须实现固定查询快照或等效的冻结结果视图**：
+- **W2 必须实现固定查询快照或等效的冻结结果视图，为强制交付要求**
+  （不允许仅以 index 上界的弱一致分页作为过渡交付）：
   1. 仅固定最大 index 上界**不足以**防止旧窗口修订改变分页视图
      （低 index 窗口的 revision 更新会改变该页内容）；因此每轮
      分页查询须在**冻结快照**上进行，分页期间新窗口插入或旧窗口
      修订**不得改变已定页的组成**；
-  2. 快照一致性**优先采用不透明 snapshot token**（候选设计，跟随
-     响应返回、后续请求原样回传）。**注意：snapshot token 为候选
-     机制，服务端尚未实现，本文档不宣称其已可用**；未实现前以
-     `window_id.index` 区间上界（固定本轮快照或显式查询上界）约束
-     分页范围；
+  2. 快照一致性采用**不透明 snapshot token**（跟随响应返回、后续
+     分页请求原样回传；token 的生成与校验为 W2 服务端职责）；
   3. snapshot token 与其**查询条件及配置身份五元组绑定**
      （session / zone / config_version / rules_config_version /
      窗口配置身份）；token 与当前查询条件或配置身份不匹配时
      不得复用；
-- 快照失效（token 过期、上界被压缩或配置身份变更）时服务端返回
-  错误（见 5.4），前端重查首屏，不得在原快照上续翻。
+- 快照失效（token 过期或配置身份变更）时服务端返回错误（见 5.4），
+  前端重查首屏，不得在原快照上续翻。
 
 ### 5.3 窗口修订与刷新（第 16 项已确认）
 
@@ -501,7 +524,8 @@ V/V_score**；人工核查提示仍独立于 level，降级状态不得自行触
     评分许可（§一）；
 12. **已确认**：`rules_config_version` 与 `window_config` 快照入结果
     schema 顶层（§一、§四）；
-13. **已确认**：质量面板采用双资格分层（字段统一为 `raw_gate_state` /
+13. **已确认**：质量面板采用域级双资格分层（`local_eligible` /
+    `scoring_eligible`；窗口级另有独立 `raw_gate_state` /
     `final_qualification`），区分原始门控与最终评分资格、历史未知
     资格与真实空集合；`n_excluded_pairs` 等未生产字段保持 PENDING，
     不伪造（§二）；
