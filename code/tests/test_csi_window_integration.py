@@ -37,6 +37,19 @@ csi_quality_gate → csi_inmv，D7 另经 csi_dwell_online），禁止手拼最�
 23. 门槛 3 不得恢复候选资格（显式 ValueError，不得降低）；
 24. 原始门控 computable 但归一化参考失败后最终资格不足。
 
+限定收尾 A/B/C（第二轮复审裁定，FA–FC）：
+
+FA1 读取/计算期间输入被替换（构造即拒绝）；FA2 同区域同人数仅
+track_id 变化（frame≥20 换 ID）→ loaded 实际载荷指纹拒绝；FA3 内存
+标定/ROI 变化拒绝；FA4 已登记 calib/count_curve 从 loaded/identity
+清单删除 → 双向一致拒绝；FA5 frame_status 缺帧不得默认 VALID；
+FB1 实际 live 场景使用 entry 阶段参考 → D4 missing；FB2 用途错配；
+FB3 无显式用途准入配置不擅造映射；FB4 调用方 stage 错误不经静默
+重写恢复资格；FB5 同方向版本不同向量 → D6 missing；FC1 真实 D7 旧窗
+结果误用/无可信窗口标记 → adapter missing；FC2 ok 与样本数矛盾；
+FC3 统计配置快照与共享配置不一致；FC4 非字典 identity/None/巨大
+fps 明确拒绝不崩溃。
+
 **合成证据隔离声明（整改 B1）**：本文件全部参考（admission 证据
 "synthetic_fixture_not_real_cosign"）与会签（wiring.SIGNOFFS 合成夹具）
 均为合成测试夹具，仅驱动候选链路验收，**不冒充真实会签或实际采集
@@ -57,6 +70,7 @@ import csi_rules as cr                       # noqa: E402
 import csi_inmv as m3                        # noqa: E402
 import csi_window_adapter as wa              # noqa: E402
 import csi_window_integration as wi            # noqa: E402
+import csi_dwell_online as d7mod             # noqa: E402  PR #25 已验收统计
 import rq2_joint_consume as rj               # noqa: E402
 import test_csi_m1_m2_m4_wiring as wiring    # noqa: E402  复用 v1.3 合法目录构造
 
@@ -78,18 +92,28 @@ ZONES_AO = {"camera_id": "cam_01",
             "coordinate_system": "image_px_top_left_y_down",
             "zones": [{"name": "A", "type": "open", "x1": 0, "y1": 0,
                        "x2": 100, "y2": 100}]}
+# 合成准入证据隔离标注（不得冒充真实会签/实际采集，整改 B1）
+SYNTHETIC_EVIDENCE = "synthetic_fixture_not_real_cosign"
+# 收尾 B：D4 用途候选准入配置（显式声明 basis+版本+合成证据留痕；不得
+# 擅造 region_purpose → D4 语义映射；缺失 → D4 保守 missing）
+D4_PURPOSE_ADM = {"basis": "normal_circulation",
+                  "version": "d4p-cand-v1",
+                  "evidence": SYNTHETIC_EVIDENCE}
 CFG_A = {"zone_type": "corridor", "bottleneck": "false",
          "activity_phase": "live", "mode": "formal",
          "region_purpose": None,
          "main_directions": {"vector": [1, 0], "version": "md-v1"},
+         "d4_purpose_admission": dict(D4_PURPOSE_ADM),
          "signoffs": SIGNOFFS}
 CFG_B = {"zone_type": "open", "bottleneck": "false",
          "activity_phase": "live", "mode": "formal",
          "region_purpose": None, "main_directions": None,
+         "d4_purpose_admission": dict(D4_PURPOSE_ADM),
          "signoffs": SIGNOFFS}
 CFG_AO = {"zone_type": "open", "bottleneck": "false",
           "activity_phase": "live", "mode": "formal",
           "region_purpose": None, "main_directions": None,
+          "d4_purpose_admission": dict(D4_PURPOSE_ADM),
           "signoffs": SIGNOFFS}
 ZONE_CFGS_AB = {"A": CFG_A, "B": CFG_B}
 
@@ -99,8 +123,6 @@ REF_VERSION = "ref-cand-0.1"
 # 合成 D4 阶段参考作用域（space=A；供 A 区消费；B1：他区作用域不得误用）
 D4_SCOPE = {"caliber": "person_median_mps", "space": "A",
             "phase": "live", "purpose": "normal_circulation"}
-# 合成准入证据隔离标注（不得冒充真实会签/实际采集，整改 B1）
-SYNTHETIC_EVIDENCE = "synthetic_fixture_not_real_cosign"
 
 
 def check(name, cond, detail=""):
@@ -742,9 +764,10 @@ def main():
             joint=joint_t6, loaded=loaded_t6, zone="A", window_index=2,
             identity=make_identity(joint_t6, "A", 2),
             references=make_references(), allow_d7_candidate=True)
-        check("C18a loaded 前缀帧状态篡改 → D7 完整前缀对账拒绝",
+        check("C18a loaded 前缀帧状态篡改 → D7 完整前缀/载荷指纹拒绝",
               out["integration_state"] == "rejected"
               and any("same_source_prefix_mismatch" in r
+                      or "loaded_payload_mismatch" in r
                       for r in out["rejection_reasons"]),
               str(out["rejection_reasons"]))
         # (b) joint per_frame 帧缺失 → 可信印记/前缀核验拒绝
@@ -827,6 +850,8 @@ def main():
         roi_v = ident_a["roi_version"]
         good_adm = {"session_id": "sess_1", "zone_id": "A",
                     "roi_version": roi_v, "direction_version": "md-v1",
+                    "direction_digest": wi.direction_config_digest(joint1,
+                                                                   "A"),
                     "evidence": SYNTHETIC_EVIDENCE}
         # (a) 主方向已配置但无单向准入证据 → D6 保守 missing
         out = integrate(joint1, loaded1, "A", 2,
@@ -922,8 +947,298 @@ def main():
                   for r in fq["reasons"]))
         null_contract("C24", out)
 
+        # =================================================================
+        # 限定收尾 A/B/C（第二轮复审裁定，集成 v0.3）
+        # =================================================================
+
+        # ---- 收尾 A1：读取/计算期间输入被替换 → 构造即拒绝 --------------
+        d_sa = wiring.make_dir(td / "sa1x", dets1, trks1, n_frames=N_FRAMES,
+                               calib=dict(CALIB, session_id="sess_sa1x"),
+                               session="sess_sa1x", zones_cam=ZONES_AB)
+        orig_consume = rj.joint_consume
+
+        def _evil_consume(loaded, **kw):
+            p = Path(loaded["input_files"]["tracks.csv"])
+            p.write_text(p.read_text(encoding="utf-8") + "# tampered\n",
+                         encoding="utf-8")
+            return orig_consume(loaded, **kw)
+
+        wi.rj.joint_consume = _evil_consume
+        try:
+            expect_value_error(
+                "FA1 读取/计算期间输入被替换 → trusted_consume 拒绝",
+                lambda: wi.trusted_consume(
+                    d_sa, coverage_min=WC["coverage_min"],
+                    window_frames=WIN, step_frames=WIN,
+                    zone_cfgs=ZONE_CFGS_AB,
+                    min_samples=WC["min_samples"]))
+        finally:
+            wi.rj.joint_consume = orig_consume
+
+        # ---- 收尾 A2/A3：loaded 实际载荷内存替换（含同区域同人数仅
+        #      track_id 变化）→ 载荷指纹拒绝，不与旧 joint 混合消费 ----
+        loaded_fa2, joint_fa2 = build(td / "fa2", dets1, trks1,
+                                      session="sess_fa2")
+        loaded_tid = copy.deepcopy(loaded_fa2)
+        for t in loaded_tid["tracks"]:
+            if int(t["frame_id"]) >= 20:    # 自 frame 20 更换轨迹 ID
+                t["track_id"] = t["track_id"] + 1000
+        # 每帧区域人数不变（仅身份变化）→ 旧 joint 的 per_frame 仍"对账
+        # 通过"，必须靠 loaded 实际解析载荷指纹拒绝
+        out = wi.integrate_window(
+            joint=joint_fa2, loaded=loaded_tid, zone="A", window_index=2,
+            identity=make_identity(joint_fa2, "A", 2),
+            references=make_references(), allow_d7_candidate=True)
+        check("FA2 同区域同人数仅 track_id 变化（frame≥20 换 ID）→ "
+              "loaded 载荷指纹拒绝",
+              out["integration_state"] == "rejected"
+              and any("loaded_payload_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        null_contract("FA2", out)
+        loaded_nc = copy.deepcopy(loaded_fa2)
+        loaded_nc["calib"] = None            # 内存标定被移除
+        out = wi.integrate_window(
+            joint=joint_fa2, loaded=loaded_nc, zone="A", window_index=2,
+            identity=make_identity(joint_fa2, "A", 2),
+            references=make_references())
+        check("FA3a 内存标定变化 → loaded 载荷指纹拒绝",
+              out["integration_state"] == "rejected"
+              and any("loaded_payload_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        loaded_nz = copy.deepcopy(loaded_fa2)
+        loaded_nz["zones"][0].polygon = [[0, 0], [10, 0], [10, 100],
+                                          [0, 100]]    # 内存 ROI 变化
+        out = wi.integrate_window(
+            joint=joint_fa2, loaded=loaded_nz, zone="A", window_index=2,
+            identity=make_identity(joint_fa2, "A", 2),
+            references=make_references())
+        check("FA3b 内存 ROI 几何变化 → loaded 载荷指纹拒绝",
+              out["integration_state"] == "rejected"
+              and any("loaded_payload_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- 收尾 A4：完整文件清单双向一致（已登记文件不得删除绕过）---
+        loaded_fa4, joint_fa4 = build(td / "fa4", dets1, trks1,
+                                      session="sess_fa4")
+        loaded_dcal = copy.deepcopy(loaded_fa4)
+        del loaded_dcal["input_files"]["calib.json"]
+        out = wi.integrate_window(
+            joint=joint_fa4, loaded=loaded_dcal, zone="A", window_index=2,
+            identity=make_identity(joint_fa4, "A", 2),
+            references=make_references())
+        check("FA4a 已登记 calib.json 从 loaded 清单删除 → 双向一致拒绝",
+              out["integration_state"] == "rejected"
+              and any("registered_input_removed_from_loaded" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        loaded_dcc = copy.deepcopy(loaded_fa4)
+        del loaded_dcc["input_files"]["count_curve.csv"]
+        out = wi.integrate_window(
+            joint=joint_fa4, loaded=loaded_dcc, zone="A", window_index=2,
+            identity=make_identity(joint_fa4, "A", 2),
+            references=make_references())
+        check("FA4b 已登记 count_curve.csv 从 loaded 清单删除 → 拒绝",
+              out["integration_state"] == "rejected"
+              and any("registered_input_removed_from_loaded" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+        ident_dcal = make_identity(joint_fa4, "A", 2)
+        del ident_dcal["input_fingerprints"]["calib.json"]
+        out = wi.integrate_window(
+            joint=joint_fa4, loaded=loaded_fa4, zone="A", window_index=2,
+            identity=ident_dcal, references=make_references())
+        check("FA4c calib.json 指纹从 identity 删除 → 完整清单拒绝",
+              out["integration_state"] == "rejected"
+              and any("未覆盖登记输入" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- 收尾 A5：缺失帧状态不得默认 VALID -------------------------
+        loaded_fs = copy.deepcopy(loaded_fa4)
+        del loaded_fs["frame_status"][7]
+        out = wi.integrate_window(
+            joint=joint_fa4, loaded=loaded_fs, zone="A", window_index=2,
+            identity=make_identity(joint_fa4, "A", 2),
+            references=make_references(), allow_d7_candidate=True)
+        check("FA5 frame_status 缺帧（第 7 帧）→ 拒绝（不得默认 VALID）",
+              out["integration_state"] == "rejected"
+              and any("loaded_payload_mismatch" in r
+                      or "same_source_prefix_mismatch" in r
+                      for r in out["rejection_reasons"]),
+              str(out["rejection_reasons"]))
+
+        # ---- 收尾 B-D4：阶段必须等于实际 activity_phase -----------------
+        refs_entry = make_references()
+        refs_entry["D4"]["scope"] = dict(refs_entry["D4"]["scope"],
+                                         phase="entry")
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=make_identity(joint1, "A", 2, references=refs_entry),
+            references=refs_entry)
+        d4e = out["scores"]["scores"]["D4"]
+        check("FB1 实际 live 场景使用 entry 阶段参考 → D4 保守 missing",
+              out["integration_state"] == "integrated"
+              and "D4" in out["raw_valid_set"]
+              and d4e["missing"] and "D4" not in out["V_score"]
+              and "scope" in d4e["reason"], str(d4e["reason"]))
+        # 用途错配：区域候选用途准入为排队语义，参考为通行语义
+        CFG_A_Q = dict(CFG_A,
+                       d4_purpose_admission={"basis": "normal_queuing",
+                                             "version": "d4p-cand-v1",
+                                             "evidence": SYNTHETIC_EVIDENCE})
+        loaded_fb2, joint_fb2 = build(td / "fb2", dets1, trks1,
+                                      session="sess_fb2",
+                                      zone_cfgs={"A": CFG_A_Q, "B": CFG_B})
+        out = integrate(joint_fb2, loaded_fb2, "A", 2)
+        d4q = out["scores"]["scores"]["D4"]
+        check("FB2 用途错配（排队准入 vs 通行参考）→ D4 保守 missing",
+              out["integration_state"] == "integrated"
+              and d4q["missing"] and "D4" not in out["V_score"]
+              and "scope" in d4q["reason"], str(d4q["reason"]))
+        # 无显式用途准入配置 → 不擅造映射，保守 missing
+        CFG_A_NOP = {k: v for k, v in CFG_A.items()
+                     if k != "d4_purpose_admission"}
+        loaded_fb3, joint_fb3 = build(td / "fb3", dets1, trks1,
+                                      session="sess_fb3",
+                                      zone_cfgs={"A": CFG_A_NOP,
+                                                 "B": CFG_B})
+        out = integrate(joint_fb3, loaded_fb3, "A", 2)
+        d4n = out["scores"]["scores"]["D4"]
+        check("FB3 无显式用途准入配置 → D4 保守 missing（不擅造映射）",
+              out["integration_state"] == "integrated"
+              and d4n["missing"] and "D4" not in out["V_score"],
+              str(d4n["reason"]))
+        # 调用方 scope 错误不得经静默重写恢复资格：entry 阶段参考下，
+        # 调用方谎报 live stage 仍不得使 D4 恢复（口径一律取自可信快照，
+        # 参考阶段 entry ≠ 实际 live → missing）
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=make_identity(joint1, "A", 2, references=refs_entry),
+            references=refs_entry,
+            current_scopes={"D4": {"caliber": "person_median_mps",
+                                   "space": "A", "phase": "live",
+                                   "purpose": "normal_circulation"}})
+        d4c = out["scores"]["scores"]["D4"]
+        check("FB4 entry 参考下调用方谎报 live stage → 仍 missing（scope "
+              "错误不经静默重写恢复资格）",
+              out["integration_state"] == "integrated"
+              and d4c["missing"] and "D4" not in out["V_score"]
+              and "scope" in d4c["reason"],
+              str(d4c["reason"]))
+
+        # ---- 收尾 B-D6：同方向版本不同配置不得复用旧证据 ---------------
+        joint_fake_dir = copy.deepcopy(joint1)
+        joint_fake_dir["meta"]["main_direction_config"]["effective"]["A"] \
+            = [-1, 0]
+        bad_dir_dig = wi.direction_config_digest(joint_fake_dir, "A")
+        adm_bad_dir = dict(good_adm, direction_digest=bad_dir_dig)
+        out = integrate(joint1, loaded1, "A", 2,
+                      domain_context={"D6": dict(d6_base,
+                                                  admission=adm_bad_dir)})
+        check("FB5 同方向版本不同向量（配置摘要不符）→ D6 保守 missing",
+              out["integration_state"] == "integrated"
+              and out["scores"]["scores"]["D6"]["missing"]
+              and "D6" not in out["V_score"]
+              and "丢弃" in out["d6_note"], str(out["d6_note"]))
+
+        # ---- 收尾 C：D7 adapter 目标窗口/配置/ok 一致性 ---------------
+        roi_v1 = make_identity(joint1, "A", 1)["roi_version"]
+        valid_frames1 = {f for f, s in loaded1["frame_status"].items()
+                         if s == wi.zm.VALID}
+        obs_w1, _ = wi._d7_prefix(joint1, loaded1, "A", 10, 19)
+        stats_w1 = d7mod.dwell_online_stats(
+            obs_w1, "A", 10, 19, joint1["meta"]["fps"],
+            frame_valid=valid_frames1, min_samples=WC["min_samples"],
+            coverage_min=WC["coverage_min"], session_id="sess_1",
+            roi_version=roi_v1)
+        # (a) 真实 D7 模块生成的同会话同区域旧窗（W1）结果用于 W2 消费
+        built_old = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            d7_candidate=dict(stats_w1, _trusted_window={
+                "frame_start": 10, "frame_end": 19}))
+        check("FC1a 真实 D7 旧窗（W1）结果误用于 W2 → adapter 保守 missing",
+              built_old["indicator_states"]["D7"]["status"] == "missing"
+              and built_old["indicator_states"]["D7"]["reason"].startswith(
+                  "d7_candidate_invalid")
+              and "旧窗" in built_old["indicator_states"]["D7"]["reason"],
+              str(built_old["indicator_states"]["D7"]))
+        built_nomark = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            d7_candidate=stats_w1)
+        check("FC1b 无可信窗口标记的 D7 结果 → adapter 保守 missing",
+              built_nomark["indicator_states"]["D7"]["status"] == "missing"
+              and "可信窗口绑定缺失" in
+              built_nomark["indicator_states"]["D7"]["reason"],
+              str(built_nomark["indicator_states"]["D7"]))
+        # (b) quality_state=ok 与样本数量矛盾的反例
+        forged_ok = {"quality_state": "ok", "n_persons": 1,
+                     "median_lower_bound_s": 0.5,
+                     "coverage": {"ratio": 1.0, "valid_frames": 10,
+                                  "window_frames": 10},
+                     "config_snapshot": {"config_version": "d7-cand",
+                                         "fps": float(FPS),
+                                         "min_samples": 3,
+                                         "coverage_min": 0.8},
+                     "bindings": {"zone": "A", "session_id": "sess_1",
+                                  "roi_version": "f" * 64,
+                                  "binding_ok": True},
+                     "candidate_only": True,
+                     "_trusted_window": {"frame_start": 20, "frame_end": 29}}
+        built_okbad = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            d7_candidate=forged_ok)
+        check("FC2 quality_state=ok 与样本数量矛盾（1<3）→ adapter 保守 "
+              "missing，不补 0",
+              built_okbad["indicator_states"]["D7"]["status"] == "missing"
+              and "样本数量矛盾" in built_okbad["indicator_states"]["D7"]
+              ["reason"],
+              str(built_okbad["indicator_states"]["D7"]))
+        # (c) 统计配置快照与共享窗口配置不一致（min_samples 5 vs 3）
+        obs_w2, _ = wi._d7_prefix(joint1, loaded1, "A", 20, 29)
+        stats_ms5 = d7mod.dwell_online_stats(
+            obs_w2, "A", 20, 29, joint1["meta"]["fps"],
+            frame_valid=valid_frames1, min_samples=5,
+            coverage_min=WC["coverage_min"], session_id="sess_1",
+            roi_version=roi_v1)
+        built_ms5 = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            window_config=dict(WC),
+            d7_candidate=dict(stats_ms5, _trusted_window={
+                "frame_start": 20, "frame_end": 29}))
+        check("FC3 统计配置快照与共享窗口配置不一致（min_samples 5 vs 3）"
+              "→ adapter 保守 missing",
+              built_ms5["indicator_states"]["D7"]["status"] == "missing"
+              and "min_samples" in built_ms5["indicator_states"]["D7"]
+              ["reason"],
+              str(built_ms5["indicator_states"]["D7"]))
+        # (d) 非字典 identity / None identity / 不可表示巨大 fps → 明确
+        #     结构化拒绝，不逃逸 AttributeError/OverflowError
+        for label, bad_ident in (("非字典字符串", "not-a-dict"),
+                                 ("None", None), ("列表", ["x"])):
+            out = wi.integrate_window(
+                joint=joint1, loaded=loaded1, zone="A", window_index=2,
+                identity=bad_ident, references=make_references())
+            check(f"FC4a identity 非法类型（{label}）→ 结构化拒绝，不崩溃",
+                  out["integration_state"] == "rejected"
+                  and any("identity_missing" in r
+                          for r in out["rejection_reasons"]),
+                  str(out.get("rejection_reasons")))
+        ident_bigfps = make_identity(joint1, "A", 2)
+        ident_bigfps["fps"] = 10 ** 400    # 超出浮点表示的整数
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=ident_bigfps, references=make_references())
+        check("FC4b 不可表示巨大 fps（10**400）→ 明确拒绝，不溢出",
+              out["integration_state"] == "rejected"
+              and any("fps" in r for r in out["rejection_reasons"]),
+              str(out.get("rejection_reasons")))
+
     print(f"\n候选窗口集成验收 {'全部通过' if not FAILS else '失败'}："
-          "原 12 组场景 + 整改 C 十二反例（实际模块合成链路）")
+          "原 12 组场景 + 整改 C 十二反例 + 限定收尾 FA–FC"
+          "（实际模块合成链路）")
     return 1 if FAILS else 0
 
 

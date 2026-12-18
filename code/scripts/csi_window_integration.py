@@ -64,6 +64,7 @@
 用法（仓库根目录）：
     python code/tests/test_csi_window_integration.py
 """
+import copy
 import hashlib
 import json
 import math
@@ -80,7 +81,7 @@ import csi_inmv as m3                    # noqa: E402
 import csi_dwell_online as d7mod         # noqa: E402  PR #25 已验收统计
 import rq2_joint_consume as rj           # noqa: E402  双源联合消费
 
-INTEGRATION_VERSION = "csi-window-integration-v0.2"
+INTEGRATION_VERSION = "csi-window-integration-v0.3"
 # 现行冻结离线契约时间基（docs/RQ2_RQ3轨迹数据接口契约 v1.2.2：
 # timestamp_s = frame_index / fps，固定帧率）；其余时间基声明一律拒绝
 FIXED_FPS_TIME_BASE = "fixed_fps_offline_contract"
@@ -125,6 +126,49 @@ def _joint_digest(joint):
     payload = {k: joint.get(k) for k in
                ("meta", "per_frame", "windows", "dynamic_digest",
                 "v1_track_segments")}
+    return _json_digest(payload)
+
+
+def _canonical_loaded_payload(loaded):
+    """loaded 实际解析载荷的 JSON 规范形式（可信构造时实际内容）：
+    轨迹、帧状态、ROI 几何、标定、运行元数据、解析元数据。zone/calib
+    为对象，按显式属性清单取字段（polygon 顶点逐点列化）。"""
+    zones = [{"name": z.name, "zone_type": z.zone_type,
+              "bottleneck": bool(z.bottleneck),
+              "polygon": [list(p) for p in z.polygon]}
+             for z in (loaded.get("zones") or [])]
+    calib = loaded.get("calib")
+    calib_c = None
+    if calib is not None:
+        calib_c = {k: getattr(calib, k) for k in
+                   ("version", "camera_id", "source", "image_size",
+                    "homography", "direction", "coordinate_system",
+                    "gcp", "verification", "valid", "invalid_reason",
+                    "session")}
+    frame_status = loaded.get("frame_status") or {}
+    return {"run_meta": loaded.get("run_meta"),
+            "det_meta": loaded.get("det_meta"),
+            "track_meta": loaded.get("track_meta"),
+            "tracks": loaded.get("tracks"),
+            "frame_status": sorted(frame_status.items()),
+            "zones": zones,
+            "zones_meta": loaded.get("zones_meta"),
+            "calib": calib_c}
+
+
+def loaded_payload_digest(loaded):
+    """loaded 实际解析载荷规范指纹（收尾 A2）：同一次真实计算的输入
+    与输出一致——消费前重算并与可信构造时指纹对账，内存替换 tracks/
+    标定/ROI/帧状态（含同区域同人数仅 track_id 变化）即不符拒绝。"""
+    return _json_digest(_canonical_loaded_payload(loaded))
+
+
+def direction_config_digest(joint, zone):
+    """实际生效主方向配置内容摘要（收尾 B2-D6）：绑定主方向向量与
+    版本；同方向版本不同配置（向量被替换）不得复用旧单向准入证据。"""
+    md = (joint.get("meta") or {}).get("main_direction_config") or {}
+    payload = {"effective": (md.get("effective") or {}).get(zone),
+               "version": (md.get("versions") or {}).get(zone)}
     return _json_digest(payload)
 
 
@@ -191,7 +235,36 @@ def trusted_consume(model_dir, *, zones_path=None, calib_path=None,
     integrate_window 拒绝无印记或印记摘要不符的 joint——防止原 meta 下
     替换动态、占用或 D1 窗口结果；本入口不依赖调用方自报内容/哈希，
     全部指纹由本模块内部对实际文件重算（受信任调用边界，不宣称能验证
-    任意外部伪造字典）。"""
+    任意外部伪造字典）。
+
+    收尾 A1/A2：前置指纹在**实际解析之前**计算（固定输入快照），读取
+    与计算期间输入一致性经前置/后置对账保证；可信印记同时绑定 **loaded
+    实际解析载荷规范指纹**（tracks/帧状态/ROI 几何/标定/运行元数据）与
+    **实际使用的 zone_cfgs 配置快照及摘要**（D4 阶段/用途、D6 方向
+    配置绑定的可信来源），确保同一次真实计算的输入与输出一致（不要求
+    对抗恶意同进程调用者，不使用密码学签名）。"""
+    model_dir = Path(model_dir)
+    # ---- 收尾 A1：实际解析之前的前置指纹（固定输入快照）--------------
+    zones_file = Path(zones_path) if zones_path else model_dir / "zones.json"
+    if calib_path:
+        calib_file = Path(calib_path)
+    elif (model_dir / "calib.json").exists():
+        calib_file = model_dir / "calib.json"
+    else:
+        calib_file = None
+    pre_files = {"dets.csv": model_dir / "dets.csv",
+                 "tracks.csv": model_dir / "tracks.csv",
+                 "frame_status.csv": model_dir / "frame_status.csv",
+                 "run_summary.json": model_dir / "run_summary.json",
+                 "count_curve.csv": model_dir / "count_curve.csv",
+                 "zones.json": zones_file}
+    if calib_file is not None:
+        pre_files["calib.json"] = calib_file
+    missing = [k for k in _REQUIRED_INPUTS if not pre_files[k].exists()]
+    if missing:
+        raise ValueError(f"必需输入文件缺失 {missing}（不得直接跳过/伪造）")
+    pre = {k: _sha256(p) for k, p in pre_files.items() if p.exists()}
+
     loaded = rj.load_model_dir(model_dir, zones_path, calib_path,
                                allow_defaults=False)
     if loaded.get("allow_defaults"):
@@ -205,15 +278,15 @@ def trusted_consume(model_dir, *, zones_path=None, calib_path=None,
                if k not in files or not Path(files[k]).exists()]
     if missing:
         raise ValueError(f"必需输入文件缺失 {missing}（不得直接跳过/伪造）")
-    pre = {k: _sha256(p) for k, p in files.items()}
     joint = rj.joint_consume(loaded, coverage_min=coverage_min,
                              window_frames=window_frames,
                              step_frames=step_frames,
                              zone_cfgs=zone_cfgs, min_samples=min_samples)
+    # ---- 读取/计算期间输入一致性：后置指纹与前置固定快照对账 ----------
     post = {k: _sha256(p) for k, p in files.items()}
-    if pre != post:
-        raise ValueError("输入文件在读取/计算期间被修改（前置/后置指纹"
-                         "不一致），拒绝构造")
+    if set(post) != set(pre) or any(pre[k] != post[k] for k in post):
+        raise ValueError("输入文件在读取/计算期间被修改（前置固定快照与"
+                         "后置指纹不一致），拒绝构造")
     declared = (joint.get("meta") or {}).get("input_files") or {}
     for k, h in post.items():
         if declared.get(k) != h:
@@ -222,7 +295,11 @@ def trusted_consume(model_dir, *, zones_path=None, calib_path=None,
     _check_joint_loaded_structure(loaded, joint)
     joint[TRUSTED_STAMP_KEY] = {
         "digest": _joint_digest(joint),
-        "integration_version": INTEGRATION_VERSION}
+        "integration_version": INTEGRATION_VERSION,
+        "loaded_payload_digest": loaded_payload_digest(loaded),
+        "zone_cfgs_snapshot": copy.deepcopy(zone_cfgs) if zone_cfgs
+        else {},
+        "zone_cfgs_digest": _json_digest(zone_cfgs or {})}
     return loaded, joint
 
 
@@ -289,14 +366,21 @@ def verify_loaded_joint_binding(loaded, joint):
             reasons.append(f"loaded_joint_binding_mismatch: {name}（可选"
                            f"输入）实际 SHA-256 与 joint.meta 登记不符，"
                            "拒绝消费")
+    # ---- 收尾 A4：完整文件清单双向一致——joint.meta 已登记（含可选
+    # calib/count_curve）不得从 loaded 清单删除后绕过核验 ---------------
+    for name in declared:
+        if name not in files:
+            reasons.append(f"registered_input_removed_from_loaded: "
+                           f"joint.meta 登记的 {name} 已从 loaded 输入清单"
+                           "删除（双向一致不得绕过），拒绝")
     return reasons
 
 
 def _verify_trusted_stamp(joint):
-    """可信印记核验（整改 A2）：joint 必须经 trusted_consume 实际构造，
-    且消费内容摘要与印记一致（构造后替换动态/占用/D1 窗口结果或
-    per_frame/帧状态均导致摘要不符）。不以调用方自报内容和哈希作为
-    同源证明（无印记/摘要不符一律拒绝）。"""
+    """可信印记核验（整改 A2 + 收尾 A2）：joint 必须经 trusted_consume
+    实际构造，且消费内容摘要与印记一致（构造后替换动态/占用/D1 窗口
+    结果或 per_frame/帧状态均导致摘要不符）。不以调用方自报内容和
+    哈希作为同源证明（无印记/摘要不符一律拒绝）。"""
     st = joint.get(TRUSTED_STAMP_KEY)
     if not isinstance(st, dict):
         return ["untrusted_joint: joint 缺少可信构造印记（须经"
@@ -310,6 +394,28 @@ def _verify_trusted_stamp(joint):
         return ["trusted_digest_mismatch: joint 实际内容（动态/占用/D1 "
                 "窗口结果、per_frame/帧状态）与可信印记不符——构造后结果"
                 "被替换，拒绝消费"]
+    return []
+
+
+def _verify_loaded_payload(loaded, joint):
+    """收尾 A2：loaded 实际解析载荷与可信构造时冻结的规范指纹对账
+    （tracks/帧状态/ROI 几何/标定/运行元数据）——内存替换实际载荷
+    （含同区域同人数仅 track_id 变化）即不符拒绝；不得使修改后的
+    输入与旧 joint 混合消费。v0.3 起印记强制携带该摘要。"""
+    st = joint.get(TRUSTED_STAMP_KEY)
+    exp = st.get("loaded_payload_digest") if isinstance(st, dict) else None
+    if not _is_str(exp):
+        return ["trusted_stamp_incomplete: 可信印记缺 loaded 实际解析载荷"
+                "摘要（v0.3 以下旧印记不得进入候选消费），拒绝"]
+    try:
+        actual = loaded_payload_digest(loaded)
+    except (TypeError, ValueError) as e:
+        return [f"loaded_payload_unserializable: loaded 实际载荷无法规范"
+                f"序列化（{e}），拒绝消费"]
+    if actual != exp:
+        return ["loaded_payload_mismatch: loaded 实际解析载荷（tracks/标定/"
+                "ROI/帧状态）与可信构造时冻结快照不符（内存载荷被替换，"
+                "含同区域同人数仅 track_id 变化），拒绝消费"]
     return []
 
 
@@ -374,13 +480,19 @@ def _verify_identity(joint, zone, window_index, identity, references):
                            f"[{actual.get('frame_start')},"
                            f"{actual.get('frame_end')}]），禁止错窗消费")
 
-    # 4) fps 与时间基
+    # 4) fps 与时间基（整数不做 float 转换——超大整数不触发
+    #    OverflowError，按精确数值比较明确拒绝）
     fps = identity["fps"]
-    if isinstance(fps, bool) or not isinstance(fps, (int, float)) \
-            or not math.isfinite(fps) or fps <= 0:
-        reasons.append("identity_invalid: fps 须为正有限数")
-    elif float(fps) != float(meta.get("fps")):
-        reasons.append("identity_mismatch: fps 与实际联合消费结果不符，"
+    if isinstance(fps, bool) or not isinstance(fps, (int, float)):
+        reasons.append("identity_invalid: fps 须为正有限数（拒绝布尔/非法"
+                       "类型）")
+    elif isinstance(fps, float) and not math.isfinite(fps):
+        reasons.append("identity_invalid: fps 须为正有限数（NaN/Inf 拒绝）")
+    elif fps <= 0:
+        reasons.append("identity_invalid: fps 须为正数")
+    elif fps != meta.get("fps"):
+        reasons.append("identity_mismatch: fps 与实际联合消费结果不符"
+                       f"（声明 {fps!r} vs 实际 {meta.get('fps')!r}），"
                        "时间基冲突，拒绝消费")
     if identity["time_base"] != FIXED_FPS_TIME_BASE:
         reasons.append(f"time_base_conflict: 声明时间基 "
@@ -414,6 +526,13 @@ def _verify_identity(joint, zone, window_index, identity, references):
                            f"必需输入指纹 {missing_fp}（不能只核验调用方"
                            "提供的部分指纹），拒绝")
         declared_files = meta.get("input_files") or {}
+        # 收尾 A4：identity 指纹须覆盖 joint.meta 登记的全部输入（含
+        # 可选 calib/count_curve，不得删除后绕过核验）
+        uncovered = [k for k in declared_files if k not in fp]
+        if uncovered:
+            reasons.append(f"identity_incomplete: input_fingerprints 未覆"
+                           f"盖登记输入 {uncovered}（完整清单双向一致），"
+                           "拒绝")
         for name, digest in fp.items():
             if not _is_str(digest):
                 reasons.append(f"identity_invalid: input_fingerprints"
@@ -518,7 +637,8 @@ def _d7_prefix(joint, loaded, zone, fs, fe):
     counts = {}
     header_zone = zm.OBSERVATION_HEADER.index("zone")
     for row in obs_rows:
-        if frame_status.get(row[0], zm.VALID) != zm.VALID:
+        # 收尾 A5：帧状态严格查表——缺失不得默认 VALID（None 按无效跳过）
+        if frame_status.get(row[0]) != zm.VALID:
             continue
         if row[header_zone] == zone:
             counts[row[0]] = counts.get(row[0], 0) + 1
@@ -540,7 +660,12 @@ def _d7_prefix(joint, loaded, zone, fs, fe):
                                f"{f} 在联合消费 per_frame 中缺失，D7 前缀"
                                "不完整，拒绝消费")
                 break
-            expected = frame_status.get(f, zm.VALID)
+            expected = frame_status.get(f)
+            if expected is None:
+                reasons.append(f"same_source_prefix_mismatch: 帧 {f} "
+                               "frame_status 缺失（缺失帧状态不得默认 "
+                               "VALID），D7 前缀不可信，拒绝消费")
+                break
             if e.get("status") != expected:
                 reasons.append(f"same_source_prefix_mismatch: 帧 {f} 状态错"
                                f"配（联合消费 {e.get('status')!r} vs 实际 "
@@ -599,6 +724,12 @@ def _resolve_d6_context(app, domain_context, identity, zone, joint):
         if md_ver is None or adm.get("direction_version") != md_ver:
             problems.append("准入主方向版本与实际生效版本不符（未知/错绑"
                             "方向证据保守丢弃）")
+        # 收尾 B2：额外绑定实际主方向配置内容摘要（向量+版本）——同方向
+        # 版本不同配置不得复用旧单向准入证据
+        if adm.get("direction_digest") != direction_config_digest(joint,
+                                                                  zone):
+            problems.append("准入主方向配置内容摘要与实际生效配置不符"
+                            "（同版本不同配置不得复用旧单向证据）")
         if not _is_str(adm.get("evidence")):
             problems.append("单向准入证据留痕为空（不得凭空白断言放行）")
     if problems:
@@ -609,25 +740,32 @@ def _resolve_d6_context(app, domain_context, identity, zone, joint):
                          "复核（会话/区域/ROI/方向版本一致）")
 
 
-def _build_d4_scope(current_scopes, app, zone):
-    """D4 当前窗口口径（整改 B1）：由集成模块依据实际消费区域与可信
-    配置构造——space=实际消费区域（禁止传入他区作用域）、
-    caliber=person_median_mps、phase/purpose 由调用方提供但 phase 经 M2
-    可信配置复核（M2 标记 phase_missing 视为未知 → D4 保守 missing）。
-    缺失/非法/未知 → 返回 None（D4 保守 missing，不拒绝整窗）。"""
-    req = (current_scopes or {}).get("D4") \
-        if isinstance(current_scopes, dict) else None
-    if not isinstance(req, dict):
+def _build_d4_scope(joint, zone):
+    """D4 当前窗口口径（整改 B1 + 收尾 B）：全部取自可信构造时冻结的
+    实际 zone_cfgs 快照（stage 印记）——
+    - space = 实际消费区域（他区作用域不得套用）；
+    - caliber = person_median_mps（固定）；
+    - phase = 快照中该区域**实际 activity_phase**（不得仅凭 phase_
+      missing 检查接受调用方自报阶段；非法/缺失 → 保守 missing）；
+    - purpose = 快照中该区域显式候选用途准入配置
+      （d4_purpose_admission：basis ∈ 正常通行/正常排队/稳定观演 +
+      版本 + 非空证据留痕；无可靠映射不擅造，缺失/非法 → 保守 missing）。
+    调用方 current_scopes 不再参与 D4 口径构造（不得经静默重写恢复
+    资格）。返回 None 表示 D4 保守 missing（不拒绝整窗）。"""
+    st = (joint.get(TRUSTED_STAMP_KEY) or {}).get("zone_cfgs_snapshot")
+    zc = (st or {}).get(zone) if isinstance(st, dict) else None
+    if not isinstance(zc, dict):
         return None
-    phase, purpose = req.get("phase"), req.get("purpose")
-    phase_unknown = any(e.get("domain") == "D4"
-                        and e.get("reason") == "phase_missing"
-                        for e in (app.get("config_not_ready") or []))
-    if phase_unknown or not _is_str(phase) \
-            or phase not in cr.ACTIVITY_PHASES or not _is_str(purpose):
+    phase = zc.get("activity_phase")
+    if not _is_str(phase) or phase not in cr.ACTIVITY_PHASES:
+        return None
+    adm = zc.get("d4_purpose_admission")
+    if not isinstance(adm, dict) or adm.get("basis") not in m3.D4_SEMANTICS \
+            or not _is_str(adm.get("version")) \
+            or not _is_str(adm.get("evidence")):
         return None
     return {"caliber": m3.D4_CALIBER, "space": zone,
-            "phase": phase, "purpose": purpose}
+            "phase": phase, "purpose": adm["basis"]}
 
 
 def integrate_window(*, joint, loaded, zone, window_index, identity,
@@ -642,10 +780,12 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
     窗口（索引严格整数，拒绝 bool/字符串）；identity：显式身份绑定
     （见 _IDENTITY_KEYS，含参考配置内容摘要）；references：M3 参考
     配置（config_version + bounds + D4 阶段参考，显式注入，禁止内置/
-    冻结真实参数）；allow_d7_candidate：显式候选 debug 开关（**仅严格
-    布尔**，默认 False，D7 保守 pending）；gating_params：附加门控参数
-    （min_valid_domains 不得低于当前候选门槛 4，窗口/样本参数强制取
-    统一窗口配置）。
+    冻结真实参数）；current_scopes：兼容保留但**不再参与 D4 口径构造**
+    （D4 阶段/用途一律取自可信构造冻结的 zone_cfgs 快照，调用方 scope
+    错误不得经静默重写恢复资格）；allow_d7_candidate：显式候选 debug
+    开关（**仅严格布尔**，默认 False，D7 保守 pending）；gating_params：
+    附加门控参数（min_valid_domains 不得低于当前候选门槛 4，窗口/样本
+    参数强制取统一窗口配置）。
     """
     echo = {"zone_id": zone, "window_index": window_index,
             "identity": identity}
@@ -665,17 +805,21 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
     # ---- 1) loaded ↔ joint 物理绑定 + 可信印记 + 身份核验（保守拒绝）----
     bind_reasons = verify_loaded_joint_binding(loaded, joint)
     stamp_reasons = _verify_trusted_stamp(joint)
+    payload_reasons = _verify_loaded_payload(loaded, joint)
     ok, id_reasons, _ = _verify_identity(joint, zone, window_index,
                                          identity, references)
-    reasons = bind_reasons + stamp_reasons + id_reasons
+    reasons = bind_reasons + stamp_reasons + payload_reasons + id_reasons
     if not _is_str(references.get("config_version") if isinstance(
             references, dict) else None):
         reasons.append("reference_config_invalid: references.config_version"
                        " 须为非空字符串（归一化参考版本显式注入）")
-    elif (identity or {}).get("reference_config_version") != references[
-            "config_version"]:
-        reasons.append("reference_version_mismatch: 身份绑定参考版本与"
-                       "实际注入 references 不一致（旧参考误用），拒绝")
+    else:
+        ident_ver = identity.get("reference_config_version") \
+            if isinstance(identity, dict) else None
+        if ident_ver != references["config_version"]:
+            reasons.append("reference_version_mismatch: 身份绑定参考版本"
+                           "与实际注入 references 不一致（旧参考误用），"
+                           "拒绝")
 
     # ---- A1：目标区域实际存在、请求窗口合法范围、窗口一一对应 ----------
     zone_names = [z.name for z in (loaded.get("zones") or [])]
@@ -764,12 +908,20 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
             coverage_min=wc["coverage_min"],
             session_id=identity["session_id"],
             roi_version=identity["roi_version"])
-        # 绑定回声核验：D7 统计身份与窗口身份一致
+        # 绑定回声核验：D7 统计身份与窗口身份一致；统计 fps 与实际
+        # 联合消费 fps 一致；打入可信窗口标记（frame_start/frame_end），
+        # 供 adapter 核验统计结果与目标窗口一致（旧窗结果不得误用）
         b = d7_stats["bindings"]
         if b["zone"] != zone or b["session_id"] != identity["session_id"] \
                 or b["roi_version"] != identity["roi_version"]:
             return _reject(echo, ["d7_binding_mismatch: 在线统计身份与"
                                   "窗口身份绑定不一致，拒绝消费"])
+        if d7_stats["config_snapshot"].get("fps") != meta["fps"]:
+            return _reject(echo, ["d7_fps_mismatch: D7 在线统计 fps 与"
+                                  "实际联合消费 fps 不符，拒绝消费"])
+        d7_stats = dict(d7_stats)
+        d7_stats["_trusted_window"] = {"frame_start": fs,
+                                        "frame_end": fe}
         d7_note = ("D7 候选接线：csi_dwell_online 只读消费，质量状态="
                    + str(d7_stats["quality_state"]))
 
@@ -784,9 +936,10 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
         gating_params=gp, window_config=wc,
         d7_candidate=d7_stats)
     gating = m4.evaluate_gating(app, built["indicator_states"], gp)
-    # B1：D4 当前窗口口径由实际消费区域与可信配置构造（他区作用域不得
-    # 传入；缺失/不匹配时 D4 保守 missing——score_d4 按 scope 不符拒绝）
-    d4_scope = _build_d4_scope(current_scopes, app, zone)
+    # B1/收尾 B：D4 当前窗口口径全部由可信构造冻结的 zone_cfgs 快照
+    # 构造（实际消费区域/实际阶段/显式候选用途准入）；缺失/不匹配时
+    # D4 保守 missing——score_d4 按 scope 不符拒绝；调用方 scope 不参与
+    d4_scope = _build_d4_scope(joint, zone)
     scopes = {"D4": d4_scope}
     d6_ctx, d6_note = _resolve_d6_context(app, domain_context, identity,
                                           zone, joint)

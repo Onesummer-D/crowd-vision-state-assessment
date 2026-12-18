@@ -66,12 +66,18 @@ _D7_QUALITY_STATES = ("ok", "no_reliable_sample", "insufficient_samples",
                       "low_coverage", "binding_missing")
 
 
-def _validate_d7_candidate(d7_candidate, zone, session_id):
-    """D7 候选统计结果结构核验（PR #28 复审整改 B3）：关键绑定字段
-    （bindings.zone/session/ROI）、配置快照（config_snapshot 版本）、
-    样本数、覆盖率、质量状态及非负有限中位值；candidate_only 必须为
-    True。仅做**受信任调用边界**内的结构核验，不宣称能验证任意外部伪造
-    字典的语义真实性（完整同源绑定由窗口集成模块可信构造入口保证）。
+def _validate_d7_candidate(d7_candidate, zone, session_id,
+                           window_config=None, dyn_window=None):
+    """D7 候选统计结果结构核验（PR #28 复审整改 B3 + 收尾 C）：关键
+    绑定字段（bindings.zone/session/ROI/binding_ok）、**实际统计结果
+    与目标窗口一致**（可信窗口标记 frame_start/frame_end 与 dyn_window
+    相符——同会话同区域旧窗结果不得误用；fps 由集成入口对 config_
+    snapshot.fps 实际核验）、配置快照（config_version/min_samples/
+    coverage_min 与实际共享窗口配置一致）、样本数、覆盖率、质量状态、
+    非负有限中位值；quality_state=ok 必须同时满足样本数量、覆盖率及
+    合法中位数要求（矛盾即非法）；candidate_only 必须为 True。仅做
+    **受信任调用边界**内的结构核验，不宣称能验证任意外部伪造字典的
+    语义真实性（完整同源绑定由窗口集成模块可信构造入口保证）。
 
     返回 (echo, reason)：合法返回 (在线回声 dict, None)；非法返回
     (None, 结构化 reason)——调用方一律保守 missing，不补 0。"""
@@ -114,6 +120,38 @@ def _validate_d7_candidate(d7_candidate, zone, session_id):
                       "不符")
     if not _is_str(b.get("roi_version")):
         return None, "d7_candidate_invalid: bindings.roi_version 留痕为空"
+    if b.get("binding_ok") is not True:
+        return None, ("d7_candidate_invalid: bindings.binding_ok 非 True"
+                      "（D7 统计自身绑定核验未通过，保守 missing）")
+    # ---- 收尾 C：实际统计结果与目标窗口一致（可信窗口标记）----------
+    tw = d7_candidate.get("_trusted_window")
+    dw = dyn_window or {}
+    if not isinstance(tw, dict) or tw.get("frame_start") != dw.get(
+            "frame_start") or tw.get("frame_end") != dw.get("frame_end"):
+        return None, ("d7_candidate_invalid: 可信窗口绑定缺失或与目标窗口"
+                      f"不符（标记 {tw!r} vs 目标 [{dw.get('frame_start')},"
+                      f" {dw.get('frame_end')}]；同会话同区域旧窗统计结果"
+                      "不得误用），保守 missing")
+    # ---- 收尾 C：配置快照与实际共享窗口配置一致 ----------------------
+    ms, cm = snap.get("min_samples"), snap.get("coverage_min")
+    if isinstance(window_config, dict):
+        if ms != window_config.get("min_samples") \
+                or cm != window_config.get("coverage_min"):
+            return None, (f"d7_candidate_invalid: 统计配置快照与实际共享"
+                          f"窗口配置不一致（min_samples={ms!r}/coverage_min"
+                          f"={cm!r} vs 共享配置，旧配置结果不得误用）")
+    # ---- 收尾 C：quality_state=ok 必须与样本/覆盖率/中位数一致 -------
+    if qs == "ok":
+        if not _finite(ms) or n < ms:
+            return None, (f"d7_candidate_invalid: quality_state=ok 与样本"
+                          f"数量矛盾（n_persons={n} < min_samples={ms!r}）")
+        if not _finite(cm) or cov["ratio"] < cm:
+            return None, (f"d7_candidate_invalid: quality_state=ok 与覆盖"
+                          f"率矛盾（ratio={cov['ratio']} < coverage_min="
+                          f"{cm!r}）")
+        if med is None:
+            return None, ("d7_candidate_invalid: quality_state=ok 但中位"
+                          "下界缺失（ok 必须满足合法中位数要求）")
     if d7_candidate.get("candidate_only") is not True:
         return None, ("d7_candidate_invalid: candidate_only 须为严格 True"
                       "（正式评分结果不得进入候选指标状态）")
@@ -336,8 +374,8 @@ def build_indicator_states(zone, applicability, dyn_window,
         states["D7"] = _state("missing", "dwell_online_basis_pending",
                               unit=cr.DOMAIN_UNITS["D7"], samples=0)
     else:
-        d7_online, d7_err = _validate_d7_candidate(d7_candidate, zone,
-                                                     session_id)
+        d7_online, d7_err = _validate_d7_candidate(
+            d7_candidate, zone, session_id, window_config, dyn_window)
         if d7_err is not None:
             states["D7"] = _state("missing", d7_err,
                                   unit=cr.DOMAIN_UNITS["D7"], samples=0)
