@@ -6,7 +6,7 @@
 
 ## 一、五项接口设计问题（原 P2，2026-12-18 已全部确认）
 
-1. **端点命名与分页参数风格**：确认查询参数风格（`/result/window?index=`），不改造为路径参数；`/series` 按 `window_id.index` 降序 + offset/limit 分页；每轮查询固定查询快照（本轮快照或显式查询上界），snapshot token 为候选机制、服务端尚未实现；
+1. **端点命名与分页参数风格**：确认查询参数风格（`/result/window?index=`），不改造为路径参数；`/series` 按 `window_id.index` 降序 + offset/limit 分页；W2 必须实现固定查询快照或等效冻结结果视图（仅固定 index 上界不足以防止旧窗口修订改变分页），snapshot token 为候选机制、与查询条件及配置身份绑定、服务端尚未实现；
 2. **前端轮询/推送与增量判断**：禁止单独用 `generated_at` 判增量；新窗口按 index，同窗口修订须加单调递增 `revision`（同 revision 幂等，迟到低 revision 不得覆盖）；`generated_at` 仅表达结果生成滞后；replay 手动刷新，live 可选 5 s 轮询（建议值，不冻结）；
 3. **时间轴展示**：前端按 `window_id.start_ts/end_ts` 直接渲染窗口轴，不重采样、不由服务端重采样序列；
 4. **区域多选/全局视图**：接口层不做聚合、不增 `zone_id=all`；前端每区域独立请求 `/result/latest`；查询作用域绑定 session / zone / 配置版本；
@@ -16,7 +16,7 @@
 
 1. **数据身份字段名已确认**：`data_origin`（synthetic/authorized）、`run_mode`（replay/live）、`purpose`（debug/candidate/…）、`formal_scoring_permitted`（当前恒 false）；三维度语义独立——获授权真实数据 replay 候选算法不自动具有正式评分许可；
 2. **结果 schema 顶层透传项已确认**：`rules_config_version` 与 `window_config` 快照入结果顶层；
-3. **质量面板扩充字段已确认**：双资格分层 `local_eligible` vs `scoring_eligible`（区分原始门控与最终资格、历史未知资格与真实空集合）；排除留痕计数 `n_excluded_pairs` 等未生产字段保持 PENDING、不伪造；
+3. **质量面板扩充字段已确认**：双资格分层字段统一为 `raw_gate_state`（原始门控）/ `final_qualification`（最终资格），区分原始门控与最终资格、历史未知资格与真实空集合（历史实际保存的资格如实回放，仅明细不可用时置未知）；排除留痕计数 `n_excluded_pairs` 等未生产字段保持 PENDING、不伪造；
 4. **degraded 参与条件声明字段已确认**：降级值可展示；按现行 M4 不进入 V、不预设评分例外；若未来开放须由算法侧显式声明参与条件字段，前端不得自行计入；
 5. **D7 接线状态表达已确认**：`online_stats` + `adapter_wiring` 两块表达"统计可用、评分未接线"两态；
 6. **raw 字段名已确认**：`dim` 采用 D1–D8 编号 + 语义名，`raw` 字段名与 adapter/M7 输出一致（`peak_per_m2`、`N_stag`、`growth_per_s`、`person_median_mps`、`resultant_R`、`reverse_ratio`、`median_lower_bound_s`）。
