@@ -2,7 +2,7 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-12-18 / 交接快照 v3.13（#28主体整改通过 / 限定收尾；黄方v0.3意见确认）  
+版本：2026-12-18 / 交接快照 v3.14（v0.3双方语义会签确认 / Web接口文档收口授权）  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
@@ -53,7 +53,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 
 | 项 | HEAD / 状态 | 下一步 |
 | --- | --- | --- |
-| main（本文更新前） | `ce5bf73a5ed649deeaaf38026067706c9a9f0505`；Tree `cce7553e156ec2617a3ae2874d33aba44b4f3750` | handoff v3.12；[CI 50241149075](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50241149075) 13/13 success；本次仅更新 handoff |
+| main（本文更新前） | `173d1b03bfc1e4537bc9e9743ccda828750b3a69`；Tree `a665b708e2cfd30ff27e64a5b8c2ee179a9097a2` | handoff v3.13；[CI 50271021166](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50271021166) success；本次仅更新 handoff |
 | [PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) CSI 工程设计 | HEAD `e01b0258a1642ce121c47fcad9cd8470c6f5dab7`；Tree `5fef0c963df8df8693d445c62e27d39c33bb35d6`；Base `5f8b9c67027e70cf272e7613b6de5fc33f075b8c` | ACCEPT，已合并 `fe720efc399661fd5a90f2bd09ae1821965b4002`；[CI 46217701366](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46217701366) 10/10；5 文档，设计入库不等于参数或效度冻结 |
 | [PR #19](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/19) M1 联合消费 | HEAD `d7587bb3b72a1735c5c5a5b7174d3b0fc81d9236`；Tree `0bd00b98858a0d41a77182354fa68a99ce3dda25`；Base `9f51b14d7c5b357173337a1e971d06972fc3b104`；merge `abfe39ea0b26f7cd6def60dd167ce58a8f62411b` | ACCEPT / CLOSED；[CI 46282508876](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46282508876) 12/12；50 文件；终审 manifest 分类、单模型文件保护、空场窗口原因码及反例已入库；真实物理精度待实测 |
 | [PR #20](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/20) Web 草案 v0.2 | HEAD `a82ba7c62c2e6e03c497d5d3503129befd0f2fad`；Tree `072eda04ef20f1e24a3e6eef07719765fe7b4661`；Base `fe720efc399661fd5a90f2bd09ae1821965b4002`；merge `00328b921d1f65aa2faff350fe812d5dc2fad922` | ACCEPT WITH SCOPE；2文档已入库；2026-12-15邓接手夏的Web工作，原协作对象变更为邓/黄，v0.2仍未冻结，仓库尚无Web实现目录 |
@@ -88,8 +88,8 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 
 | 角色 | 长期定位 | 当前任务及下一步 |
 | --- | --- | --- |
-| 邓（负责人） | 全局规划、RQ1、RQ3集成、Web应用当前负责人、独立审查协调 | #26/#27已结项；与黄会签v0.3，W2等双方确认及独立放行；优先期末复习与P1–P6采集、GT、标定、设备验收准备 |
-| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28主体整改通过，v3.13限定收尾；已接受v0.3补充会签意见，待邓确认及文档落地；M5–M7 HOLD |
+| 邓（负责人） | 全局规划、RQ1、RQ3集成、Web应用当前负责人、独立审查协调 | #26/#27结项；2026-12-18确认黄方v0.3补充会签意见，授权Web独立接口文档Draft；W2仍待文档审查合并及另行放行；实验准备并行 |
+| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28主体整改通过，v3.13限定收尾不变；v0.3双方候选语义确认，Web侧统一落文档；M5–M7 HOLD |
 | 陈（硬件） | 设备规格与兼容性、相机、真实标定、板端运行环境 | 夏采购已由负责人确认完成；陈的具体板型、相机、实际到货、点亮/NPU/Runtime仍待证据；到货后按原A1检查点、地面标定及独立核验、完整I/O契约、时延功耗持续运行测试执行 |
 | 夏（系统与数据） | 采购执行、台账/授权、场地及系统测试协助 | 负责人2026-12-15确认其硬件采购已OK；保留订单/发票/物流及到货台账、数据许可/知情同意和现场记录职责；Web开发暂交邓，不再并行开发重复前端 |
 
@@ -111,12 +111,12 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 
 ## 4. 立即执行的指令与合并队列
 
-当前#18/#19/#20/#21/#22/#23/#24/#25/#26/#27已合并。#28 RQ2候选集成ADJUST，P1会签意见已交待双方确认；W2 HOLD待签认及独立放行。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
+当前#18/#19/#20/#21/#22/#23/#24/#25/#26/#27已合并。#28 RQ2候选集成按v3.13限定ADJUST；P1 v0.3双方候选语义确认，Web独立文档PR获授权；W2 HOLD待文档验收合并及独立放行。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
 
 ### 4.1 项目负责人
 
 1. 不再要求重做 #10/#16/#17、ROI、哈希或因果性实验。技术冻结基线见第 2 节；本次 handoff 提交后以实际最新 main 为准。
-2. #19/#22/#23/#24/#25/#26/#27已结项，不重复派工；黄同#28按v3.12限定整改；M5/M6/M7 HOLD，D2/D5 pending，正式许可false；Web W2等双方签认与独立放行。
+2. #19/#22/#23/#24/#25/#26/#27已结项，不重复派工；黄同#28按v3.13限定整改；M5/M6/M7 HOLD，D2/D5 pending，正式许可false；Web仅独立两文档PR，W2待文档验收合并及独立放行。
 3. A1停在设备等待点，A2/A3备用，A4关闭。夏采购完成（12-15负责人确认），不重复要求选购；核实陈板卡/相机及实际SKU、订单、到货、发票、实物验收记录；负责人组织预采集与知情同意，正式采集按#15执行。
 4. sample04授权留痕已完成，未来采集另行授权，原视频不得提交外部AI。Web当前由邓负责，黄提供结果数据契约及未来M7输出；接口草案双方确认后才做业务stub。
 5. 无 GPU 租赁或新训练需求。M1 CSV、合成用例、CSI 设计及 Web 普通电脑即可；正式受控推理与独立测试按实际算力安排。
@@ -268,6 +268,12 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 - P1：黄在#28评论7833427698明确接受v3.12全部补充意见（11–19、time_basis、请求错误/结果fault区分），黄方语义会签已完成。待邓明确确认；建议由邓Web方开独立仅两根接口文档的Draft PR（需负责人授权），将达成一致语义写入v0.3，分页选择固定快照token（若仅上界则还须冻结旧窗修订视图）/index降序+offset/limit，修订用revision或内容指纹但须能判新旧/幂等；查询scope绑定会话区域配置版本，Unix/相对时间转换需可信锚点，未知null，HTTP错误与结果fault分离。未生产字段PENDING、5s参数未冻结、M7真实输出schema/字段级映射仍待实现；不自动冻结真实接口。文档确认及独立审查后单独放行W2；不因#28工程整改延误接口讨论，不并行改同一业务文件。
 - stash：评论报告基线84a67ca71cfb2e4ad8d3353fb8cec17756d261cc，两文件+276/-151；仍未给stash实际对象hash，继续保留不pop/apply/drop，不带入#28。因旧基线早于#25最终合并，未来先比较stash差异与已合并D7核心，避免重复恢复已验收修改；不要求立即处理，不自动另开PR。
 
+**2026-12-18 v0.3 双方候选语义会签确认及Web文档收口授权（v3.14）**：
+- 黄方依据#28评论7833427698接受v3.12补充意见，邓本轮明确回复“ok 那现在要给web agent发什么”，按上一轮确认上下文登记双方候选语义会签通过，授权Web Agent独立分支 web/interface-v0.3-signoff，Draft PR仅修改 docs/CSI本地Web接口.md 与 docs/CSIWeb协作清单-致夏.md（保留路径）。#28仍按v3.13限定收尾，两个PR文件隔离，不等待#28合并才做文档；本轮不代替Agent修改接口文档或创建PR。
+- 文档状态标明候选接口语义双方确认（2026-12-18），引用黄方评论及本handoff，真实M7序列化/真实数据/正式评分均未验收，字段未生产项PENDING。§七11–19逐项结论落入正文及协作清单，保留D2/D5 pending、D7原始统计已验收而候选集成#28待验收，D8诊断，csi/level=null、formal=false；四独立字段data_origin/run_mode/purpose/formal_scoring_permitted，顶层window_config/rules_config_version、A/Critical/V/V_score、local/scoring双资格、config_not_ready、四态及未知null/真实0；n_excluded_pairs不造值，未确认的排除计数与实际M7映射明确PENDING。
+- W2建议合同具体化：只读同源GET、现有端点风格和session/zone/配置版本scope，latest逐区、window精确index、series固定查询快照（opaque snapshot token，快照内旧窗修订视图稳定；过期/无效token明确错误并重启分页），index降序+offset/limit、页边界及返回身份；同窗修订优先单调revision，作用域内幂等、重复忽略、迟到旧revision不覆盖，不能仅index或generated_at判增量；revision/token属于本轮文档设计建议非已实现字段，待独立审查。replay手动刷新，可选5s不冻结，窗口相对时间轴不重采样；Unix generated_at与相对last_valid_ts不可直接相减，可信绝对时间锚点及转换前提、未知null、生成滞后/观测陈旧/连接状态分离。HTTP请求错误与有效结果fault区分，明确参数非法/资源不存在/快照失效/服务异常及错误JSON建议（具体代码/边界待审），无数据占位、历史未知资格与最近可用窗口标历史，不回填当前。保留#27批次长度/逐请求身份 fail-closed，W2 JSON过渡不取消阶段五DB；不实现端点、不冻结真实M7 schema，不修改Web源码/算法/CI/PROGRESS/handoff/历史产物。
+- 校验两个文档相互一致、所有JSON块标准解析、字段表与示例/门控逻辑自洽（D3双成分、D4阶段参考、D6正向无量纲、D7在线下界、degraded不入V、无综合分值/虚构核查），会签事项对照及剩余PENDING列表；附精确Base/HEAD/Tree/两文件diff及公共双CI，保持Draft待独立审查、不得自行合并或开始W2。W2独立放行后才实现本地只读服务及合成fixture adapter；真实M7消费归W3，板端归W4。
+
 **历史整改记录（#22 已完成，仅保留技术依据，不再派工）**
 
 - P0.1 D7 时空因果：csi_window_adapter.reliable_dwell_median 接收全片 v1_track_segments，仅按时间交集与完整段 dwell_status 筛选，没有按 zone 过滤，直接使用完整 r[3]（含窗末以后观测，完整段质量也可能被未来改变）。不能作为在线窗口评分指标。最小安全方案：D7 暂保留适用一般域，输出 missing/scoring_eligible=false、reason=dwell_online_basis_pending，完整段时长仅作为明确离线诊断（按区过滤，不混为实时），待可靠在线前缀口径会签后再实现；不改第二批B核心。若已有可直接复用的因果可靠停留输出，可适配并证明同一区、同窗口、只用截至窗末信息，不能仅 min(end,window_end) 后仍用完整段状态。补两区不同停留及同前缀不同未来延伸/跨区/丢失反例，保证历史窗口不受未来影响；低覆盖及样本不足不得 D7 valid。修 S1 全域有效的旧预期，D7 缺失时关键域全有效且数量达标为 partial（不是故障或全可算）；其余六域原联调数值保留。
@@ -298,7 +304,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 - UVC USB 1080p/30fps 定焦低照度摄像头（如 IMX327/IMX291 候选），匹配镜头、USB 线、支架、云台、转接件、固定托架、配重、收纳、扎带；网线、Wi-Fi/路由器按需、读卡器、HDMI、串口调试器、备用存储；卷尺、标定板、地面标记、胶带、编号牌、工具、按需照度计。
 - 移动供电先实测总功耗后按运行时长、转换效率和余量选型，核验持续功率、接口及保护。学校报销和实批经费待确认；已有/可借物品不重复买。参考原硬件预算 3650 元（项目总草案 4550 元），不是实际获批金额。
 - 陈：规格与兼容性、真实机位标定、相机读流、板端系统和NPU。夏：采购完成后的发票台账、授权和场地/志愿者、系统测试协助；Web开发交邓。到货48小时内开机、官方样例、读流与30分钟试跑初验；受阻走实验室借用预案。
-- Web由邓接手，黄提供数据契约与后续M7输出。#26/#27 ACCEPT WITH SCOPE/CLOSED已入库；W2须v0.3双方签认及独立放行，真实接口接入另验。最终包含区域配置展示、指标/趋势/状态及依据、人工核查建议、设备状态、本地历史查询与缓存。真实数据须获授权，正式接线另验。
+- Web由邓接手，黄提供数据契约与后续M7输出。#26/#27 ACCEPT WITH SCOPE/CLOSED；v0.3双方候选语义已确认，独立两接口文档PR获授权；W2待文档验收合并及独立放行，真实M7接入另验。最终包含区域配置展示、指标/趋势/状态及依据、人工核查建议、设备状态、本地历史查询与缓存。真实数据须获授权，正式接线另验。
 
 ## 5. 研究实验与制品冻结
 
@@ -454,4 +460,4 @@ roi_v2.1 已入 main：验证全幅 ROI 使用连续几何坐标 [0,W]×[0,H]；
 
 维护规则（负责人 2026-11-28 明确长期要求）：每次与工作进度有关的复审结束后，审查助手必须在同一轮同步更新仓库 handoff.md，先读取最新 main、只更新本文件、安全提交、远端回读、报告 commit/变更范围/CI。遇并发冲突或权限不足明确说明，不能假报成功。重要裁定、人员/Agent 所有权变更、阶段出口、PR 合并和研究方法冻结均应记录。短周期运行日志留在 PROGRESS 或实验记录，不在 handoff 中复制所有输出。交接时优先给下一对话最新仓库 URL、handoff.md 和刚收到的 Agent 汇报。
 
-**当前主线：#19 M1、#21规则、#22 M2/M4、#23会签、#24 M3第一批、#25 D7独立统计、#26 Web W1、#27五项静态原型债务均已合并；#28主体整改通过、v3.13三组限定收尾ADJUST，黄方v0.3补充意见已接受，待邓确认与文档收口；W2 HOLD待签认及独立放行，D2/D5 pending、M5–M7 HOLD、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
+**当前主线：#19 M1、#21规则、#22 M2/M4、#23会签、#24 M3第一批、#25 D7独立统计、#26 Web W1、#27五项静态原型债务均已合并；#28按v3.13三组限定收尾ADJUST；v0.3双方候选语义确认，Web两文档收口Draft获授权；W2 HOLD待文档验收合并及独立放行，D2/D5 pending、M5–M7 HOLD、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
