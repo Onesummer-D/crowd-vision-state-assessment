@@ -1175,6 +1175,7 @@ def main():
               str(built_nomark["indicator_states"]["D7"]))
         # (b) quality_state=ok 与样本数量矛盾的反例
         forged_ok = {"quality_state": "ok", "n_persons": 1,
+                     "window": {"frame_start": 20, "frame_end": 29},
                      "median_lower_bound_s": 0.5,
                      "coverage": {"ratio": 1.0, "valid_frames": 10,
                                   "window_frames": 10},
@@ -1236,9 +1237,58 @@ def main():
               and any("fps" in r for r in out["rejection_reasons"]),
               str(out.get("rejection_reasons")))
 
+        # ---- 终审 A：zone_cfgs 快照与摘要一致性（消费前核对）----------
+        joint_ga = copy.deepcopy(joint1)
+        joint_ga["_trusted_consume"]["zone_cfgs_snapshot"]["A"][
+            "activity_phase"] = "entry"    # 仅改快照阶段，摘要未更新
+        out = wi.integrate_window(
+            joint=joint_ga, loaded=loaded1, zone="A", window_index=2,
+            identity=make_identity(joint_ga, "A", 2),
+            references=make_references())
+        check("GA1 可信构造后仅改快照阶段、不更新摘要 → 结构化拒绝且 "
+              "reason 含 zone_cfgs，不出分值",
+              out["integration_state"] == "rejected"
+              and any("zone_cfgs" in r for r in out["rejection_reasons"]),
+              str(out.get("rejection_reasons")))
+        out = wi.integrate_window(
+            joint=joint1, loaded=loaded1, zone="A", window_index=2,
+            identity=make_identity(joint1, "A", 2),
+            references=make_references())
+        check("GA2 正常路径（快照与摘要一致）→ integrated，不受影响",
+              out["integration_state"] == "integrated",
+              str(out.get("integration_state")))
+
+        # ---- 终审 B：D7 实际统计输出窗口/可信标记/目标窗口三方一致 ------
+        built_mis = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            d7_candidate=dict(stats_w1, _trusted_window={
+                "frame_start": 20, "frame_end": 29}))
+        check("GB1 真实 D7 模块生成 W1 统计、却误附 W2 窗口标记 → 三方"
+              "不符，adapter 保守 missing",
+              built_mis["indicator_states"]["D7"]["status"] == "missing"
+              and "统计输出窗口" in built_mis["indicator_states"]["D7"]
+              ["reason"],
+              str(built_mis["indicator_states"]["D7"]))
+        stats_w2_ok = d7mod.dwell_online_stats(
+            obs_w2, "A", 20, 29, joint1["meta"]["fps"],
+            frame_valid=valid_frames1, min_samples=WC["min_samples"],
+            coverage_min=WC["coverage_min"], session_id="sess_1",
+            roi_version=roi_v1)
+        built_w2 = wa.build_indicator_states(
+            "A", app1, dyn_w2, wd2, joint1["v1_track_segments"],
+            window_config=dict(WC),
+            d7_candidate=dict(stats_w2_ok, _trusted_window={
+                "frame_start": 20, "frame_end": 29}))
+        check("GB2 合法 W2 统计（输出窗口=可信标记=目标窗口）→ 正常进入"
+              "候选状态，不误拒",
+              not (built_w2["indicator_states"]["D7"]["reason"] or "")
+              .startswith("d7_candidate_invalid"),
+              str(built_w2["indicator_states"]["D7"]))
+
     print(f"\n候选窗口集成验收 {'全部通过' if not FAILS else '失败'}："
           "原 12 组场景 + 整改 C 十二反例 + 限定收尾 FA–FC"
-          "（实际模块合成链路）")
+          "（实际模块合成链路）+ 终审 GA/GB（快照摘要一致性、D7 三方"
+          "窗口绑定）")
     return 1 if FAILS else 0
 
 

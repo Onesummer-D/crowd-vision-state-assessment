@@ -123,7 +123,7 @@ def _validate_d7_candidate(d7_candidate, zone, session_id,
     if b.get("binding_ok") is not True:
         return None, ("d7_candidate_invalid: bindings.binding_ok 非 True"
                       "（D7 统计自身绑定核验未通过，保守 missing）")
-    # ---- 收尾 C：实际统计结果与目标窗口一致（可信窗口标记）----------
+    # ---- 终审 B：D7 实际统计输出窗口、可信窗口标记、目标窗口三方一致
     tw = d7_candidate.get("_trusted_window")
     dw = dyn_window or {}
     if not isinstance(tw, dict) or tw.get("frame_start") != dw.get(
@@ -132,6 +132,15 @@ def _validate_d7_candidate(d7_candidate, zone, session_id,
                       f"不符（标记 {tw!r} vs 目标 [{dw.get('frame_start')},"
                       f" {dw.get('frame_end')}]；同会话同区域旧窗统计结果"
                       "不得误用），保守 missing")
+    stat_w = d7_candidate.get("window")
+    if not isinstance(stat_w, dict) \
+            or stat_w.get("frame_start") != tw.get("frame_start") \
+            or stat_w.get("frame_end") != tw.get("frame_end"):
+        return None, ("d7_candidate_invalid: D7 实际统计输出窗口"
+                      f"（{stat_w!r}）与可信窗口标记"
+                      f"（frame_start={tw.get('frame_start')}, "
+                      f"frame_end={tw.get('frame_end')}）不一致（统计结果"
+                      "被误标窗口，保守 missing）")
     # ---- 收尾 C：配置快照与实际共享窗口配置一致 ----------------------
     ms, cm = snap.get("min_samples"), snap.get("coverage_min")
     if isinstance(window_config, dict):

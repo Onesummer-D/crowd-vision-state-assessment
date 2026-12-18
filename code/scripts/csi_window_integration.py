@@ -81,7 +81,7 @@ import csi_inmv as m3                    # noqa: E402
 import csi_dwell_online as d7mod         # noqa: E402  PR #25 已验收统计
 import rq2_joint_consume as rj           # noqa: E402  双源联合消费
 
-INTEGRATION_VERSION = "csi-window-integration-v0.3"
+INTEGRATION_VERSION = "csi-window-integration-v0.4"
 # 现行冻结离线契约时间基（docs/RQ2_RQ3轨迹数据接口契约 v1.2.2：
 # timestamp_s = frame_index / fps，固定帧率）；其余时间基声明一律拒绝
 FIXED_FPS_TIME_BASE = "fixed_fps_offline_contract"
@@ -394,6 +394,18 @@ def _verify_trusted_stamp(joint):
         return ["trusted_digest_mismatch: joint 实际内容（动态/占用/D1 "
                 "窗口结果、per_frame/帧状态）与可信印记不符——构造后结果"
                 "被替换，拒绝消费"]
+    # ---- 终审 A：zone_cfgs 快照摘要一致性（消费前核对）------------
+    snap = st.get("zone_cfgs_snapshot")
+    if not isinstance(snap, dict):
+        return ["trusted_stamp_zone_cfgs_invalid: 可信印记 zone_cfgs 快照"
+                "缺失或非字典（结构无效），拒绝消费"]
+    zdig = st.get("zone_cfgs_digest")
+    if not _is_str(zdig):
+        return ["trusted_stamp_zone_cfgs_digest_missing: 可信印记缺 "
+                "zone_cfgs 摘要，拒绝消费"]
+    if _json_digest(snap) != zdig:
+        return ["trusted_stamp_zone_cfgs_digest_mismatch: zone_cfgs 快照与"
+                "摘要不符——快照阶段/用途被替换而摘要未更新，拒绝消费"]
     return []
 
 
