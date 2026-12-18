@@ -9,7 +9,7 @@
 1. **端点命名与分页参数风格**：确认查询参数风格（`/result/window?index=`），不改造为路径参数；`/series` 按 `window_id.index` 降序 + offset/limit 分页；W2 必须实现固定查询快照或等效冻结结果视图（**强制交付要求**，不允许仅以 index 上界的弱一致分页过渡）；snapshot token 随响应返回、后续请求原样回传，与查询条件及配置身份五元组绑定；
 2. **前端轮询/推送与增量判断**：禁止单独用 `generated_at` 判增量；新窗口按 index，同窗口修订须加单调递增 `revision`（同 revision 幂等，迟到低 revision 不得覆盖）；`generated_at` 仅表达结果生成滞后；replay 手动刷新，live 可选 5 s 轮询（建议值，不冻结）；
 3. **时间轴展示**：前端按 `window_id.start_ts/end_ts` 直接渲染窗口轴，不重采样、不由服务端重采样序列；
-4. **区域多选/全局视图**：接口层不做聚合、不增 `zone_id=all`；前端每区域独立请求 `/result/latest`；查询作用域绑定 session / zone / 配置版本；
+4. **区域多选/全局视图**：接口层不做聚合、不增 `zone_id=all`；前端每区域独立请求 `/result/latest`；查询作用域绑定 session / zone / scope（scope 为不透明 ID，映射三项配置身份）；
 5. **不可评估态的前端交互**：`not_evaluable` 窗口允许展开质量面板并查看可用人数/趋势；no_data 窗口占位展示、不补零、不继承最近可用窗口指标或资格。
 
 ## 二、请黄确认的事项（原 P1 字段级，2026-12-18 已全部确认）
@@ -36,6 +36,6 @@
 
 ## 四、下一步
 
-- **W2（HOLD，待本文档验收合并后由负责人另行放行）**：Web 侧按确认版 v0.3 实现只读 GET（JSON 文件存储仅为 W2 过渡方案，不取消阶段五数据库要求）；HTTP 错误合同（400/404/409/5xx）与结果内 `status:"fault"` 分离；查询作用域以 `scope` 承载配置身份五元组（或等效 `scope_id`），snapshot token 为强制交付；`GET /sessions` 不得暴露内部数据目录实际路径；前端逐请求身份核验沿用 PR #27 验收纪律；
+- **W2（HOLD，待本文档验收合并后由负责人另行放行）**：Web 侧按确认版 v0.3 实现只读 GET（JSON 文件存储仅为 W2 过渡方案，不取消阶段五数据库要求）；HTTP 错误合同（400/404/409/5xx）与结果内 `status:"fault"` 分离；`scope` 统一为不透明 ID（映射 config_version、rules_config_version、window_config 内容身份三项配置），session_id / zone_id 单独传递、完整五元组绑定；snapshot token 为强制交付（首次 series 不传、后续原样回传；offset/limit 不属于快照身份）；`GET /sessions` 返回可选 scope、不暴露内部数据目录实际路径；前端逐请求身份核验沿用 PR #27 验收纪律；
 - **W3**：消费 M7 真实输出，按实施验收对齐最终 schema（live 时间转换锚点与采集侧确认）；
 - 接口实现放行前 Web 仅维护静态原型（fixture provider，无业务端点）。

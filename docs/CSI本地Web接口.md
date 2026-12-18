@@ -87,11 +87,12 @@ v0.2，待最终验收）。差异明细见
   域 `local_eligible: true` 时原始值仍可展示，但 `scoring_eligible`
   不得自动为 true；
 - **窗口级门控与最终资格（独立于域级双资格）**：`raw_gate_state`
-  （原始质量门控窗口级输出：`passed` / `degraded` / `failed`）与
-  `final_qualification`（归一化后窗口级最终资格：
+  采用实际 M4 词表（`fault` / `unavailable` / `partial` /
+  `computable`）；`final_qualification`（归一化后窗口级最终资格：
   `candidate_met` / `candidate_not_met` / `not_evaluable`）为结果
-  顶层独立字段，**不替代域级双资格**；域级归一化参考无效时须重新
-  核对该域最终资格；
+  顶层独立字段，**不替代域级双资格**；`final_qualification` 属候选
+  Web 载荷设计，真实 M7 映射待实施验收；域级归一化参考无效时须
+  重新核对该域最终资格；
 - **V 与 V_score 分别判定，不得合并**：V 对应 M4 原始质量门控输出
   集合，V_score 对应 M3 归一化后的最终有效集合，必须满足
   V_score ⊆ V，但**允许 V ⊋ V_score**——如归一化参考（如 D4 阶段
@@ -166,7 +167,7 @@ v0.2，待最终验收）。差异明细见
   "purpose": "candidate",
   "formal_scoring_permitted": false,
   "status": "ok",
-  "raw_gate_state": "passed",
+  "raw_gate_state": "partial",
   "final_qualification": "candidate_met",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
@@ -233,7 +234,7 @@ V_score = [D1, D3, D4, D6]，|V_score| = 4 达到候选门槛（min_valid_domain
   "time_basis": "video_relative",
   "generated_at": 1764348810,
   "not_evaluable_reason": {"layer": "quality", "detail": "calibration_invalid: no_calibration"},
-  "raw_gate_state": "failed",
+  "raw_gate_state": "unavailable",
   "final_qualification": "not_evaluable",
   "domain_sets": {"A": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"], "V": [], "V_score": [], "critical": ["D1", "D3", "D6"]},
   "sets_note": "标定无效窗口 V 为空（原始质量门控不输出有效集合），V_score 不适用；A/Critical 为区域静态配置，缺失原因见 not_evaluable_reason",
@@ -270,7 +271,7 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   "formal_scoring_permitted": false,
   "status": "not_evaluable",
   "not_evaluable_reason": {"layer": "eligibility", "detail": "candidate_min_valid_domains_not_met: |V_score|=3 < min_valid_domains=4; critical D1 degraded (local_eligible only)"},
-  "raw_gate_state": "degraded",
+  "raw_gate_state": "unavailable",
   "final_qualification": "candidate_not_met",
   "zone_id": "east_corridor",
   "session_id": "sess_synth_001",
@@ -299,7 +300,7 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
 要点：关键域 D1 降级且 |V_score| = 3 < min_valid_domains=4，候选
 评分资格不足，`status: "not_evaluable"`、`final_qualification:
 "candidate_not_met"`（数据本身可用：`quality.usable: true`、窗口级
-`raw_gate_state: "degraded"`），独立可靠原始指标（D1 降级 raw 按
+`raw_gate_state: "unavailable"`），独立可靠原始指标（D1 降级 raw 按
 可靠下界口径）与候选单域分值（D3/D4/D6 INMV）**仍可展示**；D1
 降级依据 partial_exclusion 口径（无 GT 时 `det_coverage: "N/A"`，
 不使用未经 GT 支撑的覆盖率数值）；域级双资格字段在 A/B/C 中位置
@@ -331,9 +332,10 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   （本窗口局部可计算/可展示）与 `scoring_eligible`（严格进入评分
   流程）双布尔；degraded 域 `local_eligible: true` 时原始值仍可
   展示，但 `scoring_eligible` 不得自动为 true；窗口级另有独立字段
-  `raw_gate_state`（原始质量门控：`passed` / `degraded` / `failed`）
-  与 `final_qualification`（归一化后窗口级最终资格：
-  `candidate_met` / `candidate_not_met` / `not_evaluable`），与
+  `raw_gate_state`（实际 M4 词表：`fault` / `unavailable` / `partial` /
+  `computable`）与 `final_qualification`（归一化后窗口级最终资格：
+  `candidate_met` / `candidate_not_met` / `not_evaluable`；属候选
+  Web 载荷设计，真实 M7 映射待实施验收），与
   域级双资格并存、不互相替代；`n_excluded_pairs` 等未生产字段保持
   PENDING 占位，不伪造数值；
 - **时间合同（2026-12-18 会签确认）**：`generated_at`（Unix 秒，结果
@@ -354,8 +356,11 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   last_valid_ts）、窗口序号与**单调递增 `revision`**（同窗口修订
   判定依据，见 §五 5.3）；`generated_at` 为结果生成时刻（Unix）；
 - 结果顶层携带 `rules_config_version` 与 `window_config` 快照
-  （绑定时生效的配置版本与窗口长度/帧率，第 12 项已确认）；查询
-  作用域绑定 session / zone / 配置版本；
+  （绑定时生效的配置版本与窗口长度/步长/帧率/采样门槛，第 12 项
+  已确认）；查询作用域绑定 session / zone / scope（见 §五 5.1）；
+  **示例中的 `min_samples=200`、`coverage_min=0.8` 等为合成示例配置，
+  不冻结默认参数**；时间戳保留 frame/fps 计算精度，示例中六位小数
+  仅为文档示意，不冻结默认参数或改变计算精度；
 - `quality.det_coverage`：无人工 GT 时为字符串 `"N/A"`（口径不可用
   而非数据缺失）；质量面板扩充字段已确认采用双资格分层（原第 13
   项），排除留痕计数 `n_excluded_pairs` 等**未生产字段保持 PENDING**；
@@ -374,8 +379,8 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
 
 | 端点 | 说明 |
 |---|---|
-| `GET /sessions` | 会话发现（session_id、标签、配置身份、时间基与起止；**不暴露内部数据目录实际路径**），供前端在无任何本地状态时发现可查询会话 |
-| `GET /zones?session_id=&scope=` | 区域列表（zone_id、类型、瓶颈属性、坐标系声明） |
+| `GET /sessions` | 会话发现（session_id、标签、**可选 scope**、时间基与起止；**不暴露内部数据目录实际路径**），供前端在无任何本地状态时发现可查询会话 |
+| `GET /zones?session_id=&scope=` | 区域列表（按 session/scope 发现；zone_id、类型、瓶颈属性、坐标系声明） |
 | `GET /result/latest?zone_id=&session_id=&scope=&snapshot=` | 最新窗口结果（含三元组；无则 no_data） |
 | `GET /result/window?zone_id=&session_id=&index=&scope=&snapshot=` | 指定窗口结果（按 window_id.index 精确定位） |
 | `GET /series?zone_id=&session_id=&metric=csi&from=&to=&offset=&limit=&scope=&snapshot=` | 历史序列（csi/level/单指标 INMV），排序与分页见 5.2 |
@@ -389,9 +394,10 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
   **session_id、zone_id、`config_version`（参考/阈值配置）、
   `rules_config_version`（规则配置版本）与窗口配置身份**
   （`window_config` 快照内容，如窗口长度/步长/帧率）；同 zone 在
-  不同配置身份下的结果视为不同数据域。端点以 `scope` 参数承载
-  后四项配置身份（显式四参数或等效 `scope_id`，二选一，W2 实现前
-  再定），与 session_id / zone_id 共同构成完整查询作用域；
+  不同配置身份下的结果视为不同数据域。`scope` 统一为**不透明
+  ID**，由服务端生成并映射上述三项配置身份（config_version、
+  rules_config_version、window_config 内容身份）；session_id 与
+  zone_id **单独传递**，与 scope 共同构成完整五元组绑定；
 - **snapshot token 传递方式**：服务端在分页响应中返回不透明
   `snapshot` token，前端后续分页请求原样回传；token 与查询条件及
   配置身份绑定，不匹配不得复用（见 5.2）；
@@ -412,12 +418,16 @@ state=missing），**禁止以像素速度或估计值冒充**绝对速度；可
      （低 index 窗口的 revision 更新会改变该页内容）；因此每轮
      分页查询须在**冻结快照**上进行，分页期间新窗口插入或旧窗口
      修订**不得改变已定页的组成**；
-  2. 快照一致性采用**不透明 snapshot token**（跟随响应返回、后续
-     分页请求原样回传；token 的生成与校验为 W2 服务端职责）；
+  2. 快照一致性采用**不透明 snapshot token**：**首次 `/series` 请求
+     不传 snapshot**，服务端在响应中返回；后续分页请求**原样回传**
+     （token 的生成与校验为 W2 服务端职责）；**分页 offset/limit
+     不属于快照筛选身份**，仅定位快照内的页位置；
   3. snapshot token 与其**查询条件及配置身份五元组绑定**
-     （session / zone / config_version / rules_config_version /
-     窗口配置身份）；token 与当前查询条件或配置身份不匹配时
-     不得复用；
+     （session / zone / scope 三项配置身份）；token 与当前查询
+     条件或配置身份不匹配时不得复用；
+  4. **非分页端点**（`/result/latest`、`/result/window`、
+     `/quality/latest`）snapshot **可选**：若前端提供，服务端须
+     核验 token 对该查询的适用范围，不适用即按 5.4 错误处理；
 - 快照失效（token 过期或配置身份变更）时服务端返回错误（见 5.4），
   前端重查首屏，不得在原快照上续翻。
 
