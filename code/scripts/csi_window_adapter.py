@@ -104,7 +104,8 @@ def _state(status, reason=None, value=None, eligible=False,
 def build_indicator_states(zone, applicability, dyn_window,
                            window_density, track_rows,
                            session_id=None, main_direction_version=None,
-                           gating_params=None, window_config=None):
+                           gating_params=None, window_config=None,
+                           d7_candidate=None):
     """逐域消费真实 M1 窗口输出，构造 M4 indicator_states。
 
     zone：区域名；applicability：M2 该区域输出；dyn_window：
@@ -114,7 +115,13 @@ def build_indicator_states(zone, applicability, dyn_window,
     诊断，正式 D7 为保守缺失）；session_id / main_direction_version：
     留痕元数据；gating_params：记录候选配置版本一致性；
     window_config：共享规范化窗口配置（window_frames/step_frames/
-    coverage_min/min_samples，csi_rules.normalize_window_config 输出）。
+    coverage_min/min_samples，csi_rules.normalize_window_config 输出）；
+    d7_candidate：可选——csi_dwell_online.dwell_online_stats 单窗输出
+    （候选 debug 入口接线，PR #25 已验收模块的只读消费）。**默认 None
+    保持保守行为**（D7 恒 missing/dwell_online_basis_pending）；仅当
+    调用方显式提供已验收在线统计结果、且其结果自身质量门控通过时，
+    D7 才以 valid 候选态进入指标状态；不合格/缺失一律保守 missing 并
+    携带结构化质量原因，不补 0。
 
     窗口级资格剥夺（本轮裁定 §三）：窗口不可用（usable=False）或
     valid_frame_coverage < coverage_min 时，**全部域** scoring_eligible
@@ -235,14 +242,45 @@ def build_indicator_states(zone, applicability, dyn_window,
             unit=cr.DOMAIN_UNITS["D6"],
             samples=direction.get("n_moving_pairs"))
 
-    # ---- D7 停留（保守缺失方案，本轮裁定 §一）---------------------------
+    # ---- D7 停留（默认保守缺失；候选 debug 入口显式接线在线统计）------
     # 完整驻留段存在时空因果问题（未按区域过滤、使用完整段时长与最终
-    # 质量状态，可能引入窗口结束后的观测）。正式评分输入一律
-    # missing + dwell_online_basis_pending，scoring_eligible=false；
-    # 完整段仅用于 offline_dwell_diagnostic（区域过滤、明确标注的离线
-    # 诊断），不得仅截断结束时间后继承最终质量状态。
-    states["D7"] = _state("missing", "dwell_online_basis_pending",
-                          unit=cr.DOMAIN_UNITS["D7"], samples=0)
+    # 质量状态，可能引入窗口结束后的观测）。**默认**（d7_candidate=None）
+    # 正式评分输入一律 missing + dwell_online_basis_pending，
+    # scoring_eligible=false；完整段仅用于 offline_dwell_diagnostic
+    # （区域过滤、明确标注的离线诊断），不得仅截断结束时间后继承最终
+    # 质量状态。
+    # 候选接线（d7_candidate 为 dwell_online_stats 输出时）：该模块自身
+    # 已做前缀因果性与质量门控（quality_state/绑定/样本数/覆盖），此处
+    # 只读消费其结果——quality_state="ok" 且中位下界有限 → valid 候选
+    # （真实零值 0.0 与 None 区分由该模块保证）；否则保守 missing，原因
+    # 携带其质量状态（不补 0、不放宽门槛）。
+    d7_online = None
+    if d7_candidate is None:
+        states["D7"] = _state("missing", "dwell_online_basis_pending",
+                              unit=cr.DOMAIN_UNITS["D7"], samples=0)
+    else:
+        d7_online = {
+            "quality_state": d7_candidate.get("quality_state"),
+            "n_persons": d7_candidate.get("n_persons"),
+            "n_excluded": len(d7_candidate.get("excluded") or []),
+            "coverage": d7_candidate.get("coverage"),
+            "candidate_only": d7_candidate.get("candidate_only"),
+            "config_version": (d7_candidate.get("config_snapshot") or {})
+                .get("config_version"),
+            "note": "csi_dwell_online（PR #25 已验收）只读消费；调用方须"
+                    "保证 zone/window/fps/session/ROI 身份绑定一致"}
+        med = d7_candidate.get("median_lower_bound_s")
+        if d7_candidate.get("quality_state") == "ok" and _finite(med):
+            states["D7"] = _state(
+                "valid", None, value=med, eligible=True,
+                unit=cr.DOMAIN_UNITS["D7"],
+                samples=d7_candidate.get("n_persons"))
+        else:
+            states["D7"] = _state(
+                "missing",
+                "dwell_online_" + str(d7_candidate.get("quality_state")),
+                unit=cr.DOMAIN_UNITS["D7"],
+                samples=d7_candidate.get("n_persons") or 0)
 
     # ---- 窗口级资格剥夺（低覆盖/不可用窗口不得标记 valid 资格）----------
     window_ok = dyn_window.get("usable") is not False and (
@@ -269,6 +307,7 @@ def build_indicator_states(zone, applicability, dyn_window,
             "high_density_threshold": params["high_density_threshold"],
         },
         "calibration": (dyn_window.get("calibration") or {}),
+        "d7_online": d7_online,
         "d8": {"status": "diagnostic_only",
                "reason": "topology_pending_signoff",
                "trend_realtime": {

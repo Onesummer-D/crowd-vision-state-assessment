@@ -3,8 +3,11 @@
 
 授权范围（《PR #23 签认终审 ACCEPT》§三 + 《PR #24 M3 独立复审裁定》
 ADJUST 整改 + docs/CSI指标公式对照.md v4）：
-- 仅实现 D1/D3/D4/D6 候选归一化纯函数、集合级只读消费入口及相关测试；
-- D2/D5/D7 强制 pending/missing，D8 仅诊断；不产生 CSI 或 level；
+- 实现 D1/D3/D4/D6 候选归一化纯函数、集合级只读消费入口及相关测试；
+  D7 另提供候选归一化纯函数 score_d7，仅 evaluate_scores 显式
+  d7_candidate=True（窗口集成候选 debug 接线入口）时参与评分；
+- D2/D5 强制 pending/missing，D8 仅诊断；普通入口 D7 仍强制
+  pending/missing（默认行为不变）；不产生 CSI 或 level；
 - 不实现聚合、等级映射或正式评分接线；formal_scoring_permitted 仍由
   M2/M4 控制，M3 不做任何正式评分断言。
 
@@ -90,6 +93,10 @@ PENDING_DOMAINS = {
     "D5": "direction_mapping_pending_signoff（D5 可执行映射未会签，仅诊断）",
     "D7": "dwell_online_basis_pending（D7 在线口径待独立实现验收，会签前恒 missing）",
 }
+# D7 候选归一化（窗口集成候选 debug 入口专用，PR #25 在线统计已验收后）：
+# 仅 evaluate_scores(d7_candidate=True) 显式开启；普通入口 D7 仍强制 pending。
+D7_CANDIDATE_NOTE = ("dwell_online_candidate_wiring（仅候选 debug 接线入口；"
+                     "显式秒单位 L/U 正向映射；正式评分未启用）")
 SCORED_DOMAINS = ("D1", "D3", "D4", "D6")
 _GATE_STATES = ("fault", "unavailable", "partial", "computable")
 
@@ -477,6 +484,19 @@ def score_d4(value, reference, current_scope=None):
     return _finalize("D4", score, res)
 
 
+def score_d7(value, reference):
+    """D7 可靠在线停留下界候选归一化（median_lower_bound_s，秒）。
+
+    正向显式映射 100 × clip((x−L)/(U−L), 0, 1)（候选 debug 接线入口
+    专用）：value 为已验收在线统计（csi_dwell_online）的
+    median_lower_bound_s（非负有限秒数；真实零值按公式计算，None 不
+    按 0）；reference：{"low": L, "high": U, "unit": "s"}，显式注入、
+    有限且 U > L，禁止内置/冻结真实参考参数。缺失或非法参考 → 该域
+    missing（退出 V_score），不产生评分。未舍入值参与计算。"""
+    return _score_positive("D7", value, reference,
+                           unit=cr.DOMAIN_UNITS["D7"], lo=0.0)
+
+
 def score_d6(value, reference, context=None):
     """D6 通道秩序正向归一化（reverse_ratio ∈ [0,1]）。
 
@@ -515,7 +535,8 @@ def _validate_domain_list(name, value, allow_empty=True):
 
 
 def evaluate_scores(gating, indicator_states=None, references=None,
-                    current_scopes=None, domain_context=None):
+                    current_scopes=None, domain_context=None,
+                    d7_candidate=False):
     """M3 集合级只读消费入口（P0.1/P0.3 资格边界，PR #24 复审整改版）。
 
     gating：csi_quality_gate.evaluate_gating 输出（只读，M4 原始
@@ -532,7 +553,12 @@ def evaluate_scores(gating, indicator_states=None, references=None,
          "D4": 阶段参考, "d3_weights": 可选}；
     current_scopes：{"D4": 口径四要素}；domain_context：{"D6":
         {"zone_type": "corridor", "main_direction": "configured_single",
-         "direction_admission": "single_main_direction"}}。
+         "direction_admission": "single_main_direction"}}；
+    d7_candidate：bool，默认 False——D2/D5/D7 强制 pending/missing
+        （普通入口行为不变）；**仅显式 True（候选 debug 接线入口）**时
+        D7 按已验收在线统计的原始状态走正常归一化流程（单位核对 +
+        score_d7 显式秒单位 L/U）；缺参考/非法参考/原始不合格一律
+        missing 并退出 V_score，不放宽任何门槛。
 
     返回 {"output_state"(=raw_gate_state), "raw_gate_state", "applicable",
           "critical", "raw_valid_set", "scores", "V_score", "missing",
@@ -672,8 +698,10 @@ def evaluate_scores(gating, indicator_states=None, references=None,
     # 重新核对实际参与归一化的指标：status=valid 且 scoring_eligible 严格
     # True；门控结果与传入指标状态明显矛盾（旧 gate 配新状态）→ 拒绝。
     for d in raw_v:
-        if d in PENDING_DOMAINS:
-            continue    # 强制 pending，不进入资格复核（亦不得评分）
+        if d in PENDING_DOMAINS and not (d == "D7" and d7_candidate):
+            continue    # 强制 pending，不进入资格复核（亦不得评分）；
+        # D7 候选接线时与已实现域同等资格复核（status=valid 且
+        # scoring_eligible 严格 True，同快照契约）
         st = states.get(d)
         if not isinstance(st, dict):
             raise ValueError(f"资格复核：valid_set 域 {d} 缺少指标状态"
@@ -708,7 +736,7 @@ def evaluate_scores(gating, indicator_states=None, references=None,
             out["not_applicable_or_diagnostic"].append(
                 {"domain": d, "reason": res["reason"]})
             continue
-        if d in PENDING_DOMAINS:
+        if d in PENDING_DOMAINS and not (d == "D7" and d7_candidate):
             # 适用集合判定后再执行 pending 处理：强制 pending/missing，
             # 不评分、不得借归一化恢复资格；即使原始 V 实际包含
             # D2/D5/D7 也一律不评分（反例见测试）
@@ -749,6 +777,10 @@ def evaluate_scores(gating, indicator_states=None, references=None,
                            scopes.get("D4"))
         elif d == "D6":
             res = score_d6(st.get("value"), bounds.get("D6"), ctx.get("D6"))
+        elif d == "D7":
+            # 仅 d7_candidate=True（候选 debug 接线入口）可达此处：
+            # 显式秒单位 L/U 正向映射；缺参考/非法参考 → missing
+            res = score_d7(st.get("value"), bounds.get("D7"))
         else:    # 防御：未定义域不得评分
             res = _missing(d, "domain_not_defined_in_m3: 该域无已会签的"
                               "归一化定义（M3 第一批仅 D1/D3/D4/D6）")
