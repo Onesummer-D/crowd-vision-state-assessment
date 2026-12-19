@@ -30,9 +30,14 @@ P0.2 候选综合聚合（已签认等权候选方案）
 P0.3 机制 2 候选下限（默认关闭）
   CSI_adjusted = max(CSI_base, 所有适用触发下限)。仅允许在明确标注的
   合成候选测试入口（独立版本化配置 candidate_test_labeled 严格 True）
-  启用归一化关键域候选触发线及下限：只消费符合可靠性要求的参与域；
-  阈值等号语义显式约定为 ≥；多个触发全部记录并取最大适用下限；基础
-  与约束后分值分别保留；原始单位证据与归一化证据独立记录。机制 3 仅
+  启用归一化关键域候选触发线及下限：**仅 V_score ∩ Critical 中的可靠
+  关键指标可触发**（非关键域候选线明确标注不适用、不得触发；D2/D5
+  pending、D8 diagnostic_only 禁止配置）；阈值等号语义显式约定为 ≥；
+  多个触发全部记录并取最大适用下限；基础与约束后分值分别保留；原始单
+  位证据与归一化证据独立记录。共享 min_valid_domains 仅在
+  final_qualification 留痕（来源为上游共享配置，本模块不声称独立重算
+  原始配置）；受信任调用侧可经 expected_min_valid_domains 提供显式预
+  期门槛对账（默认与当前候选 4 一致，合法提高应可复现）。机制 3 仅
   透传既有可靠证据，不根据候选综合分值自行产生管理提示，不实施等级
   确认（M6）；不将 M4 首个触发证据冒充完整多触发证据。
 
@@ -44,6 +49,7 @@ M6（等级确认/持续确认）与 M7（可解释输出）PENDING，见输出
 m6_m7_pending。
 """
 import copy
+import json
 import math
 
 import csi_rules as cr
@@ -142,6 +148,10 @@ def _validate_floors(mech2_floors):
         if d in _DIAGNOSTIC_DOMAINS:
             raise ValueError(f"mech2_floors 含诊断域 {d!r}"
                              "（D8 diagnostic_only，禁止参与）")
+        if d in _PENDING_DOMAINS:
+            raise ValueError(f"mech2_floors 含 pending 域 {d!r}"
+                             "（D2/D5 保持 pending，禁止配置机制 2 候选"
+                             "下限）")
         if not isinstance(line, dict):
             raise ValueError(f"mech2_floors[{d!r}] 须为字典")
         t = _strict_num(f"mech2_floors[{d}].trigger_normalized_min",
@@ -159,6 +169,8 @@ def _base_out():
             "csi_adjusted_candidate": None,
             "not_aggregated_reasons": [],
             "participants": [],
+            "critical": [],
+            "final_qualification": None,
             "denominator": 0,
             "weights_snapshot": {"scheme": "equal（已签认候选基线，权重"
                                            "结构预留配置能力，本轮仅等权）",
@@ -166,11 +178,17 @@ def _base_out():
                                  "normalized_weights": {}},
             "mechanism2": {"enabled": False, "config_version": None,
                            "rule": "CSI_adjusted = max(CSI_base, 各适用触发"
-                                   "下限)；阈值等号语义 ≥；多触发全部记录"
-                                   "取最大适用下限",
-                           "triggers": [], "applied_floor": None},
+                                   "下限)；仅 V_score ∩ Critical 可靠关键"
+                                   "指标可触发；阈值等号语义 ≥；多触发全部"
+                                   "记录取最大适用下限",
+                           "triggers": [], "not_applicable": [],
+                           "applied_floor": None,
+                           "constraint_applied": False,
+                           "config_snapshot": None},
             "existing_evidence": None,
             "window": None, "identity_echo": None, "reference_config": None,
+            "integration_version": None,
+            "rules_config_version": None,
             "candidate_only": True,
             "formal_scoring_permitted": False,
             "csi": None, "level": None,
@@ -181,14 +199,18 @@ def _base_out():
                 "既有可靠证据）"]}
 
 
-def _qualification_recheck(out):
-    """P0.1 同源复核：返回 (ok, reasons, context)。
+def _qualification_recheck(out, expected_mvd):
+    """P0.1 同源复核 + 限定 B 交叉对账：返回 (ok, reasons, context)。
 
     仅接受 integrate_window 实际输出（integration_state=integrated）；
     任何关键域缺失、有效域不足、身份矛盾、集成拒绝或全局质量故障均
     不得产生候选综合分值。复核条件全部由本模块从输出结构重算，不凭
     调用方自报资格布尔值放行（final_qualification 布尔仅作一致性对账，
-    且必须与实际重算一致）。"""
+    且必须与实际重算一致）。交叉对账（限定 B）：顶层 critical / raw gate
+    / V_score 不得与实际 gating、M3 结果矛盾——禁止修改顶层字段绕过
+    实际 M4/M3 结果。共享 min_valid_domains 仅在 final_qualification
+    留痕（来源为上游共享配置，本模块不声称独立重算原始配置），与受
+    信任调用侧显式预期门槛 expected_mvd 对账。"""
     reasons = []
     ctx = {}
 
@@ -281,6 +303,88 @@ def _qualification_recheck(out):
         _bad(f"reference_config_invalid: {ref!r}（参考配置快照缺失/非法）")
         ref = None
 
+    # ---- 限定 B1：嵌套身份与参考身份交叉对账（完整窗口帧边界/窗口配置/
+    # 时间基/参考版本与内容摘要，帧号及索引严格非负整数）--------------
+    ident = echo.get("identity") if isinstance(echo, dict) else None
+    if not isinstance(ident, dict):
+        _bad("identity_nested_invalid: identity_echo.identity 缺失/非法"
+             "（嵌套区域身份不得缺失）")
+        ident = None
+    else:
+        if not isinstance(ident.get("session_id"), str) \
+                or not ident.get("session_id"):
+            _bad("identity_session_invalid: 嵌套身份 session_id 缺失/非法")
+        if ident.get("zone_id") != (echo or {}).get("zone_id"):
+            _bad("identity_zone_mismatch: 嵌套身份 zone_id 与身份回声"
+                 "不一致（嵌套区域身份错配）")
+        iw = ident.get("window")
+        if not isinstance(iw, dict) \
+                or isinstance(iw.get("index"), bool) \
+                or not isinstance(iw.get("index"), int) \
+                or isinstance(iw.get("frame_start"), bool) \
+                or not isinstance(iw.get("frame_start"), int) \
+                or isinstance(iw.get("frame_end"), bool) \
+                or not isinstance(iw.get("frame_end"), int) \
+                or iw["index"] < 0 or iw["frame_start"] < 0 \
+                or iw["frame_end"] < iw["frame_start"]:
+            _bad(f"identity_window_invalid: 嵌套身份完整窗口 {iw!r} 非法"
+                 "（索引/帧号须为严格非负整数）")
+        elif window is not None and (
+                iw["index"] != window["index"]
+                or iw["frame_start"] != window["frame_start"]
+                or iw["frame_end"] != window["frame_end"]):
+            _bad("identity_window_mismatch: 嵌套身份完整窗口帧边界与顶层"
+                 "窗口不一致（旧窗口/错配窗口结果不得聚合）")
+        wc_top = out.get("window_config")
+        if not isinstance(wc_top, dict) or not wc_top:
+            _bad("window_config_invalid: 共享窗口配置快照缺失/非法")
+            wc_top = None
+        if ident.get("window_config") != wc_top:
+            _bad("window_config_mismatch: 嵌套身份窗口配置与顶层快照"
+                 "不一致（共享配置一致性对账失败）")
+        tb_top = out.get("time_base")
+        if not tb_top or not isinstance(tb_top, (str, dict)):
+            _bad("time_base_invalid: 时间基快照缺失/非法")
+            tb_top = None
+        if ident.get("time_base") != tb_top:
+            _bad("time_base_mismatch: 嵌套身份时间基与顶层快照不一致")
+        if not isinstance(ident.get("reference_config_version"), str) \
+                or not ident.get("reference_config_version"):
+            _bad("identity_ref_version_invalid: 嵌套身份参考配置版本留痕"
+                 "缺失/非法")
+        elif ref is not None \
+                and ident["reference_config_version"] != \
+                ref.get("config_version"):
+            _bad("identity_ref_version_mismatch: 嵌套身份参考配置版本与"
+                 "顶层参考快照不一致（错配参考配置）")
+        if not isinstance(ident.get("reference_config_digest"), str) \
+                or not ident.get("reference_config_digest"):
+            _bad("identity_ref_digest_invalid: 嵌套身份参考配置内容摘要"
+                 "缺失/非法")
+        elif ref is not None \
+                and ident["reference_config_digest"] != ref.get("digest"):
+            _bad("identity_ref_digest_mismatch: 嵌套身份参考配置内容摘要"
+                 "与顶层参考快照不一致（同版本不同内容不得复用）")
+
+    # ---- 限定 B2：实际 gating 与顶层集合/状态交叉对账（禁止修改顶层
+    # critical/raw gate 绕过实际 M4 结果）------------------------------
+    gating = out.get("gating")
+    if not isinstance(gating, dict):
+        _bad("gating_invalid: gating 缺失或非字典（实际 M4 结果）")
+        gating = None
+    else:
+        if gating.get("output_state") != state:
+            _bad(f"gating_state_mismatch: 实际 gating.output_state="
+                 f"{gating.get('output_state')!r} 与顶层 {state!r} 不一致"
+                 "（禁止修改顶层状态绕过实际 M4 结果）")
+        for gkey, gval in (("applicable", applicable),
+                           ("valid_set", raw_v),
+                           ("critical", critical)):
+            gv = gating.get(gkey)
+            if not isinstance(gv, list) or gv != gval:
+                _bad(f"gating_{gkey}_mismatch: 实际 gating.{gkey} 与顶层"
+                     f" 不一致（禁止修改顶层集合绕过实际 M4/M3 结果）")
+
     # ---- M3 实际评分结果一致性（逐域分值 + 归一化快照版本对账）----------
     m3 = out.get("scores")
     version = None
@@ -328,10 +432,36 @@ def _qualification_recheck(out):
                 _bad(f"{tag}_snapshot_version_mismatch: 归一化快照参考版本"
                      "与配置版本不一致（错配参考快照）")
                 continue
+            norm_map = m3.get("normalization_snapshot")
+            norm_snap = norm_map.get(d) if isinstance(norm_map, dict) \
+                else None
+            # 深拷贝比对：v0.4 同进程内两快照共享同一对象（不擅改上游
+            # 合同），拷贝后比对可检出跨进程 JSON 往返后的单点篡改
+            if copy.deepcopy(norm_snap) != copy.deepcopy(snap):
+                _bad(f"{tag}_snapshot_conflict: 同版本但归一化快照内容与 "
+                     "normalization_snapshot 不一致（错配快照，拒绝聚合）")
+                continue
+            if d == "D3":
+                scalar_ok = isinstance(s.get("normalized"), dict) \
+                    and s["normalized"].get("composite") == s.get("score")
+            else:
+                scalar_ok = s.get("normalized") == s.get("score")
+            if not scalar_ok:
+                _bad(f"{tag}_normalized_conflict: 分值与归一化标量不一致"
+                     "（0–100 范围内错配分值同样拒绝聚合）")
+                continue
             participants.append({"domain": d, "score": s.get("score"),
                                  "score_float": val, "raw": s.get("raw"),
                                  "raw_unit": snap.get("unit"),
                                  "snapshot": copy.deepcopy(snap)})
+        if "D7" in v_score:
+            d7e = out.get("d7_online")
+            if not isinstance(d7e, dict) \
+                    or not isinstance(d7e.get("quality_state"), str) \
+                    or not d7e.get("quality_state"):
+                _bad("d7_evidence_missing: D7 参与 V_score 但缺实际候选在"
+                     "线统计证据（仅 #28 已验收显式候选入口可获得参与资"
+                     "格，禁止凭空恢复）")
 
     # ---- 关键域/最少域数/最终资格一致性（重算 + 对账，不信任自报）------
     fq = out.get("final_qualification")
@@ -352,6 +482,11 @@ def _qualification_recheck(out):
         except ValueError as e:
             _bad(f"min_valid_domains_invalid: {e}（当前候选硬性下限 "
                  f"{CANDIDATE_MIN_VALID_DOMAINS}，不允许降低）")
+        if mvd is not None and mvd != expected_mvd:
+            _bad(f"min_valid_domains_unexpected: final_qualification 留痕 "
+                 f"{mvd} 与受信任调用侧预期门槛 {expected_mvd} 不一致（该"
+                 "值来源为上游共享配置，本模块不声称独立重算原始配置，"
+                 "不得在本轮擅自变更）")
         if not isinstance(fq.get("reasons"), list):
             _bad("final_qualification_reasons_invalid: reasons 须为列表")
     missing_crit = sorted(set(critical) - set(v_score))
@@ -372,30 +507,53 @@ def _qualification_recheck(out):
                 "v_score": v_score, "critical": critical,
                 "participants": participants, "window": window,
                 "identity_echo": echo, "reference_config": ref,
-                "reference_version": version})
+                "reference_version": version, "gating": gating,
+                "identity": ident})
     return (not reasons), reasons, ctx
 
 
-def aggregate_candidate(integration_out, mech2_floors=None):
+def aggregate_candidate(integration_out, mech2_floors=None,
+                        expected_min_valid_domains=None):
     """M5 候选综合评分只读入口。
 
     integration_out：integrate_window 实际输出（只读，禁止消费调用方
         手拼/篡改结果；结构矛盾一律结构化拒绝，不聚合不出数）；
     mech2_floors：机制 2 候选下限独立版本化配置（默认 None=关闭；仅
-        candidate_test_labeled 严格 True 的合成候选测试入口可启用）。
+        candidate_test_labeled 严格 True 的合成候选测试入口可启用；仅
+        V_score ∩ Critical 可靠关键指标可触发，非关键域候选线标注不适
+        用，D2/D5/D8 禁止配置）；
+    expected_min_valid_domains：受信任调用侧显式预期门槛（严格正整数
+        且不得低于候选硬性下限 4；默认 4），与 final_qualification 留痕
+        对账——该值来源为上游共享配置，本模块不声称独立重算原始配置。
 
     返回候选综合聚合结果：聚合成功 aggregate_state="aggregated"，
     csi_base_candidate/csi_adjusted_candidate 为有限 0–100 实数（未舍入
     基础分值独立保留）；不可聚合时 not_aggregated 且全部候选分值为
-    None 并给出结构化原因。任何入口 csi/level 恒 None、formal 恒 False。
+    None 并给出结构化原因（合法既有异常证据与下限配置启用状态保留，
+    但不声称已应用约束）。成功输出保证可 JSON allow_nan=False 序列化。
+    任何入口 csi/level 恒 None、formal 恒 False。
     """
     floors = _validate_floors(mech2_floors)
+    if expected_min_valid_domains is None:
+        expected_mvd = CANDIDATE_MIN_VALID_DOMAINS
+    else:
+        expected_mvd = _strict_positive_int(
+            "expected_min_valid_domains", expected_min_valid_domains,
+            floor=CANDIDATE_MIN_VALID_DOMAINS)
     result = _base_out()
-    ok, reasons, ctx = _qualification_recheck(integration_out)
+    ok, reasons, ctx = _qualification_recheck(integration_out, expected_mvd)
     result["window"] = copy.deepcopy(ctx.get("window"))
     result["identity_echo"] = copy.deepcopy(ctx.get("identity_echo"))
     result["reference_config"] = copy.deepcopy(ctx.get("reference_config"))
-    gating = integration_out.get("gating") if isinstance(
+    result["critical"] = copy.deepcopy(ctx.get("critical") or [])
+    result["final_qualification"] = copy.deepcopy(
+        integration_out.get("final_qualification")
+        if isinstance(integration_out, dict) else None)
+    result["integration_version"] = integration_out.get(
+        "integration_version") if isinstance(integration_out, dict) else None
+    result["rules_config_version"] = integration_out.get(
+        "rules_config_version") if isinstance(integration_out, dict) else None
+    gating = ctx.get("gating") if isinstance(
         integration_out, dict) else None
     if isinstance(gating, dict):
         te = gating.get("trigger_evidence")
@@ -405,9 +563,22 @@ def aggregate_candidate(integration_out, mech2_floors=None):
                 "note": "机制 2 完整多触发证据见 mechanism2.triggers（M4 "
                         "此处仅首个证据，不得冒充完整证据）；机制 3 仅保留"
                         "既有可靠证据，不根据候选综合分值自行产生管理提示"}
+    m2 = result["mechanism2"]
+    if floors is not None:
+        # 不可聚合时同样保留下限配置启用状态与完整配置快照（含未触发
+        # 线），但不评估触发、不声称已应用约束、不生成候选分值
+        m2["enabled"] = True
+        m2["config_version"] = floors["config_version"]
+        m2["config_snapshot"] = {
+            "config_version": floors["config_version"],
+            "candidate_test_labeled": True,
+            "lines": {d: {"trigger_normalized_min": l["trigger_normalized_min"],
+                          "floor": l["floor"],
+                          "result": "not_evaluated_not_aggregated"}
+                      for d, l in floors["floors"].items()}}
     if not ok:
         result["not_aggregated_reasons"] = reasons
-        return result
+        return _finalize_json_safe(result)
 
     participants = ctx["participants"]
     n = len(participants)
@@ -417,30 +588,51 @@ def aggregate_candidate(integration_out, mech2_floors=None):
     result["not_aggregated_reasons"] = []
     result["csi_base_candidate"] = base
     result["denominator"] = n
-    result["participants"] = [
-        {"domain": p["domain"], "score": p["score"], "raw": p["raw"],
-         "raw_unit": p["raw_unit"], "weight": 1,
-         "normalized_weight": 1.0 / n,
-         "score_float": p["score_float"]} for p in participants]
+    result["participants"] = []
+    for p in participants:
+        entry = {"domain": p["domain"], "score": p["score"],
+                 "raw": p["raw"], "raw_unit": p["raw_unit"], "weight": 1,
+                 "normalized_weight": 1.0 / n,
+                 "score_float": p["score_float"],
+                 "snapshot": copy.deepcopy(p["snapshot"])}
+        if p["domain"] == "D3" and isinstance(p["snapshot"], dict):
+            comps = (p["snapshot"].get("components") or {})
+            weights = (p["snapshot"].get("weights") or {})
+            entry["components"] = {
+                c: {"raw": (comps.get(c) or {}).get("raw"),
+                    "unit": (comps.get(c) or {}).get("unit"),
+                    "normalized": (comps.get(c) or {}).get("normalized"),
+                    "weight": weights.get(c)}
+                for c in ("N_stag", "growth_per_s")}
+        result["participants"].append(entry)
     result["weights_snapshot"]["weights"] = {p["domain"]: 1
                                              for p in participants}
     result["weights_snapshot"]["normalized_weights"] = {
         p["domain"]: 1.0 / n for p in participants}
     result["base_unrounded"] = base    # 未舍入基础候选分值独立保留
 
-    # ---- P0.3 机制 2 候选下限（默认关闭；≥ 等号；多触发取最大下限）------
-    m2 = result["mechanism2"]
+    # ---- 限定 A/P0.3 机制 2 候选下限（默认关闭；仅关键域可触发；≥ 等
+    # 号；多触发取最大下限）-----------------------------------------------
     if floors is not None:
-        m2["enabled"] = True
-        m2["config_version"] = floors["config_version"]
+        crit_set = set(ctx["critical"])
         by_domain = {p["domain"]: p for p in result["participants"]}
         for d, line in floors["floors"].items():
-            # 只消费符合可靠性要求的参与域（V_score 成员）：
-            # 缺失/无效域的触发线不得凭空触发
+            status = m2["config_snapshot"]["lines"][d]
+            if d not in crit_set:
+                status["result"] = "not_applicable_non_critical"
+                m2["not_applicable"].append({
+                    "domain": d,
+                    "reason": "非关键域候选线明确标注不适用，不得触发"
+                              "（机制 2 仅允许 V_score ∩ Critical 可靠关"
+                              "键指标触发）",
+                    **line})
+                continue
             if d not in by_domain:
+                status["result"] = "domain_not_in_v_score"
                 continue
             p = by_domain[d]
             if p["score_float"] >= line["trigger_normalized_min"]:
+                status["result"] = "triggered"
                 m2["triggers"].append({
                     "domain": d,
                     "normalized_score": p["score"],
@@ -449,11 +641,29 @@ def aggregate_candidate(integration_out, mech2_floors=None):
                     "trigger_normalized_min": line["trigger_normalized_min"],
                     "floor": line["floor"],
                     "equality": ">="})
+            else:
+                status["result"] = "not_triggered"
         if m2["triggers"]:
             m2["applied_floor"] = max(t["floor"] for t in m2["triggers"])
             result["csi_adjusted_candidate"] = max(base, m2["applied_floor"])
+            m2["constraint_applied"] = True
         else:
             result["csi_adjusted_candidate"] = base
     else:
         result["csi_adjusted_candidate"] = base
+    return _finalize_json_safe(result)
+
+
+def _finalize_json_safe(result):
+    """限定 C 出口守卫：成功/失败输出均须可 JSON allow_nan=False 序列化
+    （非法证据明确拒绝，不转发污染内容）；深拷贝已在上游完成，聚合结果
+    的后续修改不会反向影响上游输入。"""
+    try:
+        json.dumps(result, allow_nan=False)
+    except (ValueError, TypeError) as e:
+        safe = _base_out()
+        safe["not_aggregated_reasons"] = [
+            f"output_not_serializable: 聚合输出含非法/不可序列化内容（{e}），"
+            "结构化拒绝，不转发污染内容"]
+        return safe
     return result
