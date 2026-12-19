@@ -66,6 +66,8 @@ jobs:
         run: python code/tests/test_csi_inmv.py
       - name: CSI D7 在线停留下界候选统计（stdlib only，D7 第一批限定实施：五条验收条件手算/前缀因果性反例/实际 M1 模块接线，合成输入非真实采集）
         run: python code/tests/test_csi_dwell_online.py
+      - name: CSI 候选窗口集成验收（stdlib only，M1→M2→M4→M3 同源窗口绑定/D7 候选归一化/最终资格复核，12 组场景实际模块合成链路）
+        run: python code/tests/test_csi_window_integration.py
 
   rq2-joint-validation:
     runs-on: ubuntu-latest
