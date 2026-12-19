@@ -1,13 +1,13 @@
 /**
- * 全局上下文状态（W1 · P0.3 整改版）。
+ * 全局上下文状态（W2 · HTTP/fixture 双模式）。
  *
  * - 切换会话/区域时清空旧数据再加载，禁止残留。
  * - 请求代次守卫：防止迟到响应覆盖当前选择（验收反例：延迟旧请求返回）。
- * - 全局只有一个数据提供者（fixture provider）；W2 替换为 HTTP 实现时
- *   本文件是唯一改动点。
+ * - provider 由工厂按 ?mode= / localStorage 选择（默认 http）；
+ *   HTTP 失败不回退 fixture，页面必须可见报错。
  */
 import { reactive, readonly } from 'vue'
-import { fixtureProvider } from '../providers/fixtureProvider'
+import { createProvider, resolveMode } from '../providers'
 import type { DataProvider } from '../providers/types'
 import type { DemoContext, SessionMeta } from '../types/domain'
 
@@ -21,7 +21,8 @@ interface AppState {
   demo: DemoContext
 }
 
-const provider: DataProvider = fixtureProvider
+const mode = resolveMode()
+const provider: DataProvider = createProvider(mode)
 
 const state = reactive<AppState>({
   providerKind: provider.kind,
@@ -33,10 +34,12 @@ const state = reactive<AppState>({
   demo: {
     origin: 'synthetic',
     runMode: 'replay',
-    purpose: 'debug',
+    purpose: mode === 'fixture' ? 'debug' : 'candidate',
     formalScoringPermitted: false,
-    serviceStatus: 'local_fixture',
-    serviceStatusLabel: '本地合成数据（fixture provider，无后端服务）',
+    serviceStatus: mode === 'fixture' ? 'local_fixture' : 'disconnected',
+    serviceStatusLabel: mode === 'fixture'
+      ? '本地合成数据（fixture provider，无后端服务）'
+      : '本地只读服务（未连接，synthetic/debug）',
   },
 })
 
@@ -46,8 +49,16 @@ async function init(): Promise<void> {
   try {
     state.sessions = await provider.listSessions()
     state.currentSessionId = state.sessions[0]?.sessionId ?? null
+    if (provider.kind === 'http') {
+      state.demo.serviceStatus = 'connected'
+      state.demo.serviceStatusLabel = '本地只读服务已连接（v0.3，synthetic/debug）'
+    }
   } catch (e) {
     state.error = e instanceof Error ? e.message : String(e)
+    if (provider.kind === 'http') {
+      state.demo.serviceStatus = 'disconnected'
+      state.demo.serviceStatusLabel = '本地服务未连接（synthetic/debug；启动服务或改用 ?mode=fixture）'
+    }
   } finally {
     state.loading = false
   }

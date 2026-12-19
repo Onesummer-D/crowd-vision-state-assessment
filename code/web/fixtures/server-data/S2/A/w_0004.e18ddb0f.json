@@ -1,0 +1,85 @@
+{
+ "schema_version": "0.3",
+ "contract_version": "1.2",
+ "config_version": "csi-candidate-0.1",
+ "rules_config_version": "csi-rules-v3.1",
+ "window_config": {
+  "window_frames": 300,
+  "step_frames": 300,
+  "min_samples": 200,
+  "coverage_min": 0.8,
+  "fps": 30.0
+ },
+ "scope_id": "sc-e18ddb0f68574ed1",
+ "candidate": true,
+ "data_origin": "synthetic",
+ "run_mode": "replay",
+ "purpose": "candidate",
+ "formal_scoring_permitted": false,
+ "status": "no_data",
+ "zone_id": "A",
+ "session_id": "S2",
+ "window_id": {
+  "index": 4,
+  "revision": 1,
+  "frame_start": 1200,
+  "frame_end": 1499,
+  "start_ts": 40.0,
+  "end_ts": 49.966667,
+  "last_valid_frame": 1499,
+  "last_valid_ts": 49.966667
+ },
+ "time_basis": "video_relative",
+ "generated_at": 1766000061,
+ "csi": null,
+ "csi_null_reason": "formal_scoring_pending_signoff",
+ "level": null,
+ "human_review": {
+  "evidence_checked": false,
+  "recommended": false,
+  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
+ },
+ "device_fault": null,
+ "counts": {
+  "headcount": null,
+  "area_m2": null,
+  "frames_valid": null,
+  "frames_total": null,
+  "peak_density": null
+ },
+ "raw_gate_state": "unavailable",
+ "final_qualification": "not_evaluable",
+ "metrics": [],
+ "diagnostics": [],
+ "domain_sets": {
+  "A": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D6",
+   "D7"
+  ],
+  "V": [],
+  "V_score": [],
+  "critical": [
+   "D1",
+   "D3",
+   "D6"
+  ]
+ },
+ "quality": {
+  "usable": false,
+  "valid_frame_coverage": null,
+  "det_coverage": "N/A",
+  "track_obs_to_det_ratio": null,
+  "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall",
+  "calibration": {
+   "valid": false,
+   "source": null,
+   "version": null,
+   "reason": "no_observation"
+  }
+ }
+}

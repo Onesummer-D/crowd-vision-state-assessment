@@ -10,6 +10,7 @@ export const ELIGIBILITY_LABEL: Record<DomainEligibility, string> = {
   not_applicable: '结构不适用',
   missing: '缺失',
   pending_config: '配置未就绪',
+  config_not_ready: '配置未就绪',
   diagnostic_only: '独立诊断',
 }
 
