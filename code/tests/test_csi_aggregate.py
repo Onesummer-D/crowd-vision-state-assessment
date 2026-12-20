@@ -29,6 +29,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "tests"))
 
 import csi_rules as cr                       # noqa: E402
+import csi_quality_gate as m4                # noqa: E402
 import csi_aggregate as m5                   # noqa: E402
 import test_csi_window_integration as tw     # noqa: E402  复用 #28 夹具
 
@@ -106,10 +107,11 @@ def main():
         loaded1, joint1 = tw.build(root, dets, trks)
         refs = tw.make_references()
 
-        def integ(references, allow_d7=False):
+        def integ(references, allow_d7=False, gating_params=None):
             ident = tw.make_identity(joint1, "A", 2, references)
             return tw.integrate(joint1, loaded1, "A", 2, identity=ident,
                                 references=references, allow_d7=allow_d7,
+                                gating_params=gating_params,
                                 domain_context=make_d6_context(
                                     joint1, "A", ident))
 
@@ -406,7 +408,7 @@ def main():
         check("B3g D7 参与但实际候选在线证据被移除 → 拒绝（正对照 G02 "
               "五域聚合成功）",
               r["aggregate_state"] == "not_aggregated"
-              and any("d7_evidence_missing" in x
+              and any("d7_evidence_invalid" in x
                       for x in r["not_aggregated_reasons"]),
               str(r["not_aggregated_reasons"]))
         t = tamper(out_a2)
@@ -427,6 +429,76 @@ def main():
         expect_value_error("B3h 预期门槛低于候选硬性下限 4 → 拒绝",
                            lambda: m5.aggregate_candidate(
                                out_a2, expected_min_valid_domains=3))
+
+        # ---- 限定 B 最小收尾 ---------------------------------------------
+        t = tamper(out_a2)
+        t["scores"]["output_state"] = "computable"    # 顶层实为 partial
+        r = m5.aggregate_candidate(t)
+        check("B1a M3 output_state 与顶层错配（单条件，正对照 G01 通过）"
+              " → 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("m3_output_state_mismatch" in x
+                      for x in r["not_aggregated_reasons"]),
+              str(r["not_aggregated_reasons"]))
+        t = tamper(out_a2)
+        t["scores"]["applicable"] = [d for d in t["scores"]["applicable"]
+                                     if d != "D4"]
+        r = m5.aggregate_candidate(t)
+        check("B1b M3 applicable 与顶层错配（单条件）→ 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("m3_applicable_mismatch" in x
+                      for x in r["not_aggregated_reasons"]))
+        t = tamper(out_a2)
+        t["scores"]["scores"]["D1"]["domain"] = "D9"
+        r = m5.aggregate_candidate(t)
+        check("B1c 逐域评分记录 domain 与实际域编号不一致 → 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("score[D1]_domain_mismatch" in x
+                      for x in r["not_aggregated_reasons"]))
+        t = tamper(out_a2)
+        t["final_qualification"]["reasons"] = ["forged_reason"]
+        r = m5.aggregate_candidate(t)
+        check("B2a eligible=True 但 reasons 非空（布尔与原因矛盾）→ 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("final_qualification_contradiction" in x
+                      for x in r["not_aggregated_reasons"]))
+        t = tamper(out_badd1)
+        t["final_qualification"]["reasons"] = []
+        r = m5.aggregate_candidate(t)
+        check("B2b eligible=False 但无明确不可评估原因 → 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("final_qualification_contradiction" in x
+                      for x in r["not_aggregated_reasons"]))
+        t = tamper(out_a2_d7)
+        t["d7_online"]["quality_state"] = "insufficient_samples"
+        r = m5.aggregate_candidate(t)
+        check("B3a D7 证据 quality_state 非 ok（正对照 G02 五域通过）→ 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("d7_evidence_invalid" in x
+                      for x in r["not_aggregated_reasons"]))
+        t = tamper(out_a2_d7)
+        t["d7_online"]["candidate_only"] = False
+        r = m5.aggregate_candidate(t)
+        check("B3b D7 证据 candidate_only=False → 拒绝",
+              r["aggregate_state"] == "not_aggregated"
+              and any("d7_evidence_invalid" in x
+                      for x in r["not_aggregated_reasons"]))
+        out5 = integ(refs, allow_d7=True,
+                     gating_params={"min_valid_domains": 5})
+        agg5e = m5.aggregate_candidate(out5, expected_min_valid_domains=5)
+        check("B3c 共享门槛 5 合法五域正例（既有夹具显式 gating_params "
+              "提高至 5，不改上游合同）",
+              out5["final_qualification"]["candidate_scoring_eligible"] is True
+              and out5["final_qualification"]["min_valid_domains"] == 5
+              and len(out5["V_score"]) == 5
+              and agg5e["aggregate_state"] == "aggregated",
+              str(out5["final_qualification"]))
+        r = m5.aggregate_candidate(out5)    # 默认预期 4 与留痕 5 不符
+        check("B3c 预期门槛默认 4 与合法留痕 5 不符 → 对账拒绝（须显式预"
+              "期 5，可复现）",
+              r["aggregate_state"] == "not_aggregated"
+              and any("min_valid_domains_unexpected" in x
+                      for x in r["not_aggregated_reasons"]))
 
         # ---- G10 候选下限关闭与开启（限定 A：仅实际关键域 D1/D6 可触
         # 发；非关键域 D4 候选线标注不适用、不得触发）--------------------
@@ -633,6 +705,88 @@ def main():
               polluted["aggregate_state"] == "not_aggregated"
               and any("output_not_serializable" in x
                       for x in polluted["not_aggregated_reasons"]))
+        # ---- 限定 C 最小收尾：C1 raw 深拷贝双向独立 ----------------------
+        d3p2 = next(p for p in agg["participants"] if p["domain"] == "D3")
+        upstream_n = out_a2["scores"]["scores"]["D3"]["raw"]["N_stag"]
+        d3p2["raw"]["N_stag"] = 9999
+        check("C1a 修改聚合结果 D3.raw 不影响上游输入",
+              out_a2["scores"]["scores"]["D3"]["raw"]["N_stag"]
+              == upstream_n and upstream_n != 9999)
+        agg2 = m5.aggregate_candidate(out_a2)
+        d3q = next(p for p in agg2["participants"] if p["domain"] == "D3")
+        out_a2["scores"]["scores"]["D3"]["raw"]["N_stag"] = 7777
+        check("C1b 聚合后修改上游 D3.raw 不影响既有聚合结果（双向独立）",
+              d3q["raw"]["N_stag"] == upstream_n
+              and upstream_n != 7777)
+        out_a2["scores"]["scores"]["D3"]["raw"]["N_stag"] = upstream_n
+        # ---- 限定 C2：density_hint 只读深拷贝透传 ------------------------
+        # 提示必须由**实际 M4 入口**产出。共享集成场景内 D6 恒 valid
+        # （min_samples/coverage_min 由统一窗口配置冻结，gating_params
+        # 不得覆盖），真实集成输出内无法并发"有效高密度 ∧ 关键缺失"；
+        # 故按 docs 级 M4 用例 m4-12 同构夹具调用实际 evaluate_gating
+        # 产出提示（不修改 M4、不手拼提示字典），再拼接进真实集成输出
+        # 的深拷贝，构造 gate/顶层结构矛盾场景验证不可聚合时透传。
+        app_hint = {"applicable": ["D1", "D2", "D3", "D4", "D5", "D7"],
+                    "critical": ["D1", "D3"], "config_not_ready": []}
+        states_hint = {
+            "D1": {"status": "valid", "reason": None, "value": 5.0,
+                   "scoring_eligible": True},
+            "D2": {"status": "valid", "reason": None, "value": 1.0,
+                   "scoring_eligible": True},
+            "D3": {"status": "missing", "reason": "tracks_insufficient",
+                   "value": None, "scoring_eligible": False},
+            "D4": {"status": "valid", "reason": None, "value": 1.0,
+                   "scoring_eligible": True},
+            "D5": {"status": "valid", "reason": None, "value": 1.0,
+                   "scoring_eligible": True},
+            "D6": {"status": "valid", "reason": None, "value": 1.0,
+                   "scoring_eligible": True},
+            "D7": {"status": "valid", "reason": None, "value": 1.0,
+                   "scoring_eligible": True}}
+        gp_hint = {"coverage_min": 0.8, "min_valid_domains": 4,
+                   "min_samples": 5, "mech2_candidate_lines": {},
+                   "high_density_threshold": 4.0,
+                   "candidate_test_labeled": True}
+        gating_hint = m4.evaluate_gating(app_hint, states_hint, gp_hint)
+        check("C2 前提：实际 M4 入口在关键缺失 ∧ 有效高密度并发下直接"
+              "产出 density_hint（m4-12 同构，不修改 M4）",
+              gating_hint.get("output_state") == "unavailable"
+              and gating_hint.get("reason") == "critical_domain_not_valid"
+              and (gating_hint.get("trigger_evidence") or {})
+              .get("mechanism3", {}).get("fired") is True
+              and bool(gating_hint.get("density_hint")),
+              str((gating_hint.get("output_state"),
+                   gating_hint.get("reason"),
+                   gating_hint.get("density_hint"))))
+        out_hint = integ(copy.deepcopy(refs))
+        out_hint["gating"] = gating_hint
+        agg_h = m5.aggregate_candidate(out_hint)
+        check("C2 不可聚合（gate 与顶层/积分结构矛盾 → 结构化拒绝）时仍"
+              "保留既有 density_hint 只读透传，CSI/level 与候选分值保持"
+              " null",
+              agg_h["aggregate_state"] == "not_aggregated"
+              and agg_h["existing_evidence"]["density_hint"]
+              == gating_hint["density_hint"]
+              and agg_h["csi"] is None and agg_h["level"] is None
+              and agg_h["csi_base_candidate"] is None
+              and agg_h["csi_adjusted_candidate"] is None,
+              str((agg_h.get("aggregate_state"),
+                   agg_h.get("not_aggregated_reasons"),
+                   agg_h.get("existing_evidence"))))
+        agg_h["existing_evidence"]["density_hint"]["tamper"] = 1
+        check("C2 density_hint 深拷贝隔离（修改透传结果不影响上游）",
+              "tamper" not in gating_hint["density_hint"])
+        # ---- 限定 C3：公开入口污染守卫 -----------------------------------
+        t = tamper(out_a2)
+        t["gating"]["trigger_evidence"]["mechanism3"] = {
+            "metric": float("nan")}
+        r = m5.aggregate_candidate(t)
+        check("C3 经公开 aggregate_candidate 入口注入污染证据（NaN 机制 3"
+              "证据）→ 出口守卫拒绝转发，安全 not_aggregated",
+              r["aggregate_state"] == "not_aggregated"
+              and any("output_not_serializable" in x
+                      for x in r["not_aggregated_reasons"]),
+              str(r["not_aggregated_reasons"]))
 
     print(f"\nM5 候选综合评分验收 {'全部通过' if not FAILS else '失败'}："
           "G01–G12 + 合成联调（实际 M1→M2→M4→M3→M5 链路）")

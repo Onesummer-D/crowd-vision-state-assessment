@@ -407,11 +407,25 @@ def _qualification_recheck(out, expected_mvd):
             _bad("scores_map_invalid: scores.scores 缺失或非字典（逐域"
                  "评分结果）")
             m3_domains = {}
+        # ---- 限定 B1：M3 状态及集合与顶层/M4 交叉对账 -------------------
+        for m3k, tval in (("output_state", state),
+                          ("raw_gate_state", state),
+                          ("applicable", applicable),
+                          ("raw_valid_set", raw_v),
+                          ("critical", critical)):
+            if m3.get(m3k) != tval:
+                _bad(f"m3_{m3k}_mismatch: M3 scores.{m3k} 与顶层/M4 实际"
+                     f"结果不一致（{m3.get(m3k)!r} vs {tval!r}，错配输"
+                     "入不得聚合）")
         for d in v_score:
             s = m3_domains.get(d)
             tag = f"score[{d}]"
             if not isinstance(s, dict):
                 _bad(f"{tag}_invalid: 缺失或非字典")
+                continue
+            if s.get("domain") != d:
+                _bad(f"{tag}_domain_mismatch: 评分记录 domain="
+                     f"{s.get('domain')!r} 与实际域编号 {d!r} 不一致")
                 continue
             if s.get("missing") is not False or s.get("reason") is not None:
                 _bad(f"{tag}_not_valid: missing/reason 与 V_score 成员身份"
@@ -451,17 +465,21 @@ def _qualification_recheck(out, expected_mvd):
                      "（0–100 范围内错配分值同样拒绝聚合）")
                 continue
             participants.append({"domain": d, "score": s.get("score"),
-                                 "score_float": val, "raw": s.get("raw"),
+                                 "score_float": val,
+                                 "raw": copy.deepcopy(s.get("raw")),
                                  "raw_unit": snap.get("unit"),
                                  "snapshot": copy.deepcopy(snap)})
         if "D7" in v_score:
+            # 限定 B3：依据已验收 adapter，D7 参与时实际候选在线证据必须
+            # quality_state=ok 且 candidate_only 严格 True
             d7e = out.get("d7_online")
             if not isinstance(d7e, dict) \
-                    or not isinstance(d7e.get("quality_state"), str) \
-                    or not d7e.get("quality_state"):
-                _bad("d7_evidence_missing: D7 参与 V_score 但缺实际候选在"
-                     "线统计证据（仅 #28 已验收显式候选入口可获得参与资"
-                     "格，禁止凭空恢复）")
+                    or d7e.get("quality_state") != "ok" \
+                    or d7e.get("candidate_only") is not True:
+                _bad("d7_evidence_invalid: D7 参与 V_score 须具备实际候选"
+                     "在线统计证据（quality_state 必须为 ok、candidate_"
+                     "only 必须严格 True；仅 #28 已验收显式候选入口可获"
+                     "得参与资格，禁止凭空恢复）")
 
     # ---- 关键域/最少域数/最终资格一致性（重算 + 对账，不信任自报）------
     fq = out.get("final_qualification")
@@ -489,6 +507,16 @@ def _qualification_recheck(out, expected_mvd):
                  "不得在本轮擅自变更）")
         if not isinstance(fq.get("reasons"), list):
             _bad("final_qualification_reasons_invalid: reasons 须为列表")
+        elif isinstance(eligible_flag, bool):
+            # 限定 B2：布尔值与原因一致性（不要求与上下游解释逐字相等）
+            if eligible_flag is True and fq["reasons"]:
+                _bad("final_qualification_contradiction: candidate_"
+                     "scoring_eligible=True 但 reasons 非空（布尔与原因"
+                     "矛盾，拒绝聚合）")
+            if eligible_flag is False and not fq["reasons"]:
+                _bad("final_qualification_contradiction: candidate_"
+                     "scoring_eligible=False 但无明确不可评估原因（拒绝"
+                     "路径必须带依据）")
     missing_crit = sorted(set(critical) - set(v_score))
     if missing_crit:
         _bad("critical_domain_missing_in_V_score: " + ",".join(missing_crit)
@@ -563,6 +591,16 @@ def aggregate_candidate(integration_out, mech2_floors=None,
                 "note": "机制 2 完整多触发证据见 mechanism2.triggers（M4 "
                         "此处仅首个证据，不得冒充完整证据）；机制 3 仅保留"
                         "既有可靠证据，不根据候选综合分值自行产生管理提示"}
+        # 限定 C2：density_hint 只读深拷贝透传（不重新计算机制 3、不生
+        # 成新提示）；不可聚合时同样保留既有可靠提示
+        dh = gating.get("density_hint")
+        if dh is not None:
+            if result["existing_evidence"] is None:
+                result["existing_evidence"] = {
+                    "note": "机制 3 仅保留既有可靠证据，不根据候选综合分"
+                            "值自行产生管理提示"}
+            result["existing_evidence"]["density_hint"] = \
+                copy.deepcopy(dh)
     m2 = result["mechanism2"]
     if floors is not None:
         # 不可聚合时同样保留下限配置启用状态与完整配置快照（含未触发
