@@ -2,7 +2,7 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-12-20 / 交接快照 v3.25（#31 M5 限定终审通过，待合并 / #30 W2 ADJUST）  
+版本：2026-12-20 / 交接快照 v3.26（#31 M5 CLOSED / M6 限定开工 / #30 W2 ADJUST）  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
@@ -53,7 +53,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 
 | 项 | HEAD / 状态 | 下一步 |
 | --- | --- | --- |
-| main（本文更新前） | `9abdb2a2e3913a7b0890cfe817dd2493a849d396`；Tree `ebaf2aea8ea7e30048f89e21ccc2529f9b4d2572` | handoff v3.24；[CI 50508072647](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50508072647) 13/13 success；本次仅更新handoff |
+| main（本文更新前） | `992d9d941e8ee5fbd766880abde8b25b8565aabe`；Tree `dd9013e9073e111ca3491af372164b716a9b53fd` | #31已合并；handoff v3.25；[CI 50589627998](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50589627998) 13/13 success；本次仅更新handoff |
 | [PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) CSI 工程设计 | HEAD `e01b0258a1642ce121c47fcad9cd8470c6f5dab7`；Tree `5fef0c963df8df8693d445c62e27d39c33bb35d6`；Base `5f8b9c67027e70cf272e7613b6de5fc33f075b8c` | ACCEPT，已合并 `fe720efc399661fd5a90f2bd09ae1821965b4002`；[CI 46217701366](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46217701366) 10/10；5 文档，设计入库不等于参数或效度冻结 |
 | [PR #19](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/19) M1 联合消费 | HEAD `d7587bb3b72a1735c5c5a5b7174d3b0fc81d9236`；Tree `0bd00b98858a0d41a77182354fa68a99ce3dda25`；Base `9f51b14d7c5b357173337a1e971d06972fc3b104`；merge `abfe39ea0b26f7cd6def60dd167ce58a8f62411b` | ACCEPT / CLOSED；[CI 46282508876](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46282508876) 12/12；50 文件；终审 manifest 分类、单模型文件保护、空场窗口原因码及反例已入库；真实物理精度待实测 |
 | [PR #20](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/20) Web 草案 v0.2 | HEAD `a82ba7c62c2e6e03c497d5d3503129befd0f2fad`；Tree `072eda04ef20f1e24a3e6eef07719765fe7b4661`；Base `fe720efc399661fd5a90f2bd09ae1821965b4002`；merge `00328b921d1f65aa2faff350fe812d5dc2fad922` | ACCEPT WITH SCOPE；2文档已入库；2026-12-15邓接手夏的Web工作，原协作对象变更为邓/黄，v0.2仍未冻结，仓库尚无Web实现目录 |
@@ -66,7 +66,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 | [PR #27](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/27) Web 接入前债务 | HEAD `812c955ca07ae6214d9da64b621c98aa3c4a4b92`；Tree `353cbc52014f06d238f1928231a93bce1b8a1c22`；Base `454af05f43ee1d53c08475e746ed36798f6604f6`；merge `4b03140e292f71a3be91599f5e0873bd83b5a9cf`；Tree `5e4099c3401be30cf3817c79a3aa5e742b34d25c` | ACCEPT WITH SCOPE / CLOSED，普通双父53e118a+812c955，main业务增量7文件+363/-39；PR HEAD→merge仅handoff，v3.10 blob一致；[PR CI 49813601604](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/49813601604)、[push CI 49813589314](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/49813589314)、[merge CI 49816145434](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/49816145434) 各13/13；102 Vitest/29浏览器为此前交付证据；W1静态原型五项债务范围通过，W2待签及真实接入验收 |
 | [PR #28](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/28) RQ2候选窗口集成 | HEAD `e2743e5f80eb00efbfac8037141dc716cec76ddc`；Tree `2c23812e3dec9367fa2e5e444f320664312a459d`；Base `ccef56468178b2d7905a20fcf28f1434fc2d14df`；merge `219273719549bfa8bc02accb719c9447da476f35` | ACCEPT WITH SCOPE/CLOSED，5文件+2533/-16，PR/push/main CI 50319488331/50319480696/50448138007各13/13；M5限定实施 |
 | [PR #30](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/30) Web W2 | HEAD `f81651d9d9dc98f9624a1230b091a7fc440d4de4`；Tree `707eb5a74538a7b86f864da190f56da9e5073494`；PR Base 05bd3a6，实际merge-base ccef564 | ADJUST WITH PARTIAL ACCEPTANCE，Draft；76文件+12140/-37；双CI 50345495242/50343801548各13/13（无Web专项）；按v3.22限定整改 |
-| [PR #31](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/31) M5候选综合评分 | HEAD `ff3d8d7533823ccd3960180ff2d646a6ce554d1c`；Tree `a25411f5d7f03094af60c9d417b9cf4724b57172`；Base `9abdb2a2e3913a7b0890cfe817dd2493a849d396` | ACCEPT WITH SCOPE，Draft待授权合并；3文件+1506/-0；双CI 50570938902/50570942589各13/13，M5各82条PASS；C2证据范围限定 |
+| [PR #31](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/31) M5候选综合评分 | Merge `992d9d941e8ee5fbd766880abde8b25b8565aabe`；Tree `dd9013e9073e111ca3491af372164b716a9b53fd`；验收HEAD `ff3d8d7533823ccd3960180ff2d646a6ce554d1c` | ACCEPT WITH SCOPE / CLOSED；3文件+1506/-0、业务blob一致；main CI 50589627998 13/13，M5实际82条PASS；C2范围限定 |
 | [PR #29](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/29) Web v0.3 会签文档 | HEAD `feac35d2363c2d45bd6020bb52bacedeb52bcbcc`；Tree `4bbbd4022dc260046a19cd94073f64c97c562316`；merge `c7e3f6aac681f9c8751fd4c9b75338367c90f20c`；Tree `f859653f5281fb21aac967a0cf401d2057b9d1bc` | ACCEPT WITH SCOPE / CLOSED；双父5dfc4887+feac35d2；实际两文档+360/-139，HEAD至merge仅handoff，v3.19 blob一致；[PR CI 50305504037](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50305504037)、[push CI 50305494189](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50305494189)、[merge CI 50308358953](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50308358953) 各13/13；候选合同确认完成，真实M7未验收；W2开工 |
 | 板端分支 | `rq3/board-integration` @ `6ccbe38ff21bc68a809bc26739de13ecb971e291`；Tree `1864be699f1d8a2d7816865b788de0027ff0a1c0`；Base 3398d4aa | ACCEPT WITH SCOPE；CI [46145319013](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46145319013) 10/10；仅新增五份板端文档；停工待设备，两处文档待实施前修正 |
 | 固定帧率离线技术冻结基线 | main 历史合并 `62a23a2e84c044d7799d1664ebf1f620319f35f6`；Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab` | [CI 46140212109](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46140212109) 10/10；生产端 v1.2.1、校验器 v1.3、契约文档 v1.2.2、roi_v2.1 |
@@ -92,7 +92,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 | 角色 | 长期定位 | 当前任务及下一步 |
 | --- | --- | --- |
 | 邓（负责人） | 全局规划、RQ1、RQ3集成、Web应用当前负责人、独立审查协调 | #30 W2限定整改；W3/W4 HOLD；实验准备并行 |
-| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28已结项；#31 M5终审通过待授权合并；M6/M7 HOLD |
+| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28/#31已结项；M6 v3.26限定候选实施；M7 HOLD |
 | 陈（硬件） | 设备规格与兼容性、相机、真实标定、板端运行环境 | 夏采购已由负责人确认完成；陈的具体板型、相机、实际到货、点亮/NPU/Runtime仍待证据；到货后按原A1检查点、地面标定及独立核验、完整I/O契约、时延功耗持续运行测试执行 |
 | 夏（系统与数据） | 采购执行、台账/授权、场地及系统测试协助 | 负责人2026-12-15确认其硬件采购已OK；保留订单/发票/物流及到货台账、数据许可/知情同意和现场记录职责；Web开发暂交邓，不再并行开发重复前端 |
 
@@ -106,7 +106,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 | A2 / B：历史校验 | 历史校验、独立复核 | CLOSED，备用 | 不另写校验器；系统独立测试待明确对象及放行 |
 | A3 / C：文档与采集方案（#15） | 采集方案、研究材料 | ACCEPT，暂停 | 不重写采集方案；后续报告/可视化待放行 |
 | A4 / D：原唯一生产端（#16） | 生产端源码、校验器、来源登记 | ACCEPT / CLOSED，授权台账已入 main 3398d4aa | 不另建板端线或重复整改；仅出现明确生产端缺陷再恢复 |
-| 黄的 Agent（M5） | RQ2 CSI与M7数据契约 | #31 ACCEPT WITH SCOPE | 保留stash，待授权合并与回读；M6/M7 HOLD |
+| 黄的 Agent（M6） | RQ2 CSI与M7数据契约 | M6限定开工（v3.26） | 保留stash，新Draft仅csi_level.py/test及CI步骤，待独立复审；M7 HOLD |
 | Web Agent（W2） | code/web只读服务及前端 | #30 ADJUST WITH PARTIAL ACCEPTANCE | 原PR集中整改，W3/W4 HOLD |
 | RQ1 历史训练 Agent | 训练/数据/评价、候选登记及报告 | 五模型集中训练已收尾 | 仅证据修复及后续正式评价，E4-b 暂缓/E3 搁置，不擅自重训或开启 test |
 | 陈/夏执行 Agent（如启用） | 硬件/标定、授权/台账、测试协助 | 夏采购完成（负责人确认），板端到货/验收待反馈 | 陈核实实际硬件身份及A1启动条件；夏补台账/授权/测试协助，不再承担当前Web编码，不跨线改核心计算 |
@@ -115,12 +115,12 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 
 ## 4. 立即执行的指令与合并队列
 
-当前#18–#29（含#28）均已合并；#30 W2、#31 M5均Draft限定整改。M6/M7及W3/W4 HOLD。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
+当前#18–#29（含#28）及#31均已合并；#30 W2仍Draft限定整改，M6按v3.26限定开工，M7及W3/W4 HOLD。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
 
 ### 4.1 项目负责人
 
 1. 不再要求重做 #10/#16/#17、ROI、哈希或因果性实验。技术冻结基线见第 2 节；本次 handoff 提交后以实际最新 main 为准。
-2. #19/#22/#23/#24/#25/#26/#27/#28/#29已结项，不重复派工；#31 M5按v3.25限定终审通过，待授权合并与独立回读，M6/M7 HOLD，D2/D5 pending，正式许可false；Web #30按v3.22限定整改，W3/W4另验。
+2. #19/#22/#23/#24/#25/#26/#27/#28/#29/#31已结项，不重复派工；黄按v3.26限定实施M6，M7 HOLD，D2/D5 pending，正式许可false；Web #30按v3.22限定整改，W3/W4另验。
 3. A1停在设备等待点，A2/A3备用，A4关闭。夏采购完成（12-15负责人确认），不重复要求选购；核实陈板卡/相机及实际SKU、订单、到货、发票、实物验收记录；负责人组织预采集与知情同意，正式采集按#15执行。
 4. sample04授权留痕已完成，未来采集另行授权，原视频不得提交外部AI。Web当前由邓负责，黄提供结果数据契约及未来M7输出；接口草案双方确认后才做业务stub。
 5. 无 GPU 租赁或新训练需求。M1 CSV、合成用例、CSI 设计及 Web 普通电脑即可；正式受控推理与独立测试按实际算力安排。
@@ -315,7 +315,16 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 - P0.4验收：Python3.11本地测试真实HTTP socket（临时端口）、索引及fixture语义、七端点/参数/404/409/5xx与业务fault、两会话两区两scope同index隔离、原子替换/半写/损坏/重复/低revision/冲突、快照跨页插入与旧窗修订保持完整冻结内容及顺序、过期/篡改/跨scope/查询条件、并发/限额/路径穿越/符号链接/静态路由/不泄漏路径；前端单测及真实浏览器HTTP联调（含冷启动、会话scope切换乱序、错误身份、连接失败无fixture回退、历史翻页、四态及回放、375/390/桌面无溢出），保留W1既有102 Vitest/29浏览器回归，不改旧断言掩盖问题，新增W2证据分开。npm ci/typecheck/test/build/check:offline，服务同源dist断网运行且外部请求0；本机按720窗/区代表性合成规模记录内存/响应耗时/快照上限与gzip（<100MB/<2MB是设计目标，记录设备/规模/测量方法，非RK3588实测）；提供Windows/Linux可复制启动与离线测试命令、数据布局/参数、已实现映射与PENDING清单。保留公共13 job，报告PR/push实际CI；W2测试本地证据不冒充公共CI覆盖。
 - P0先确认数据包结构/端点映射及存储边界，再同PR实现服务→HTTP provider→联调；如需扩大白名单、改根合同或算法/正式schema先报告最小方案停设计检查点。交付独立Draft精确Base/HEAD/Tree/diff、测试/浏览器/资源/负例证据及未决项，停工等独立审查，不自行合并。W3真实M7和W4板端另行授权；#28及硬件/实验准备并行，2027-01-15检查点不变。
 
-**2026-12-20 #31 M5 限定终审 / v3.25（ACCEPT WITH SCOPE，待授权合并及回读；优先于v3.24）**：
+**2026-12-20 #31 M5 合并回读 CLOSED / M6 限定开工 / v3.26（当前黄侧唯一实施任务，优先于v3.25）**：
+- #31 merged=true/closed，merge 992d9d941e8ee5fbd766880abde8b25b8565aabe / Tree dd9013e9073e111ca3491af372164b716a9b53fd，双父 f345768edbe8f233ef340d816e934c16ce51f481（main）+ ff3d8d7533823ccd3960180ff2d646a6ce554d1c（终审HEAD）。完整树比对仅3业务文件+1506/-0，无删除；CI blob 65942375c0f213ac37de34d0d7d151162915e378、aggregate 9f438cd2f3b1050a1e656348b2c903965e1fddf1、test 368b8adf0ccf21bf033e1df8de0f9abe161ace41 均与终审HEAD一致，handoff v3.25 blob 31caa83571562b8b9ff59dcd88cffaffe9c54761 与第一父一致。main CI50589627998 13/13，csi-rules job156100495306实际M5日志82条PASS；前置handoff CI50582456982 success。M5 ACCEPT WITH SCOPE/CLOSED，不重复派工；旧stash/工作区仅Agent本地报告，远端无法验证；审查方未本机复跑。C2仅拒绝调试留痕，M7另验真实同源提示资格，不宣称端到端同窗并发已证实。
+- M6限定开工：从刷新后最新main（含v3.26）开独立分支 rq2/csi-level-v1、独立Draft PR。依据《RQ2第三批CSI工程拆分》L260–288及《CSI指标公式对照》L219–235、L421–423。新增 code/scripts/csi_level.py、code/tests/test_csi_level.py；只在.github/workflows/ci.yml既有csi-rules追加M6 stdlib步骤，保留13 job与全部既有回归；不改M1–M5、#28/#31、D7、Web/RQ3、根合同、PROGRESS/handoff或历史产物。仅受信任进程固定离线合成候选；M5实际输出只读，M6不重新聚合、不修改分值。因M5未单列raw_gate_state，允许薄包装从同一实际integrate_window结果调用aggregate_candidate并读取实际门控，或显式成对验证M5/集成结果，不信任独立自报gate/score；仅aggregated且资格真、身份一致、正式字段null/false、有限0–100且adjusted>=base可映射，其他结构化拒绝。
+- M6候选状态机：显式合成候选标注与版本化参数注入，40/70、N=3、W/S为合成测试基线而非正式阈值；候选等级 normal:[0,40)、caution:[40,70)、high:[70,100]（等号归较高等级，为本轮工程测试约定）；仅使用未舍入CSI_adjusted。瞬时level_candidate与confirmed_level_candidate分列，连续N个同级合格窗口确认（升/降均同规则；候选改变重新计数；新候选未确认时当前confirmed=null，最后已知另列），N次窗口结束观测时刻为确认时间，同级持续不刷新原确认时间，明确pending/confirmed/not_evaluable、计数与原因。partial且M5成功可计数并保留降级标记，不将degraded域重新纳入评分。缺失/无效/超时/关键缺失/故障/不聚合打断，当前候选分及等级null、计数清零、历史确认值及时间单列expired=true；恢复从1累计不回溯。冻结恢复/滞回/非对称升级降级仅后续独立候选实验，本轮默认关闭且拒绝未授权启用，不实现实验支路。
+- 时序与隔离：从实际identity_echo.identity的session/zone、固定fps时间基、完整window index/frame_start/frame_end及window_config(W/S)、ROI/标定/参考内容摘要、规则与M5/M6参数（含下限配置、预期门槛）绑定独立状态；相同版本不同配置不可沿用计数；固定离线批次输入指纹变化视为新作用域或拒绝，不能跨区/跨会话/配置继承。严格非负整数、有限正fps、0<S<=W及合法帧边界；连续窗口按index+1且frame_start/end各步进S判定，S<W允许重叠（不要求上窗末+1）；确认时间用末帧/fps（video-relative，非generated_at/墙钟），不要将N×W冒充持续时长。重复同一身份且相同内容幂等不计数、不刷新确认时间；同窗冲突显式拒绝并保守打断，旧/乱序输入不得覆盖当前或补计数；跳窗先打断、合法新窗从1累计，明确缺失/超时事件用可信显式观测时钟/帧输入，禁止按系统当前时间推断历史回放，过期事件不得倒写。只做内存/显式状态的确定性状态转换，不新建服务/DB/后台计时器；历史仅最后已知，不伪造。
+- M6输出候选分/瞬时及确认等级/确认时间/历史过期/计数/完整时间与配置快照、状态/原因/候选标记、建议人工确认说明（辅助评估，非管理建议/安全保证）；formal csi/level恒null、formal_scoring_permitted恒false、candidate_only=true；拒绝路径无候选分/当前等级。机制1优先；机制2只消费adjusted；机制3不参与普通等级计数/映射，不重算或产生新管理提示，已有证据单列且不因3-out-of-3等待或丢弃；C2矛盾证据仅debug、全局质量失败不得升格为可信提示。完整同源机制3即时提示生产及可信输出留M7前专项检查点（含原始多触发/D3成分线），不得借M6改M4。
+- 验收l01–l08按上述限定：阈值0/40/70/100与两侧/未舍入/非法参数及分值；N=1/3、升降、交替、同级稳定时间戳、S=W/S<W实际帧步进及时间手算；重复、旧窗、冲突、跳窗、缺失/invalid/timeout后重新累计、partial有效与不可聚合分别；session/zone/参考同版本异内容/参数与窗口配置隔离；历史过期与不冒充当前、冻结关闭/拒绝启用、机制3既有证据不影响普通等级及C2仅debug、null/false边界、JSON allow_nan=False及状态深拷贝。至少一条实际M1→M2→M4→M3→M5→M6连续多窗合成正链路（调用真实模块，不以手拼分冒称真实接线），加实际失效/恢复反链路；手算状态机可用明确标注fixture。交精确HEAD/Tree/Base/diff、双CI各13/13及M6实际日志、逐窗手算表/时间戳/反例及PENDING；停工等独立复审，不自行合并。若既有接口确实不足，先报告最小设计缺口，不自行扩上游/改合同。
+- #30 W2仍f81651d9d9dc98f9624a1230b091a7fc440d4de4 Draft，原v3.22授权有效，Web只code/web；M7/W3/W4 HOLD，正式阈值/真实评分/模型未冻结，D2/D5 pending、D8 diagnostic_only、旧stash保留。陈/夏/板端/实验与检查点不变，无新训练或量化。
+
+**2026-12-20 #31 M5 限定终审 / v3.25（历史裁定，合并回读见v3.26）**：
 - #31 精确验收HEAD ff3d8d7533823ccd3960180ff2d646a6ce554d1c / Tree a25411f5d7f03094af60c9d417b9cf4724b57172 / Base 9abdb2a2e3913a7b0890cfe817dd2493a849d396，ahead5/behind0（本次handoff更新前），Open Draft mergeable；本轮业务2文件+200/-8，累计3文件+1506/-0（aggregate707/test797/CI2），同步handoff v3.24 blob 9844dbab27dc0da48a29250868bc034ca2f26637一致。Push/PR 50570938902/50570942589各13/13，M5步骤实际success，独立核读两套日志各82条[PASS]（Agent报78，采用CI日志口径，非阻塞）；原main CI50508072647 13/13；评论7879100078已回读。A及主体保持PASS；B1 M3五字段/domain交叉对账、B2资格布尔/原因、B3 D7 ok/candidate_only及实际门槛5正例、C1 D3.raw双向隔离、C3公开入口NaN拒绝全部PASS。C2 PASS WITH SCOPE：实际M4 evaluate_gating产生m4-12同构提示，再拼接实际集成副本（门控/顶层矛盾）验证拒绝路径只读深拷贝透传；非同一窗口完整真实链路证据，不提升为可靠提示或实际管理建议；M7必须区分有效同源证据与拒绝调试留痕，另验同源并发及提示资格，不据此宣称实采或端到端真实验证。原始多触发/D3成分级原始异常线/机制3完整性仍设计检查点。
 - M5在受信任进程内固定候选输入、等权、V_score重归一化、D3一域、机制1优先、机制2仅V_score∩Critical且默认关、明确标注合成候选≥测试与最大下限、正式csi/level恒null/formal恒false/candidate_only=true边界内正式终审通过，不再追加M5整改。仅授权项目负责人确认后合并已验HEAD，不自行合并/不改业务，若main较原Base只增加本次handoff，普通merge保留两边内容，核对精确合并树中3业务blob与已验HEAD一致、handoff为main最新blob，实际业务diff仅3白名单；如有其他变动/冲突/HEAD漂移/CI异常停工。合并后报告merged状态、SHA/Tree/父提交、actual diff、main CI各13/13及M5实际步骤、旧stash保持。项目审查方独立回读后才登记CLOSED并发M6限定开工，不提前实施M6/M7。D2/D5 pending、D8 diagnostic_only、真实准入/参考/权重阈值/等级/正式评分均未冻结，不新训练或量化。
 - #28 CLOSED；#30 Web W2独立整改仍为f81651d9d9dc98f9624a1230b091a7fc440d4de4 Draft，v3.22有效；W3/W4 HOLD，陈/夏/设备与实验安排不变。Ripple #109属于另一仓库，不属于本项目Web，不登记为大创进展。独立静态核读及双CI实际日志，未本机复跑；本次只更新handoff，不实际合并业务PR。
@@ -533,4 +542,4 @@ roi_v2.1 已入 main：验证全幅 ROI 使用连续几何坐标 [0,W]×[0,H]；
 
 维护规则（负责人 2026-11-28 明确长期要求）：每次与工作进度有关的复审结束后，审查助手必须在同一轮同步更新仓库 handoff.md，先读取最新 main、只更新本文件、安全提交、远端回读、报告 commit/变更范围/CI。遇并发冲突或权限不足明确说明，不能假报成功。重要裁定、人员/Agent 所有权变更、阶段出口、PR 合并和研究方法冻结均应记录。短周期运行日志留在 PROGRESS 或实验记录，不在 handoff 中复制所有输出。交接时优先给下一对话最新仓库 URL、handoff.md 和刚收到的 Agent 汇报。
 
-**当前主线：#19/#21/#22/#23/#24/#25/#26/#27/#28/#29均已合并；#31 M5 ACCEPT WITH SCOPE，v3.25终审通过待授权合并与回读；#30 W2 ADJUST WITH PARTIAL ACCEPTANCE，v3.22整改保持；M6/M7/W3/W4 HOLD，D2/D5 pending、D8 diagnostic_only、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
+**当前主线：#19/#21/#22/#23/#24/#25/#26/#27/#28/#29/#31均已合并；M5 CLOSED，M6按v3.26限定开工；#30 W2 ADJUST WITH PARTIAL ACCEPTANCE，v3.22整改保持；M7/W3/W4 HOLD，D2/D5 pending、D8 diagnostic_only、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
