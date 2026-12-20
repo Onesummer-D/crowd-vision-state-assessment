@@ -190,6 +190,14 @@ def tampered(pair, fn):
     return io, m5r
 
 
+def m2_trusted(m2_cfg, m2_floor):
+    """调用方可信显式机制 2 配置（与 synth_pair 内生成 M5 结果所用配置
+    同源的显式注入；最小 B：对账使用调用方配置而非 M5 自报配置）。"""
+    return {"config_version": m2_cfg, "candidate_test_labeled": True,
+            "floors": {"D1": {"trigger_normalized_min": 0.0,
+                             "floor": m2_floor}}}
+
+
 def expect_value_error(name, fn):
     try:
         fn()
@@ -410,6 +418,8 @@ def main():
               and (any("out_of_order_window" in r
                        for r in o_rp["rejection_reasons"])
                    or any("stale_window_replay" in r
+                          for r in o_rp["rejection_reasons"])
+                   or any("within_break_watermark" in r
                           for r in o_rp["rejection_reasons"])),
               str(o_rp["rejection_reasons"]))
     rec3 = [tr.consume(*synth_pair(i, 20.0)) for i in (3, 4, 5)]
@@ -447,6 +457,57 @@ def main():
     check("A1 冲突打断后新合法窗从 1 累计（watermark 未因迟到输入倒退）",
           o_nw["evaluation_state"] == "evaluated"
           and o_nw["confirmation"]["counter"] == 1)
+
+    # ==== 最小 A：consume 实际以水位拒绝打断水位以内未消费窗口 =========
+    # 反例1：W0–W2 确认 @2.9s，timeout @6.0s，迟到 W3/W4/W5（3.9/4.9/5.9s）
+    # 必须全部拒绝（含水位等号/以内边界）
+    tr = m6.LevelTracker(LV_CFG)
+    for i in range(3):
+        tr.consume(*synth_pair(i, 20.0))
+    tr.report_event("timeout", 6.0)
+    late_ok = []
+    for i in (3, 4, 5):
+        o_late = tr.consume(*synth_pair(i, 20.0))
+        late_ok.append(o_late["evaluation_state"] == "rejected"
+                       and any("within_break_watermark" in r
+                               for r in o_late["rejection_reasons"])
+                       and o_late["confirmation"]["counter"] == 0)
+    check("最小A 反例1：迟到 W3/W4/W5（3.9/4.9/5.9s < 水位6.0s）全部拒绝",
+          all(late_ok))
+    # 反例2：W6 及后续合法未来窗口从 1 重新累计 → 重新确认 @8.9s
+    rec6 = [tr.consume(*synth_pair(i, 20.0)) for i in (6, 7, 8)]
+    check("最小A 反例2：W6 起从 1 累计（gap_break），W8 重新确认 @8.9s",
+          rec6[0]["confirmation"]["counter"] == 1
+          and rec6[0]["gap_break"] is True
+          and rec6[2]["confirmed_level_candidate"] == "normal"
+          and rec6[2]["confirmation"]["confirmed_at_s"] == 8.9)
+    # 反例3：已发生不可聚合打断的窗口不得随后作为正常窗口复活
+    tr = m6.LevelTracker(LV_CFG)
+    for i in range(3):
+        tr.consume(*synth_pair(i, 20.0))          # confirmed normal @2.9
+    o_ua = tr.consume(*synth_pair(3, 20.0, raw_state="unavailable"))
+    check("最小A 反例3 前提：W3 不可聚合打断（水位 3.9s）",
+          o_ua["evaluation_state"] == "interrupted")
+    o_rev = tr.consume(*synth_pair(3, 20.0))       # 同一窗口有效内容重报
+    check("最小A 反例3：不可聚合打断的窗口随后不得作为正常窗口复活",
+          o_rev["evaluation_state"] == "rejected"
+          and (any("watermark_collision" in r
+                   for r in o_rev["rejection_reasons"])
+               or any("stale_window_replay" in r
+                      for r in o_rev["rejection_reasons"]))
+          and o_rev["confirmation"]["counter"] == 0)
+    # 反例4：首个窗口前已有显式打断事件时，时间水位同样生效
+    tr = m6.LevelTracker(LV_CFG)
+    tr.report_event("timeout", 6.0)
+    o_b4 = tr.consume(*synth_pair(0, 20.0))         # end 0.9s < 6.0s
+    check("最小A 反例4：首窗前显式打断事件建立的水位同样生效（旧窗拒绝）",
+          o_b4["evaluation_state"] == "rejected"
+          and any("within_break_watermark" in r
+                  for r in o_b4["rejection_reasons"]))
+    o_f4 = tr.consume(*synth_pair(6, 20.0))          # end 6.9s ≥ 6.0s
+    check("最小A 反例4：水位之后合法未来窗正常消费（从 1 累计）",
+          o_f4["evaluation_state"] == "evaluated"
+          and o_f4["confirmation"]["counter"] == 1)
 
     # ==== 限定 A2：无效输入处理顺序（先作用域/时间身份，再决定是否打断）
     tr = m6.LevelTracker(LV_CFG)
@@ -514,6 +575,8 @@ def main():
           o_rj["tracker_state_unchanged"] is True
           and o_rj["confirmation"]["counter"] == 1
           and o_rj["confirmation"]["state"] == "confirmed")
+    check("最小A/C5：拒绝结果不得用旧确认等级生成当前人工核查推荐",
+          o_rj["human_review_recommended"] is False)
     o_se = tr.report_event("timeout", 0.5)     # 过期事件拒绝
     check("A3 过期事件拒绝：confirmed_level_candidate 同样为 null",
           o_se["evaluation_state"] == "rejected"
@@ -536,7 +599,8 @@ def main():
     check("l07 跨会话：作用域变化显式拒绝",
           o_s["evaluation_state"] == "rejected"
           and any("scope_mismatch" in r for r in o_s["rejection_reasons"]))
-    o_m2 = tr.consume(*synth_pair(2, 20.0, m2_cfg="m2-v9", m2_floor=55.0))
+    io, m5r = synth_pair(2, 20.0, m2_cfg="m2-v9", m2_floor=55.0)
+    o_m2 = tr.consume(io, m5r, mech2_floors=m2_trusted("m2-v9", 55.0))
     check("l07 机制 2 配置变化：作用域拒绝（同版本不同配置不继承）",
           o_m2["evaluation_state"] == "rejected"
           and any("scope_mismatch" in r for r in o_m2["rejection_reasons"]))
@@ -553,16 +617,20 @@ def main():
 
     # ==== 限定 B2：机制 2 静态配置作用域与内容身份 =====================
     tr = m6.LevelTracker(LV_CFG)
-    o_a = tr.consume(*synth_pair(0, 20.0, m2_cfg="m2-same", m2_floor=50.0))
-    o_b = tr.consume(*synth_pair(1, 20.0, m2_cfg="m2-same", m2_floor=60.0))
+    io_a, m_a = synth_pair(0, 20.0, m2_cfg="m2-same", m2_floor=50.0)
+    o_a = tr.consume(io_a, m_a, mech2_floors=m2_trusted("m2-same", 50.0))
+    io_b, m_b = synth_pair(1, 20.0, m2_cfg="m2-same", m2_floor=60.0)
+    o_b = tr.consume(io_b, m_b, mech2_floors=m2_trusted("m2-same", 60.0))
     check("B2 同版本不同下限（候选线）：不得延续确认计数（scope 拒绝）",
           o_a["evaluation_state"] == "evaluated"
           and o_b["evaluation_state"] == "rejected"
           and any("scope_mismatch" in r for r in o_b["rejection_reasons"]))
     # 每窗触发结果不同但静态配置一致：作用域不变，正常续计
     tr = m6.LevelTracker(LV_CFG)
-    o_t0 = tr.consume(*synth_pair(0, 20.0, m2_cfg="m2-t", m2_floor=40.0))
-    o_t1 = tr.consume(*synth_pair(1, 60.0, m2_cfg="m2-t", m2_floor=40.0))
+    io_t0, m_t0 = synth_pair(0, 20.0, m2_cfg="m2-t", m2_floor=40.0)
+    o_t0 = tr.consume(io_t0, m_t0, mech2_floors=m2_trusted("m2-t", 40.0))
+    io_t1, m_t1 = synth_pair(1, 60.0, m2_cfg="m2-t", m2_floor=40.0)
+    o_t1 = tr.consume(io_t1, m_t1, mech2_floors=m2_trusted("m2-t", 40.0))
     check("B2 每窗触发结果不改变作用域：静态线一致正常续计（counter=2）",
           o_t0["confirmation"]["counter"] == 1
           and o_t1["evaluation_state"] == "evaluated"
@@ -584,7 +652,8 @@ def main():
 
     # ==== l08 机制 2 只消费 adjusted；机制 3 证据独立 ================
     tr = m6.LevelTracker(LV_N1)
-    o_m2 = tr.consume(*synth_pair(0, 10.0, m2_cfg="m2-v1", m2_floor=45.0))
+    io_m, m_m = synth_pair(0, 10.0, m2_cfg="m2-v1", m2_floor=45.0)
+    o_m2 = tr.consume(io_m, m_m, mech2_floors=m2_trusted("m2-v1", 45.0))
     check("l08 机制 2：等级使用 adjusted=45（非 base=10），M6 不重算下限",
           o_m2["level_candidate"] == "caution"
           and o_m2["candidate_csi"] == 45.0)
@@ -707,6 +776,79 @@ def main():
           and any("m5_reconciliation_mismatch" in r
                   for r in o["rejection_reasons"]))
 
+    # ==== 最小 B：对账补全字段（参与者/证据/规则版本/机制2两态）反例 ==
+    io, m5r = tampered(
+        synth_pair(0, 20.0),
+        lambda io_, m5_: m5_.__setitem__(
+            "existing_evidence",
+            {"density_hint": {"density": 9.9, "unit": "人/m^2",
+                              "forged": True}}))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("最小B 反例①：单独替换有限合法 JSON 的 existing_evidence（伪造 "
+          "density_hint）→ 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"])
+          and any("existing_evidence" in r for r in o["rejection_reasons"]))
+
+    def _tamper_participant(io_, m5_):
+        m5_["participants"][0]["snapshot"]["unit"] = "FORGED"
+
+    io, m5r = tampered(synth_pair(0, 20.0), _tamper_participant)
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("最小B 反例②：单独篡改参与域快照 → 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"])
+          and any("participants" in r for r in o["rejection_reasons"]))
+
+    def _tamper_rule_ver(io_, m5_):
+        m5_["aggregation_rule_version"] = "csi-aggregate-EVIL"
+
+    io, m5r = tampered(synth_pair(0, 20.0), _tamper_rule_ver)
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("最小B 反例③a：单独篡改聚合规则版本 → 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"])
+          and any("aggregation_rule_version" in r
+                 for r in o["rejection_reasons"]))
+
+    def _forge_m2_enabled(io_, m5_):
+        m5_["mechanism2"] = {
+            "enabled": True, "config_version": "m2-EVIL-SELF-REPORT",
+            "rule": "forged", "triggers": [], "not_applicable": [],
+            "applied_floor": 90.0, "constraint_applied": True,
+            "config_snapshot": {"config_version": "m2-EVIL-SELF-REPORT",
+                                "candidate_test_labeled": True,
+                                "lines": {"D1": {
+                                    "trigger_normalized_min": 0.0,
+                                    "floor": 90.0,
+                                    "result": "triggered"}}}}
+
+    io, m5r = tampered(synth_pair(0, 20.0), _forge_m2_enabled)
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("最小B 反例③b：无可信显式配置却经自报机制 2 配置启用下限（篡改"
+          "机制 2 关闭态）→ 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"])
+          and any("mechanism2" in r for r in o["rejection_reasons"]))
+    # 合法显式配置正对照（机制 2 下限 + 预期门槛）
+    tr = m6.LevelTracker(LV_N1)
+    io_p, m_p = synth_pair(0, 10.0, m2_cfg="m2-tr", m2_floor=45.0)
+    o_p = tr.consume(io_p, m_p, mech2_floors=m2_trusted("m2-tr", 45.0))
+    check("最小B 正对照：合法可信显式机制 2 配置正常消费（adjusted=45 "
+          "→ caution）",
+          o_p["evaluation_state"] == "evaluated"
+          and o_p["candidate_csi"] == 45.0
+          and o_p["level_candidate"] == "caution")
+    tr = m6.LevelTracker(LV_CFG)
+    o_p2 = tr.consume(*synth_pair(0, 20.0), expected_min_valid_domains=4)
+    check("最小B 正对照：合法可信显式预期门槛（=4）正常累计",
+          o_p2["evaluation_state"] == "evaluated"
+          and o_p2["confirmation"]["counter"] == 1)
+
     # ==== 限定 C1：严格异常处理 ======================================
     o = m6.LevelTracker(LV_CFG).consume(*synth_pair(0, 20.0, fps=0.0))
     check("C1 非法 FPS=0：结构化打断、不异常退出（先验证再计算时间）",
@@ -720,9 +862,10 @@ def main():
           and any("window_time_identity_invalid" in r
                   for r in o["rejection_reasons"]))
     io, m5r = synth_pair(0, 20.0)
-    m5r["window"]["frame_end"] = float("inf")
+    m5r["window"]["frame_end"] = 10 ** 400    # 超大整数，不可转为有限浮点
     o = m6.LevelTracker(LV_CFG).consume(io, m5r)
-    check("C1 超大/非有限帧号：显式拒绝、不异常退出",
+    check("C1/最小C3 超大整数帧号：实际观测时间须有限可表示，显式拒绝"
+          "、不异常退出",
           o["evaluation_state"] == "rejected"
           and any("window_time_identity_invalid" in r
                   for r in o["rejection_reasons"]))
@@ -747,6 +890,37 @@ def main():
     check("C1 回滚后状态连续：合法重报从原计数续计（counter=2）",
           o2["evaluation_state"] == "evaluated"
           and o2["confirmation"]["counter"] == 2)
+
+    # ==== 最小 C：身份收口/首窗作用域/超大帧号/统一回滚/人工核查提示 ==
+    io, m5r = synth_pair(0, 20.0)
+    del m5r["identity_echo"]["identity"]["calibration_version"]
+    io["identity_echo"]["identity"] = copy.deepcopy(
+        m5r["identity_echo"]["identity"])   # 两侧一致地缺失同一绑定键
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("最小C1：identity 缺必需键结构化拒绝（不触发 KeyError、状态"
+          "不变）",
+          o["evaluation_state"] == "rejected"
+          and any("identity_incomplete" in r for r in o["rejection_reasons"]))
+    tr = m6.LevelTracker(LV_CFG)
+    o_bad = tr.consume(*synth_pair(0, 20.0, fps=0.0))   # 非法首窗（时间核验）
+    check("最小C2 前提：非法首窗保守打断且不建立作用域/可信水位",
+          o_bad["evaluation_state"] == "interrupted"
+          and o_bad["scope_identity"] is None)
+    o_ok = tr.consume(*synth_pair(0, 20.0))
+    check("最小C2：非法首窗后合法首窗正常建立作用域并从 1 累计",
+          o_ok["evaluation_state"] == "evaluated"
+          and o_ok["confirmation"]["counter"] == 1
+          and o_ok["scope_identity"] is not None)
+    tr = m6.LevelTracker(LV_CFG)
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_adjusted_candidate", 77.0))
+    o_bad2 = tr.consume(io, m5r)              # 首窗内容/对账无效
+    o_ok2 = tr.consume(*synth_pair(0, 20.0))
+    check("最小C2：首窗内容无效同样不推进水位，合法首窗正常消费",
+          o_bad2["evaluation_state"] == "interrupted"
+          and o_ok2["evaluation_state"] == "evaluated"
+          and o_ok2["confirmation"]["counter"] == 1)
 
     # ==== 限定 C2：完整窗口留痕 ======================================
     tr = m6.LevelTracker(LV_CFG)
@@ -905,7 +1079,10 @@ def main():
               agg4.get("aggregate_state") == "not_aggregated"
               and any("min_valid_domains_unexpected" in r
                       for r in agg4.get("not_aggregated_reasons", [])))
-        o_br = tr.consume(out4, agg4)
+        # 最小 B：真实 W4 反链路的预期门槛配置来源为受信任调用侧显式
+        # 预期门槛（与 real_pair(expected_mvd=5) 同一可信配置），不以
+        # 配置变化冒充同作用域。
+        o_br = tr.consume(out4, agg4, expected_min_valid_domains=5)
         check("真实反链路：M5 不可聚合打断连续证据（confirmed=None、"
               "counter=0）",
               o_br["evaluation_state"] == "interrupted"
