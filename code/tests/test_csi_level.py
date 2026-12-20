@@ -1,23 +1,45 @@
 # -*- coding: utf-8 -*-
-"""M6 候选等级映射与持续确认验收测试（l01–l08 + M1→M6 真实链路联调）。
+"""M6 候选等级映射与持续确认验收测试（l01–l08 + 首轮限定整改 A/B/C
+反例 + M1→M6 真实链路联调）。
 
-覆盖授权限定 §十：
-1.  0/40/70/100 边界、阈值两侧、未舍入分值、非法配置及非法数值（l01）；
+覆盖授权限定 §十 与首轮独立复审限定整改：
+1.  0/40/70/100 边界、阈值两侧、未舍入分值、非法配置（含 caution_min=0）
+    及非法数值（l01，限定 C1）；
 2.  N=1/N=3、连续确认、等级升降、交替变化、同级时间戳稳定（l02/l03）；
 3.  S=W/S<W、真实帧步进与确认时间手算（l02）；
 4.  重复、旧窗、乱序、同窗冲突、跳窗（l04）；
-5.  缺失/无效/超时打断及恢复重新累计（l05）；
-6.  partial 有效窗口与不可聚合窗口区别（l05）；
-7.  跨区域、跨会话、参考同版本异内容及参数变化隔离（l07）；
-8.  历史等级过期与当前等级隔离（l06）；
-9.  冻结恢复策略关闭及拒绝未授权启用（l07）；
-10. 机制 3 既有证据与普通等级独立，C2 仅调试留痕（l08）；
-11. 正式字段恒 null/false、JSON allow_nan=False、状态深拷贝隔离。
+5.  缺失/无效/超时打断及恢复重新累计（l05）；打断后历史窗口不得复活、
+    同窗冲突打断后重放不得重新计数/恢复旧证据、新合法窗从 1 累计、
+    已消费时间水位单调不倒退（限定 A1）；
+6.  无效输入处理顺序：外区/旧窗/乱序/不可识别的无效结果显式拒绝且不
+    改变当前状态、不更新可信时间水位（限定 A2）；
+7.  partial 有效窗口与不可聚合窗口区别（l05）；
+8.  跨区域、跨会话、参考同版本异内容、机制 2 同版本异下限、参数变化
+    及每窗触发结果不影响作用域的隔离（l07/限定 B2）；
+9.  历史等级过期与当前等级隔离（l06）；候选等级改变后打断，既有
+    last_known 同样 expired=true（限定 A3）；拒绝响应当前候选分值/瞬时
+    等级/confirmed_level_candidate 均为 null 且 tracker_state_unchanged
+    独立标注（限定 A3）；
+10. 冻结恢复策略关闭及拒绝未授权启用（l07）；
+11. 机制 3 既有证据与普通等级独立，C2 仅 debug_evidence 调试留痕并与
+    可信证据分列（l08/限定 C3）；
+12. 实质对账（限定 B1）：adjusted 被替换为另一范围内合法值、集成最终
+    资格改为 false、实际 gating 状态变化而顶层身份未变等单条件反例均
+    结构化拒绝；公开实际消费入口 consume_integration 薄包装从同一实际
+    integrate_window 输出调用已验收 M5；
+13. 严格异常（限定 C1）：FPS=0/NaN 帧号/超大整数不异常退出，先验证
+    再计算时间与提交状态；序列化失败回滚状态并形成完整安全输出；
+14. 完整窗口留痕：index/frame_start/frame_end/FPS/时间基（限定 C2）；
+15. 正式字段恒 null/false、JSON allow_nan=False、状态深拷贝隔离。
 
-状态机纯函数手算用例使用明确标注的合成夹具（synth_pair，非实际模块
-链路）；唯一真实联调为 §十二：实际 trusted_consume → integrate_window
-→ aggregate_candidate → LevelTracker 的连续多窗口正链路与实际失效
-（M5 不可聚合）后恢复的反链路，逐窗口手算表见测试内注释。
+夹具说明：synth_pair 构造最小可通过 M5 同源复核的 integrate_window 式
+输出，并**经已验收 m5.aggregate_candidate 实际生成** m5_result（真实
+同源消费，非手拼分值；明确标注 synthetic_fixture，仅用于状态机纯函数
+手算用例，不作为公开实际消费入口——公开入口为 consume_integration 薄
+包装）；篡改反例在真实 M5 输出之上做单条件替换。唯一真实联调为 §十二：
+实际 trusted_consume → integrate_window → aggregate_candidate →
+LevelTracker 的连续多窗口正链路与实际失效（M5 不可聚合）后恢复的反链
+路，及 consume_integration 薄包装镜像链路，逐窗口手算表见测试内注释。
 
 出口断言：所有输出 csi=null、level=null、formal_scoring_permitted=
 false、candidate_only=true。
@@ -71,51 +93,101 @@ def json_safe(name, out):
         check(f"{name}: JSON allow_nan=False 可序列化", False, str(e))
 
 
-def synth_pair(idx, adj, base=None, W=10, S=10, fps=10.0, session="s1",
-               zone="A", raw_state="computable", ref_version="ref-v1",
-               ref_digest="dig-1", input_fp="fp-1", roi="roi-v1",
-               calib="cal-v1", integ_ver="integ-v1", rules_ver="rules-v1",
-               mvd=4, m2_enabled=False, m2_cfg=None, evidence=None,
-               eligible=True, level="normal"):
-    """明确标注的合成候选夹具（synthetic_fixture）：仅用于状态机纯函数
-    手算用例，不得冒称实际模块联调。level 参数仅用于标注预期等级。"""
+def synth_pair(idx, adj, W=10, S=10, fps=10.0, session="s1", zone="A",
+               raw_state="computable", ref_version="ref-v1", ref_digest="dig-1",
+               input_fp="fp-1", roi="roi-v1", calib="cal-v1",
+               integ_ver="integ-v1", rules_ver="rules-v1", mvd=4,
+               m2_cfg=None, m2_floor=None, evidence=None,
+               exclude_critical=False):
+    """明确标注的合成候选夹具（synthetic_fixture）：构造最小可通过 M5
+    同源复核的 integrate_window 式输出，并经已验收 m5.aggregate_candidate
+    实际生成 m5_result（真实同源消费，非手拼分值）；仅用于状态机纯函数
+    手算用例，不得冒称实际模块联调。adj 为各评分域归一化分值（4 域等权
+    → base=adj）；机制 2 经 m2_cfg/m2_floor 显式版本化配置启用。"""
+    doms = ["D1", "D3", "D4", "D6"]
+    v_score = [d for d in doms if not (exclude_critical and d == "D1")]
+    critical = ["D1"]
+    applicable, raw_valid = list(doms), list(doms)
+    score_map, norm_map = {}, {}
+    for d in v_score:
+        snap = {"reference_config_version": ref_version, "unit": "score"}
+        score_map[d] = {"domain": d, "score": adj, "missing": False,
+                        "reason": None, "snapshot": snap,
+                        "normalized": {"composite": adj}
+                        if d == "D3" else adj}
+        norm_map[d] = snap
+    scores = {"V_score": list(v_score),
+              "reference_config_version": ref_version,
+              "scores": score_map, "normalization_snapshot": norm_map,
+              "output_state": raw_state, "raw_gate_state": raw_state,
+              "applicable": list(applicable),
+              "raw_valid_set": list(raw_valid), "critical": list(critical)}
+    gating = {"output_state": raw_state, "applicable": list(applicable),
+              "valid_set": list(raw_valid), "critical": list(critical)}
+    if evidence is not None:
+        gating["trigger_evidence"] = copy.deepcopy(evidence)
+    # 与 integrate_window 同口径的最终资格留痕（诚实计算 eligible）
+    qual_reasons = []
+    if raw_state == "fault":
+        qual_reasons.append("raw_gate_fault: M4 优先级 A 故障，无候选资格")
+    else:
+        miss = sorted(set(critical) - set(v_score))
+        if miss:
+            qual_reasons.append("critical_domain_missing_in_V_score: "
+                                + ",".join(miss))
+        if len(v_score) < mvd:
+            qual_reasons.append(f"insufficient_valid_domains: |V_score|="
+                                f"{len(v_score)} < min_valid_domains={mvd}")
+        if raw_state not in ("computable", "partial"):
+            qual_reasons.append(f"raw_gate_state_not_scorable: {raw_state}")
+    wc = {"window_frames": W, "step_frames": S, "coverage_min": 0.8,
+          "min_samples": 3}
     ident = {"session_id": session, "zone_id": zone,
              "window": {"index": idx, "frame_start": idx * S,
                         "frame_end": idx * S + W - 1},
              "fps": fps, "time_base": wi.FIXED_FPS_TIME_BASE,
              "roi_version": roi, "calibration_version": calib,
              "input_fingerprints": {"batch": input_fp},
-             "window_config": {"window_frames": W, "step_frames": S,
-                               "coverage_min": 0.8, "min_samples": 3},
+             "window_config": copy.deepcopy(wc),
              "reference_config_version": ref_version,
              "reference_config_digest": ref_digest}
     echo = {"zone_id": zone, "window_index": idx, "identity": ident}
-    win = {"index": idx, "frame_start": idx * S,
-           "frame_end": idx * S + W - 1}
-    integration_out = {"integration_state": "integrated",
-                       "raw_gate_state": raw_state,
-                       "output_state": raw_state,
-                       "identity_echo": copy.deepcopy(echo),
-                       "window": copy.deepcopy(win)}
-    m5_result = {"aggregate_state": "aggregated",
-                 "aggregation_rule_version": "csi-aggregate-v1",
-                 "integration_version": integ_ver,
-                 "rules_config_version": rules_ver,
-                 "candidate_only": True, "formal_scoring_permitted": False,
-                 "csi": None, "level": None,
-                 "csi_base_candidate": adj if base is None else base,
-                 "csi_adjusted_candidate": adj,
-                 "participants": [{"domain": "D1", "score": adj}],
-                 "final_qualification": {"candidate_scoring_eligible":
-                                         eligible, "min_valid_domains": mvd},
-                 "mechanism2": {"enabled": m2_enabled,
-                                "config_version": m2_cfg},
-                 "identity_echo": copy.deepcopy(echo),
-                 "window": copy.deepcopy(win),
-                 "reference_config": {"config_version": ref_version,
-                                      "digest": ref_digest},
-                 "existing_evidence": evidence}
+    win = {"index": idx, "frame_start": idx * S, "frame_end": idx * S + W - 1}
+    integration_out = {
+        "integration_state": "integrated",
+        "output_state": raw_state, "raw_gate_state": raw_state,
+        "identity_echo": copy.deepcopy(echo), "window_config": wc,
+        "window": dict(win), "time_base": wi.FIXED_FPS_TIME_BASE,
+        "applicable": list(applicable), "critical": list(critical),
+        "raw_valid_set": list(raw_valid), "V_score": list(v_score),
+        "scores": scores, "gating": gating,
+        "reference_config": {"config_version": ref_version,
+                              "digest": ref_digest},
+        "final_qualification": {
+            "candidate_scoring_eligible": not qual_reasons,
+            "reasons": qual_reasons, "min_valid_domains": mvd,
+            "note": "synthetic_fixture 资格留痕（同 #28 口径）"},
+        "candidate_only": True, "formal_scoring_permitted": False,
+        "csi": None, "level": None,
+        "integration_version": integ_ver,
+        "rules_config_version": rules_ver}
+    floors = None
+    if m2_cfg is not None:
+        floors = {"config_version": m2_cfg, "candidate_test_labeled": True,
+                  "floors": {"D1": {"trigger_normalized_min": 0.0,
+                                    "floor": 50.0 if m2_floor is None
+                                    else m2_floor}}}
+    m5_result = m5.aggregate_candidate(
+        copy.deepcopy(integration_out), mech2_floors=floors,
+        expected_min_valid_domains=mvd)
     return integration_out, m5_result
+
+
+def tampered(pair, fn):
+    """在真实 M5 输出之上做单条件替换，返回 (integration_out, m5)。"""
+    io, m5r = copy.deepcopy(pair)
+    fn(io, m5r)
+    return io, m5r
 
 
 def expect_value_error(name, fn):
@@ -152,6 +224,19 @@ def main():
     expect_value_error("l01 confirm_windows=0 → ValueError",
                        lambda: m6.validate_level_config(
                            dict(LV_CFG, confirm_windows=0)))
+    # 限定 C1：caution_min=0 显式拒绝（0 < caution_min < high_min ≤ 100）
+    expect_value_error("l01/限定C1 caution_min=0 → ValueError",
+                       lambda: m6.validate_level_config(
+                           dict(LV_CFG, caution_min=0.0)))
+    expect_value_error("l01/限定C1 caution_min<0 → ValueError",
+                       lambda: m6.validate_level_config(
+                           dict(LV_CFG, caution_min=-5.0)))
+    expect_value_error("l01/限定C1 high_min>100 → ValueError",
+                       lambda: m6.validate_level_config(
+                           dict(LV_CFG, high_min=100.1)))
+    check("l01/限定C1 high_min=100 合法（caution<high≤100）",
+          m6.validate_level_config(dict(LV_CFG, high_min=100.0))
+          ["high_min"] == 100.0)
     for key in ("freeze_recovery", "hysteresis", "asymmetric_escalation"):
         expect_value_error(f"l07 未授权实验键 {key} → ValueError",
                            lambda k=key: m6.validate_level_config(
@@ -226,10 +311,9 @@ def main():
           " caution @1.9s",
           outs[2]["confirmed_level_candidate"] == "caution"
           and outs[2]["confirmation"]["confirmed_at_s"] == 1.9)
-    bad = synth_pair(1, 60.0, W=10, S=15)   # S>W 非法
     tr2 = m6.LevelTracker(LV_CFG)
     tr2.consume(*synth_pair(0, 60.0, W=10, S=15))
-    o = tr2.consume(*bad)
+    o = tr2.consume(*synth_pair(1, 60.0, W=10, S=15))
     check("l02 S>W 非法：0<S≤W 校验结构化打断",
           o["evaluation_state"] == "interrupted"
           and any("step_exceeds_window" in r
@@ -285,7 +369,7 @@ def main():
     check("l05 过期事件：早于已消费窗口末帧拒绝倒写状态",
           o_stale["evaluation_state"] == "rejected"
           and any("stale_event" in r for r in o_stale["rejection_reasons"]))
-    o_rec = tr.consume(*synth_pair(1, 20.0))  # 恢复：cursor 已清 → 从 1 累计
+    o_rec = tr.consume(*synth_pair(1, 20.0))  # 恢复：身份保留 → 连续窗
     check("l05 恢复：合法新窗从 1 重新累计并重新确认（N=1，不回溯历史）",
           o_rec["evaluation_state"] == "evaluated"
           and o_rec["gap_break"] is True
@@ -309,6 +393,132 @@ def main():
           and any("raw_gate_not_scorable" in r
                   for r in o_u["rejection_reasons"]))
 
+    # ==== 限定 A1：打断后历史窗口不得复活 =============================
+    tr = m6.LevelTracker(LV_CFG)
+    for i in range(3):
+        tr.consume(*synth_pair(i, 20.0))      # w0–w2 confirmed normal @2.9
+    o_to = tr.report_event("timeout", 3.5)
+    check("A1 前提：timeout 打断（counter=0、last_known expired）",
+          o_to["evaluation_state"] == "interrupted"
+          and o_to["confirmation"]["counter"] == 0
+          and o_to["last_known_level"]["expired"] is True)
+    for i in range(3):
+        o_rp = tr.consume(*synth_pair(i, 20.0))   # 重放 W0–W2
+        check(f"A1 打断后重放 W{i}：显式拒绝（历史窗口不得复活）",
+              o_rp["evaluation_state"] == "rejected"
+              and o_rp["confirmation"]["counter"] == 0
+              and (any("out_of_order_window" in r
+                       for r in o_rp["rejection_reasons"])
+                   or any("stale_window_replay" in r
+                          for r in o_rp["rejection_reasons"])),
+              str(o_rp["rejection_reasons"]))
+    rec3 = [tr.consume(*synth_pair(i, 20.0)) for i in (3, 4, 5)]
+    check("A1 新合法窗口到达后从 1 累计（w3 c1 / w4 c2 / w5 重新确认 "
+          "@5.9s）",
+          rec3[0]["confirmation"]["counter"] == 1
+          and rec3[1]["confirmation"]["counter"] == 2
+          and rec3[2]["confirmed_level_candidate"] == "normal"
+          and rec3[2]["confirmation"]["confirmed_at_s"] == 5.9)
+    o_rp3 = tr.consume(*synth_pair(3, 20.0))   # 打断后重放最近已消费窗
+    check("A1 打断后重放原窗口：拒绝，不重新计数、不恢复旧证据",
+          o_rp3["evaluation_state"] == "rejected"
+          and (any("stale_window_replay" in r
+                   for r in o_rp3["rejection_reasons"])
+               or any("out_of_order_window" in r
+                      for r in o_rp3["rejection_reasons"]))
+          and o_rp3["confirmation"]["counter"] == 3
+          and o_rp3["candidate_csi"] is None)
+    # 同窗冲突打断后重放原窗口（不得重新计数/恢复旧证据）
+    tr = m6.LevelTracker(LV_CFG)
+    tr.consume(*synth_pair(0, 20.0))
+    tr.consume(*synth_pair(1, 20.0))          # counter=2
+    o_cf = tr.consume(*synth_pair(1, 80.0))     # 同窗冲突打断
+    check("A1 前提：同窗冲突打断（counter=0）",
+          o_cf["evaluation_state"] == "interrupted"
+          and o_cf["confirmation"]["counter"] == 0)
+    o_rg = tr.consume(*synth_pair(1, 20.0))     # 重放原窗口（原内容）
+    check("A1 冲突打断后重放原窗口：拒绝、不得重新计数或恢复旧证据",
+          o_rg["evaluation_state"] == "rejected"
+          and any("stale_window_replay" in r
+                  for r in o_rg["rejection_reasons"])
+          and o_rg["confirmation"]["counter"] == 0
+          and o_rg["candidate_csi"] is None)
+    o_nw = tr.consume(*synth_pair(2, 20.0))
+    check("A1 冲突打断后新合法窗从 1 累计（watermark 未因迟到输入倒退）",
+          o_nw["evaluation_state"] == "evaluated"
+          and o_nw["confirmation"]["counter"] == 1)
+
+    # ==== 限定 A2：无效输入处理顺序（先作用域/时间身份，再决定是否打断）
+    tr = m6.LevelTracker(LV_CFG)
+    tr.consume(*synth_pair(0, 20.0))
+    tr.consume(*synth_pair(1, 20.0))          # counter=2
+    io, m5r = synth_pair(2, 20.0, zone="B")
+    m5r["aggregate_state"] = "not_aggregated"   # 外区 + 内容无效
+    o_fz = tr.consume(io, m5r)
+    check("A2 外区无效结果：显式拒绝（scope_mismatch），不得打断当前状态",
+          o_fz["evaluation_state"] == "rejected"
+          and any("scope_mismatch" in r for r in o_fz["rejection_reasons"])
+          and o_fz["confirmation"]["counter"] == 2)
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_adjusted_candidate", 99.0))
+    o_oi = tr.consume(io, m5r)                # 旧窗 + 内容无效
+    check("A2 旧窗无效结果：显式拒绝（out_of_order），不得打断当前状态",
+          o_oi["evaluation_state"] == "rejected"
+          and any("out_of_order_window" in r
+                  for r in o_oi["rejection_reasons"])
+          and o_oi["confirmation"]["counter"] == 2)
+    o_ui = tr.consume(object(), "bogus")       # 不可识别身份
+    check("A2 不可识别输入：显式拒绝，不改变状态、不更新可信时间水位",
+          o_ui["evaluation_state"] == "rejected"
+          and any("unidentifiable_input" in r
+                  for r in o_ui["rejection_reasons"])
+          and o_ui["confirmation"]["counter"] == 2)
+    o_ok = tr.consume(*synth_pair(2, 20.0))
+    check("A2 上述拒绝均未污染状态：合法 w2 连续累计至 confirmed @2.9s",
+          o_ok["evaluation_state"] == "evaluated"
+          and o_ok["confirmation"]["counter"] == 3
+          and o_ok["confirmed_level_candidate"] == "normal"
+          and o_ok["confirmation"]["confirmed_at_s"] == 2.9)
+
+    # ==== 限定 A3：历史/拒绝语义 =====================================
+    tr = m6.LevelTracker(LV_CFG)
+    for i in range(3):
+        tr.consume(*synth_pair(i, 80.0))       # w0–w2 confirmed high @2.9
+    o_lc = tr.consume(*synth_pair(3, 50.0))   # 等级改变 → caution 重新计数
+    check("A3 前提：等级改变后历史 confirmed=high 仍保留（expired=false）",
+          o_lc["last_known_level"] == {"level": "high",
+                                       "confirmed_at_s": 2.9,
+                                       "expired": False}
+          and o_lc["confirmed_level_candidate"] is None)
+    io, m5r = tampered(synth_pair(4, 50.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_adjusted_candidate", 77.0))
+    o_lb = tr.consume(io, m5r)                 # 随后不可评估（打断）
+    check("A3 等级改变后打断：既有 last_known=high 同样 expired=true",
+          o_lb["evaluation_state"] == "interrupted"
+          and o_lb["last_known_level"] == {"level": "high",
+                                           "confirmed_at_s": 2.9,
+                                           "expired": True})
+    # 拒绝响应：当前候选分值/瞬时等级/confirmed_level_candidate 均 null，
+    # 既有状态经 tracker_state_unchanged 独立标注
+    tr = m6.LevelTracker(LV_N1)
+    tr.consume(*synth_pair(0, 55.5))          # confirmed caution @0.9
+    o_rj = tr.consume(*synth_pair(1, 55.5, zone="B"))
+    check("A3 拒绝响应：candidate_csi/level_candidate/confirmed 均 null",
+          o_rj["evaluation_state"] == "rejected"
+          and o_rj["candidate_csi"] is None
+          and o_rj["level_candidate"] is None
+          and o_rj["confirmed_level_candidate"] is None)
+    check("A3 拒绝响应：tracker_state_unchanged 独立标注既有确认状态",
+          o_rj["tracker_state_unchanged"] is True
+          and o_rj["confirmation"]["counter"] == 1
+          and o_rj["confirmation"]["state"] == "confirmed")
+    o_se = tr.report_event("timeout", 0.5)     # 过期事件拒绝
+    check("A3 过期事件拒绝：confirmed_level_candidate 同样为 null",
+          o_se["evaluation_state"] == "rejected"
+          and o_se["confirmed_level_candidate"] is None)
+
     # ==== l07 作用域隔离：跨区域/跨会话/同版本异内容/参数变化 ========
     tr = m6.LevelTracker(LV_CFG)
     tr.consume(*synth_pair(0, 20.0))
@@ -326,8 +536,7 @@ def main():
     check("l07 跨会话：作用域变化显式拒绝",
           o_s["evaluation_state"] == "rejected"
           and any("scope_mismatch" in r for r in o_s["rejection_reasons"]))
-    o_m2 = tr.consume(*synth_pair(2, 20.0, m2_enabled=True,
-                                  m2_cfg="m2-v9"))
+    o_m2 = tr.consume(*synth_pair(2, 20.0, m2_cfg="m2-v9", m2_floor=55.0))
     check("l07 机制 2 配置变化：作用域拒绝（同版本不同配置不继承）",
           o_m2["evaluation_state"] == "rejected"
           and any("scope_mismatch" in r for r in o_m2["rejection_reasons"]))
@@ -342,10 +551,40 @@ def main():
           ob["evaluation_state"] == "evaluated"
           and ob["confirmation"]["counter"] == 1)
 
+    # ==== 限定 B2：机制 2 静态配置作用域与内容身份 =====================
+    tr = m6.LevelTracker(LV_CFG)
+    o_a = tr.consume(*synth_pair(0, 20.0, m2_cfg="m2-same", m2_floor=50.0))
+    o_b = tr.consume(*synth_pair(1, 20.0, m2_cfg="m2-same", m2_floor=60.0))
+    check("B2 同版本不同下限（候选线）：不得延续确认计数（scope 拒绝）",
+          o_a["evaluation_state"] == "evaluated"
+          and o_b["evaluation_state"] == "rejected"
+          and any("scope_mismatch" in r for r in o_b["rejection_reasons"]))
+    # 每窗触发结果不同但静态配置一致：作用域不变，正常续计
+    tr = m6.LevelTracker(LV_CFG)
+    o_t0 = tr.consume(*synth_pair(0, 20.0, m2_cfg="m2-t", m2_floor=40.0))
+    o_t1 = tr.consume(*synth_pair(1, 60.0, m2_cfg="m2-t", m2_floor=40.0))
+    check("B2 每窗触发结果不改变作用域：静态线一致正常续计（counter=2）",
+          o_t0["confirmation"]["counter"] == 1
+          and o_t1["evaluation_state"] == "evaluated"
+          and o_t1["confirmation"]["counter"] == 2
+          and o_t0["candidate_csi"] == 40.0      # w0 触发下限 40
+          and o_t1["candidate_csi"] == 60.0)     # w1 未触发（60≥0 触发但
+          # floor 40 < 60 → adjusted=60；触发结果不同、作用域不变）
+    # 作用域深拷贝存储：篡改返回/上游不影响跟踪器
+    tr = m6.LevelTracker(LV_CFG)
+    p0 = synth_pair(0, 20.0)
+    o0 = tr.consume(*p0)
+    o0["scope_identity"]["fps"] = 999
+    o0["scope_identity"]["mechanism2_static"] = {"enabled": True}
+    p0[1]["integration_version"] = "integ-TAMPER"
+    o1 = tr.consume(*synth_pair(1, 20.0))
+    check("B2 作用域深拷贝存储：篡改返回作用域/上游版本留痕不影响续计",
+          o1["evaluation_state"] == "evaluated"
+          and o1["confirmation"]["counter"] == 2)
+
     # ==== l08 机制 2 只消费 adjusted；机制 3 证据独立 ================
     tr = m6.LevelTracker(LV_N1)
-    o_m2 = tr.consume(*synth_pair(0, 45.0, base=10.0, m2_enabled=True,
-                                  m2_cfg="m2-v1"))
+    o_m2 = tr.consume(*synth_pair(0, 10.0, m2_cfg="m2-v1", m2_floor=45.0))
     check("l08 机制 2：等级使用 adjusted=45（非 base=10），M6 不重算下限",
           o_m2["level_candidate"] == "caution"
           and o_m2["candidate_csi"] == 45.0)
@@ -363,67 +602,172 @@ def main():
     check("l08 透传深拷贝隔离：修改返回证据不影响后续/上游",
           o_e2["existing_evidence"]["mechanism3"]["density"] == 5.0)
     o_brk = tr.report_event("system_fault", 3.0)
-    check("l08 全局质量不达标（打断）：输出不携带可信提示证据",
+    check("l08/限定C3 全局质量不达标（打断）：不携带可信提示证据",
           o_brk["existing_evidence"] is None)
+    # 限定 C3：拒绝/打断路径保留安全 debug_evidence 调试留痕（分列）
+    io, m5r = synth_pair(3, 80.0, evidence=copy.deepcopy(ev),
+                         raw_state="unavailable")
+    o_dbg = tr.consume(io, m5r)
+    check("C3 拒绝路径：existing_evidence 为空但 debug_evidence 安全留痕",
+          o_dbg["evaluation_state"] == "interrupted"
+          and o_dbg["existing_evidence"] is None
+          and o_dbg["debug_evidence"] is not None
+          and o_dbg["debug_evidence"]["mechanism3"]["fired"] is True)
+    o_dbg["debug_evidence"]["mechanism3"]["density"] = 123.0
+    io2, m5r2 = synth_pair(4, 80.0, evidence=copy.deepcopy(ev),
+                           raw_state="unavailable")
+    o_dbg2 = tr.consume(io2, m5r2)
+    check("C3 调试证据深拷贝隔离：修改返回 debug 证据不影响后续",
+          o_dbg2["debug_evidence"]["mechanism3"]["density"] == 5.0)
+    check("C3 评估路径不产生调试证据（debug_evidence 为 None）",
+          o_e2["debug_evidence"] is None
+          and o_e2["existing_evidence"] is not None)
 
-    # ==== P0.1 结构化拒绝（均打断）====================================
-    tr = m6.LevelTracker(LV_CFG)
-    o = tr.consume(*synth_pair(0, 20.0, base=50.0))   # adjusted < base
-    check("P0.1 adjusted<base 结构矛盾 → 打断",
+    # ==== P0.1 结构化拒绝（当前位置无效 → 保守打断）=================
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_base_candidate", 90.0))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("P0.1 adjusted<base 结构矛盾（篡改）→ 打断",
           o["evaluation_state"] == "interrupted"
           and any("adjusted_below_base" in r for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    bad = synth_pair(0, 20.0)
-    bad[1]["aggregate_state"] = "not_aggregated"
-    o = tr.consume(*bad)
-    check("P0.1 M5 不可聚合 → 打断（机制 1 优先）",
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "aggregate_state", "not_aggregated"))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("P0.1 aggregate_state 篡改 → 实质对账不一致打断",
           o["evaluation_state"] == "interrupted"
-          and any("m5_not_aggregated" in r for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    bad = synth_pair(0, 20.0)
-    bad[1]["csi_adjusted_candidate"] = True
-    o = tr.consume(*bad)
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"]))
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_adjusted_candidate", True))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
     check("P0.1 布尔分值 → 打断（拒绝布尔/非有限）",
           o["evaluation_state"] == "interrupted"
           and any("candidate_score_invalid" in r
                   for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    bad = synth_pair(0, 20.0)
-    bad[1]["csi"] = 55.0
-    o = tr.consume(*bad)
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__("csi", 55.0))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
     check("P0.1 正式字段污染（csi 非 None）→ 打断",
           o["evaluation_state"] == "interrupted"
           and any("formal_output_leak" in r for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    bad = synth_pair(0, 20.0, eligible=False)
-    o = tr.consume(*bad)
-    check("P0.1 最终候选资格不成立 → 打断",
+    o = m6.LevelTracker(LV_CFG).consume(*synth_pair(0, 20.0,
+                                                     exclude_critical=True))
+    check("P0.1 最终候选资格不成立（关键域缺失，诚实留痕）→ 打断",
           o["evaluation_state"] == "interrupted"
-          and any("final_qualification_invalid" in r
-                  for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    a, b = synth_pair(0, 20.0)
-    b["identity_echo"] = copy.deepcopy(a["identity_echo"])
-    b["identity_echo"]["zone_id"] = "OTHER"
-    o = tr.consume(a, b)
+          and any("m5_not_aggregated" in r for r in o["rejection_reasons"]))
+    io, m5r = synth_pair(0, 20.0)
+    m5r["identity_echo"] = copy.deepcopy(io["identity_echo"])
+    m5r["identity_echo"]["zone_id"] = "OTHER"
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
     check("P0.1 成对核验：M5 与集成输出身份不一致 → 打断（禁止独立自报）",
           o["evaluation_state"] == "interrupted"
           and any("identity_pair_mismatch" in r
                   for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    a, b = synth_pair(0, 20.0)
-    a["raw_gate_state"] = "fault"
-    o = tr.consume(a, b)
+    o = m6.LevelTracker(LV_CFG).consume(
+        *synth_pair(0, 20.0, raw_state="fault"))
     check("P0.1 真实门控 fault → 打断（禁止消费自报 gate）",
           o["evaluation_state"] == "interrupted"
           and any("raw_gate_not_scorable" in r
                   for r in o["rejection_reasons"]))
-    tr = m6.LevelTracker(LV_CFG)
-    o = tr.consume(None, synth_pair(0, 20.0)[1])
+    o = m6.LevelTracker(LV_CFG).consume(None, synth_pair(0, 20.0)[1])
     check("P0.1 缺集成成对输入 → 打断",
           o["evaluation_state"] == "interrupted"
           and any("integration_pair_invalid" in r
                   for r in o["rejection_reasons"]))
+
+    # ==== 限定 B1：实质对账单条件反例 ================================
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: m5_.__setitem__(
+                           "csi_adjusted_candidate", 77.0))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("B1 反例①：合法 M5 的 adjusted 替换为另一范围内合法值 → 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"]))
+
+    def _fq_false(io_, m5_):
+        io_["final_qualification"]["candidate_scoring_eligible"] = False
+        io_["final_qualification"]["reasons"] = ["tampered"]
+
+    io, m5r = tampered(synth_pair(0, 20.0), _fq_false)
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("B1 反例②：集成最终资格改为 false（M5 结果不变）→ 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"]))
+    io, m5r = tampered(synth_pair(0, 20.0),
+                       lambda io_, m5_: io_["gating"].__setitem__(
+                           "output_state", "fault"))
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("B1 反例③：实际 gating 状态变化（顶层身份未变）→ 对账拒绝",
+          o["evaluation_state"] == "interrupted"
+          and any("m5_reconciliation_mismatch" in r
+                  for r in o["rejection_reasons"]))
+
+    # ==== 限定 C1：严格异常处理 ======================================
+    o = m6.LevelTracker(LV_CFG).consume(*synth_pair(0, 20.0, fps=0.0))
+    check("C1 非法 FPS=0：结构化打断、不异常退出（先验证再计算时间）",
+          o["evaluation_state"] == "interrupted"
+          and any("identity.fps" in r for r in o["rejection_reasons"]))
+    io, m5r = synth_pair(0, 20.0)
+    m5r["window"]["frame_start"] = float("nan")
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("C1 NaN 帧号：显式拒绝、不异常退出、不改变状态",
+          o["evaluation_state"] == "rejected"
+          and any("window_time_identity_invalid" in r
+                  for r in o["rejection_reasons"]))
+    io, m5r = synth_pair(0, 20.0)
+    m5r["window"]["frame_end"] = float("inf")
+    o = m6.LevelTracker(LV_CFG).consume(io, m5r)
+    check("C1 超大/非有限帧号：显式拒绝、不异常退出",
+          o["evaluation_state"] == "rejected"
+          and any("window_time_identity_invalid" in r
+                  for r in o["rejection_reasons"]))
+    # 序列化失败：回滚状态提交并形成完整安全输出，不污染计数器/水位
+    tr = m6.LevelTracker(LV_CFG)
+    tr.consume(*synth_pair(0, 20.0))          # counter=1
+    io, m5r = tampered(
+        synth_pair(1, 20.0),
+        lambda io_, m5_: m5_.__setitem__(
+            "existing_evidence", {"density": float("nan")}))
+    o = tr.consume(io, m5r)
+    json_safe("C1 序列化失败出口守卫安全输出", o)
+    check("C1 序列化失败：not_evaluable 完整安全输出、计数器回滚不污染",
+          o["evaluation_state"] == "not_evaluable"
+          and o["confirmation"]["counter"] == 1
+          and o["candidate_csi"] is None
+          and o["existing_evidence"] is None
+          and o["debug_evidence"] is None
+          and any("output_not_serializable" in r
+                  for r in o["rejection_reasons"]))
+    o2 = tr.consume(*synth_pair(1, 20.0))
+    check("C1 回滚后状态连续：合法重报从原计数续计（counter=2）",
+          o2["evaluation_state"] == "evaluated"
+          and o2["confirmation"]["counter"] == 2)
+
+    # ==== 限定 C2：完整窗口留痕 ======================================
+    tr = m6.LevelTracker(LV_CFG)
+    o = tr.consume(*synth_pair(2, 55.0, zone="A", session="sC2"))
+    check("C2 评估输出窗口留痕：index/frame_start/frame_end/FPS/时间基",
+          o["window"] == {"index": 2, "frame_start": 20, "frame_end": 29,
+                          "fps": 10.0,
+                          "time_base": wi.FIXED_FPS_TIME_BASE},
+          str(o["window"]))
+    tr.consume(*synth_pair(0, 20.0))
+    o_r = tr.consume(*synth_pair(1, 20.0, zone="OTHER"))
+    check("C2 拒绝输出窗口留痕（可识别时）+ 确认时间/参数快照/拒绝原因",
+          o_r["window"] == {"index": 1, "frame_start": 10,
+                           "frame_end": 19, "fps": 10.0,
+                           "time_base": wi.FIXED_FPS_TIME_BASE}
+          and o_r["confirmation"]["confirmed_at_s"] is None
+          and o_r["config_snapshot"]["caution_min"] == 40.0
+          and o_r["rejection_reasons"] != [])
+    o_u = tr.consume(None, "bogus")
+    check("C2 不可识别输入：窗口留痕为 null",
+          o_u["window"] is None)
 
     # ==== l06/l08 深拷贝隔离与出口不变 ================================
     tr = m6.LevelTracker(LV_CFG)
@@ -540,6 +884,10 @@ def main():
               outs[2]["candidate_csi"]
               is not None
               and 0.0 <= outs[2]["candidate_csi"] <= 100.0)
+        check("真实正链路：完整窗口留痕（index/帧边界/FPS/时间基）",
+              outs[2]["window"] == {"index": 3, "frame_start": 30,
+                                   "frame_end": 39, "fps": 10.0,
+                                   "time_base": wi.FIXED_FPS_TIME_BASE})
         null_contract("真实正链路 w3 输出", outs[2])
         json_safe("真实正链路 w3 输出", outs[2])
 
@@ -595,11 +943,27 @@ def main():
         for i, o in enumerate(rec):
             null_contract(f"真实恢复 w{i} 输出", o)
 
+        # 限定 B1：consume_integration 薄包装公开实际消费入口镜像链路
+        trw = m6.LevelTracker(LV_CFG)
+        wouts = []
+        for idx in (1, 2, 3):
+            out, _ = real_pair(idx)
+            wouts.append(trw.consume_integration(out))
+        check("B1 薄包装公开入口：真实 integrate_window 输出直接消费，"
+              f"w3 confirmed={lv_a} @3.9s",
+              wouts[2]["confirmed_level_candidate"] == lv_a
+              and wouts[2]["confirmation"]["confirmed_at_s"] == 3.9
+              and [o["confirmation"]["counter"] for o in wouts]
+              == [1, 2, 3])
+        null_contract("B1 薄包装 w3 输出", wouts[2])
+        json_safe("B1 薄包装 w3 输出", wouts[2])
+
 
 if __name__ == "__main__":
     main()
     if FAILS:
         print("\nM6 验收失败用例：", FAILS)
         raise SystemExit(1)
-    print("\nM6 候选等级映射与持续确认验收 全部通过：l01–l08 + "
-          "M1→M2→M4→M3→M5→M6 真实连续多窗正链路与失效恢复反链路")
+    print("\nM6 候选等级映射与持续确认验收 全部通过：l01–l08 + 限定整改 "
+          "A/B/C 反例 + M1→M2→M4→M3→M5→M6 真实连续多窗正链路与失效恢复"
+          "反链路")

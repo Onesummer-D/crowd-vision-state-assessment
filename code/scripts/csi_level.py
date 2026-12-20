@@ -1,11 +1,23 @@
 # -*- coding: utf-8 -*-
-"""CSI 候选等级映射与持续确认模块（M6，handoff v3.26 限定授权实施）。
+"""CSI 候选等级映射与持续确认模块（M6 首轮限定整改 A/B/C，handoff v3.27）。
 
 只读消费已验收 M5（csi_aggregate.aggregate_candidate）的实际候选结果与
 同一实际 integrate_window 输出**成对**输入（P0.1），不重新实现聚合算法、
 不消费独立自报的 gate/资格/分值：
 
-P0.1 同源结果消费与进入映射前复核
+P0.1 同源结果消费、进入映射前复核与实质对账（限定 B1）
+  - 公开实际消费入口为薄包装 consume_integration：从同一实际
+    integrate_window 输出调用已验收 M5 aggregate_candidate 后成对消费；
+    成对入口 consume 保留，但以可信显式配置（自 M5 留痕重建的机制 2
+    静态下限配置与 final_qualification.min_valid_domains 门槛）调用已验收
+    M5 对同一集成输出**重算并实质对账**：aggregate_state、
+    csi_base_candidate / csi_adjusted_candidate、final_qualification、
+    reference_config 快照、integration/rules 规则版本、identity_echo、
+    window 与 mechanism2 触发留痕逐一深比对——篡改 adjusted 为另一范围
+    内合法值、集成最终资格改为 false 而 M5 结果不变、实际 gating 状态
+    变化而顶层身份未变等单条件反例均在对账下结构化拒绝（禁止重写 M5
+    聚合算法；手拼状态机夹具仅用于内部纯状态转换测试，不作为公开实际
+    消费入口）；
   - aggregate_state 必须为 aggregated；final_qualification 最终候选资格
     必须成立（candidate_scoring_eligible 严格 True）；
   - M5 输出与同一 integrate_window 输出成对核验：identity_echo 深一致、
@@ -20,7 +32,8 @@ P0.1 同源结果消费与进入映射前复核
 P0.2 候选等级映射（参数可配置、显式注入、不冻结正式阈值）
   - normal：0 ≤ CSI < caution_min；caution：caution_min ≤ CSI <
     high_min；high：high_min ≤ CSI ≤ 100；等号归入较高等级（本轮候选
-    测试约定）；阈值须 0 < caution_min < high_min ≤ 100；
+    测试约定）；阈值须 0 < caution_min < high_min ≤ 100（caution_min=0
+    显式拒绝，限定 C1）；
   - 瞬时候选等级 level_candidate 与已确认候选等级 confirmed_level_
     candidate 分列；配置须独立版本化并显式标注 candidate_test_labeled
     严格 True（合成候选测试入口）。
@@ -33,38 +46,64 @@ P0.3 持续确认状态机（连续 N 个同级合格窗口，N=3 候选测试�
   - partial 且 M5 聚合成功的窗口允许参与确认，保留降级标记（degraded
     域不得借 M6 重新参与评分——M6 只读消费，不恢复任何资格）。
 
-P0.4 时序及状态隔离
+P0.4 时序及状态隔离（限定 A1/A2：时间水位与确认计数分离）
+  - 保留独立、单调的已消费时间水位（已消费窗口末帧视频相对秒，只增
+    不减，迟到输入不得使其倒退）及已消费窗口身份；确认计数清零与时间
+    游标/水位清零严格分离——report_event 打断只清确认计数与当前评估，
+    不清时间水位与窗口身份；
+  - 打断后历史窗口不得复活：水位之内（含同窗）的任何重放一律显式拒绝
+    （同窗身份且未打断时内容一致才幂等重放；打断后同窗重放同样拒绝，
+    不重新计数、不恢复旧证据）；新合法窗口（水位之后、时序连续或跳窗
+    先打断）到达后从 1 累计；
+  - 同一身份同窗内容冲突显式拒绝并保守打断；同一时间边界语义明确：
+    末帧 == 水位且身份一致未打断 → 幂等重放；末帧 == 水位但已打断 →
+    拒绝；末帧 == 水位但身份不一致 → 拒绝（watermark_collision）；
   - 从实际身份快照绑定 session/zone、固定 FPS 时间基（仅接受
     fixed_fps_offline_contract）、窗口 index/frame_start/frame_end、
     W/S 窗口配置（0 < S ≤ W）、ROI/标定/参考版本与内容摘要、M5/M6
-    参数与规则版本、机制 2 配置及预期有效域门槛、输入指纹；
-  - 同版本不同配置内容不得继承确认计数（作用域指纹整体一致才续计）；
-    固定离线批次输入指纹变化显式拒绝消费（视为新作用域，不静默续计）；
+    参数与规则版本、机制 2 完整静态配置（触发线与下限，深拷贝存储，
+    排除每窗触发结果）、输入指纹；
+  - 同版本不同配置内容不得继承确认计数（作用域指纹整体一致才续计，
+    同版本不同候选线下显式拒绝，限定 B2）；固定离线批次输入指纹变化
+    显式拒绝消费（视为新作用域，不静默续计）；
   - 连续窗口按 index+1、起止帧各步进 S 判定；允许 S<W 重叠窗口；确认
     时间 = 实际末帧/FPS（视频相对时间），禁止使用 generated_at/系统墙
-    钟，禁止将 N×W 解释为连续确认时长；
-  - 重复同一身份且内容一致的窗口幂等重放（不重复计数/刷新确认时间）；
-    同窗内容冲突显式拒绝并保守打断；旧窗口/乱序结果不覆盖当前状态、
-    不补计数；跳窗先打断，合法新窗从 1 重新累计。
+    钟，禁止将 N×W 解释为连续确认时长。
 
-P0.5 打断及恢复
-  - 缺失/无效/超时/关键域缺失/系统故障/M5 不可聚合均打断连续证据：
-    当前候选 CSI 与等级为 null、确认计数清零、历史等级及原确认时间
-    单独保留并标注 expired=true；恢复有效后从 1 重新累计，不回溯历史
-    窗口；
+P0.5 打断及恢复（限定 A2：无效输入处理顺序）
+  - consume 先核验可识别的作用域与合法时间身份（帧号/索引非负整数、
+    作用域指纹、水位/乱序定位），再决定是否打断：外区、旧窗及乱序的
+    无效结果一律显式拒绝，不得改变当前区域已建立的状态、不得更新可信
+    时间水位；不可识别或污染身份同样显式拒绝；
+  - 仅当输入定位为当前作用域的当前/后续窗口时，缺失/无效/超时/关键域
+    缺失/系统故障/M5 不可聚合/对账不一致/同窗冲突/跳窗方保守打断：当前
+    候选 CSI 与等级为 null、确认计数清零、历史等级及原确认时间单独保
+    留并标注 expired=true（含候选等级改变后已保留的 last_known，限定
+    A3）；恢复有效后从 1 重新累计，不回溯历史窗口；
   - 明确缺失/超时事件由受信任调用方经 report_event 显式提供观测时钟
     （视频相对秒），过期事件（观测时刻早于已消费窗口末帧）拒绝倒写
-    状态；本轮只做显式状态确定性转换，不实现后台计时器/数据库/服务；
+    状态；打断不清时间水位与窗口身份（与确认计数分离）；本轮只做显式
+    状态确定性转换，不实现后台计时器/数据库/服务；
   - 冻结恢复策略、滞回及非对称升降级留待独立候选实验：本轮默认关闭，
     配置中携带相关键即显式 ValueError（拒绝未授权启用）。
 
-P0.6 三机制边界
+P0.6 三机制边界与输出留痕（限定 A3/C2/C3）
   - 机制 1 最高优先级：不可评估时禁止当前分值与普通等级；机制 2：M6
     只消费 M5 已计算的 adjusted，不重新应用下限；机制 3：独立于普通等
     级映射及持续确认——既有证据只读深拷贝透传，不因等待 N-out-of-N
     丢弃、不重新计算机制 3、不生成新管理提示；#31 C2 拼接矛盾场景仅
     为拒绝路径调试留痕，不得提升为可信同源提示；全局质量不达标（打断/
-    拒绝）时输出不得携带可信提示证据。
+    拒绝）时输出不得携带可信提示证据，但保留安全的 debug_evidence
+    调试留痕（与可信证据分列表达）；
+  - 拒绝响应的当前候选分值、瞬时候选等级、confirmed_level_candidate
+    均为 null；跟踪器未被改变的既有状态经 tracker_state_unchanged
+    独立标注，不得冒充被拒绝窗口的当前结果；
+  - 输出明确窗口 index/frame_start/frame_end/FPS/时间基与确认时间、
+    历史过期状态、参数快照和拒绝原因（限定 C2）；
+  - 先验证 FPS、帧号、非有限数值及配置再计算时间与提交状态（限定 C1）：
+    非法 FPS=0 等输入结构化拒绝/保守打断，不得异常退出；规范序列化
+    失败不得污染计数器或时间水位，JSON 出口守卫回滚本次状态提交并形成
+    完整安全输出（不保留污染结构）。
 
 输出边界：候选综合分值、瞬时候选等级、当前已确认候选等级、确认状态/
 时间/计数器、最后已知等级与过期标记、当前窗口及配置快照、降级状态、
@@ -76,10 +115,11 @@ import copy
 import json
 import math
 
+import csi_aggregate as m5mod
 from csi_window_integration import FIXED_FPS_TIME_BASE
 
 # ---- 等级规则模块版本（留痕，随实现变更升级）----------------------------
-LEVEL_RULE_MODULE_VERSION = "csi-level-v1"
+LEVEL_RULE_MODULE_VERSION = "csi-level-v2"
 
 # 候选测试基线（未冻结正式参数）
 DEFAULT_CAUTION_MIN = 40.0
@@ -137,6 +177,27 @@ def _strict_positive_int(name, v, floor=1):
     return n
 
 
+def _window_trace(ident, win):
+    """限定 C2 完整窗口留痕的 JSON 安全构造：帧号/索引仅接受非负整数，
+    FPS 仅接受有限实数，其余置 None（保证拒绝路径输出可序列化，C1）。"""
+    def _int_or_none(v):
+        return v if (not isinstance(v, bool) and isinstance(v, int)
+                     and v >= 0) else None
+    fps_v = ident.get("fps")
+    fps_ok = False
+    if isinstance(fps_v, (int, float)) and not isinstance(fps_v, bool):
+        try:
+            fps_ok = math.isfinite(float(fps_v))
+        except OverflowError:
+            fps_ok = False
+    tb = ident.get("time_base")
+    return {"index": _int_or_none(win.get("index")),
+            "frame_start": _int_or_none(win.get("frame_start")),
+            "frame_end": _int_or_none(win.get("frame_end")),
+            "fps": float(fps_v) if fps_ok else None,
+            "time_base": tb if isinstance(tb, str) else None}
+
+
 def _canonical(obj):
     """作用域/内容指纹的规范序列化（sort_keys，便于跨进程一致）。"""
     return json.dumps(obj, sort_keys=True, ensure_ascii=False,
@@ -148,9 +209,10 @@ def validate_level_config(level_config):
 
     结构：{"config_version": 非空串, "candidate_test_labeled": 严格 True,
            "caution_min": 40, "high_min": 70, "confirm_windows": 3}
-    阈值须 0 < caution_min < high_min ≤ 100（有限实数，拒绝布尔）；
-    confirm_windows 为连续同级合格窗口数 N（正整数）；携带冻结恢复/
-    滞回/非对称升降级等实验键即拒绝（本轮默认关闭，未授权启用禁止）。
+    阈值须 0 < caution_min < high_min ≤ 100（有限实数，拒绝布尔；
+    caution_min=0 显式拒绝，不冻结正式阈值）；confirm_windows 为连续同级
+    合格窗口数 N（正整数）；携带冻结恢复/滞回/非对称升降级等实验键即拒
+    绝（本轮默认关闭，未授权启用禁止）。
     """
     if not isinstance(level_config, dict):
         raise ValueError("level_config 须为字典（显式注入版本化候选配置）")
@@ -174,9 +236,10 @@ def validate_level_config(level_config):
     high_min = _strict_num("level_config.high_min",
                            level_config.get("high_min", DEFAULT_HIGH_MIN),
                            0.0, 100.0)
-    if not caution_min < high_min:
+    if not 0.0 < caution_min < high_min <= 100.0:
         raise ValueError(f"阈值须 0 < caution_min < high_min ≤ 100，实际 "
-                         f"{caution_min}/{high_min}")
+                         f"{caution_min}/{high_min}（caution_min=0 无效："
+                         "normal 区间为空，显式拒绝）")
     n = _strict_positive_int("level_config.confirm_windows",
                              level_config.get("confirm_windows",
                                               DEFAULT_CONFIRM_WINDOWS))
@@ -207,17 +270,20 @@ class LevelTracker:
 
     状态全部内存驻留、显式确定性转换（无后台计时器/数据库/服务）；
     所有输出深拷贝隔离，调用方修改返回值或上游输入不会倒写跟踪器。
+    时间水位（_last_window_end_s）独立单调、与确认计数分离：任何打断
+    均不清零水位与已消费窗口身份（限定 A1）。
     """
 
     def __init__(self, level_config):
         self._cfg = validate_level_config(level_config)
-        self._scope = None          # 作用域指纹（首窗建立）
-        self._last_index = None     # 时序游标
+        self._scope = None          # 作用域指纹（首窗建立，深拷贝存储）
+        self._last_index = None     # 已消费窗口身份（打断后保留，A1）
         self._last_frame_start = None
         self._last_frame_end = None
         self._last_content_key = None
-        self._last_window_end_s = None
+        self._last_window_end_s = None   # 已消费时间水位（单调不减）
         self._last_eval = None      # 最近一次 evaluated 的 (csi,level,degraded)
+        self._broken = False        # 打断标记：下一合法窗 gap_break 并从 1 累计
         self._counter = 0
         self._pending_level = None
         self._confirmed_level = None
@@ -226,20 +292,43 @@ class LevelTracker:
 
     # ---- 内部：打断 ------------------------------------------------------
     def _break_locked(self, at_s):
-        """P0.5 打断：计数清零、当前等级清空、历史等级过期保留。"""
+        """P0.5 打断：确认计数清零、当前等级清空、历史等级过期保留。
+
+        限定 A1/A3：时间水位与已消费窗口身份不清零（计数清零与时间游标
+        清零分离）；既存 last_known（含候选等级改变后保留的历史确认等级）
+        同样标注 expired=true。
+        """
         if self._confirmed_level is not None:
             self._last_known = {
                 "level": self._confirmed_level,
                 "confirmed_at_s": self._confirmed_at_s,
                 "expired": True}
+        elif self._last_known is not None:
+            self._last_known = {**self._last_known, "expired": True}
         self._counter = 0
         self._pending_level = None
         self._confirmed_level = None
         self._confirmed_at_s = None
         self._last_eval = None
+        self._broken = True
         if at_s is not None:
             self._last_window_end_s = max(self._last_window_end_s or 0.0,
                                           at_s)
+
+    def _snapshot(self):
+        """consume 提交前状态快照（出口守卫序列化失败时回滚，限定 C1）。"""
+        return (self._scope, self._last_index, self._last_frame_start,
+                self._last_frame_end, self._last_content_key,
+                self._last_window_end_s, self._last_eval, self._broken,
+                self._counter, self._pending_level, self._confirmed_level,
+                self._confirmed_at_s, self._last_known)
+
+    def _restore(self, snap):
+        (self._scope, self._last_index, self._last_frame_start,
+         self._last_frame_end, self._last_content_key, self._last_window_end_s,
+         self._last_eval, self._broken, self._counter, self._pending_level,
+         self._confirmed_level, self._confirmed_at_s,
+         self._last_known) = snap
 
     # ---- 内部：P0.1 同源核验 ----------------------------------------------
     def _extract(self, integration_out, m5_result):
@@ -294,9 +383,12 @@ class LevelTracker:
                            "不一致（非同一实际窗口结果，禁止消费）")
         win = m5.get("window")
         iwin = integration_out.get("window") if integration_out else None
-        if not isinstance(win, dict) or not isinstance(iwin, dict):
-            reasons.append("window_invalid: 窗口快照缺失/非法")
+        if not isinstance(win, dict):
+            reasons.append("window_invalid: M5 窗口快照缺失/非法")
             win = None
+        elif not isinstance(iwin, dict):
+            reasons.append("window_pair_invalid: 集成成对输入窗口快照缺失/"
+                           "非法（无法定位同一实际窗口）")
         elif copy.deepcopy(iwin) != copy.deepcopy(win):
             reasons.append("window_pair_mismatch: M5 与集成输出窗口不一致"
                            "（错配窗口不得消费）")
@@ -315,18 +407,106 @@ class LevelTracker:
             missing = [k for k in _IDENTITY_KEYS if k not in ident]
             if missing:
                 reasons.append(f"identity_incomplete: 缺失绑定项 {missing}")
+        # ---- 限定 B1：实质对账（可信显式配置调用已验收 M5 重算）--------
+        if isinstance(integration_out, dict):
+            reasons.extend(self._reconcile(integration_out, m5))
         info = {"base": base, "adjusted": adjusted,
                 "raw_state": raw_state, "window": win, "ident": ident,
                 "m5": m5}
         return (not reasons), reasons, info
 
+    def _reconcile(self, integration_out, m5):
+        """限定 B1 实质对账：以 M5 留痕重建可信显式配置（机制 2 静态
+        下限与预期有效域门槛），对同一 integrate_window 输出调用已验收
+        M5 aggregate_candidate 重算，并逐字段深比对。任何不一致（含
+        adjusted 被替换为另一范围内合法值、集成资格篡改、实际 gating
+        状态变化等）均结构化拒绝。不重写 M5 聚合算法。"""
+        reasons = []
+        floors = None
+        m2 = m5.get("mechanism2")
+        if isinstance(m2, dict) and m2.get("enabled") is True:
+            snap = m2.get("config_snapshot")
+            lines = snap.get("lines") if isinstance(snap, dict) else None
+            if not isinstance(lines, dict):
+                reasons.append("m5_mechanism2_snapshot_invalid: 机制 2 启"
+                               "用但静态配置快照缺失/非法（无法重建可信"
+                               "配置实质对账）")
+            else:
+                floors = {"config_version": m2.get("config_version"),
+                          "candidate_test_labeled": True,
+                          "floors": {d: {"trigger_normalized_min":
+                                         l.get("trigger_normalized_min"),
+                                         "floor": l.get("floor")}
+                                     for d, l in lines.items()
+                                     if isinstance(l, dict)}}
+        mvd = None
+        fq = m5.get("final_qualification")
+        if isinstance(fq, dict):
+            mvd = fq.get("min_valid_domains")
+        try:
+            recomputed = m5mod.aggregate_candidate(
+                copy.deepcopy(integration_out), mech2_floors=floors,
+                expected_min_valid_domains=mvd)
+        except ValueError as e:
+            return reasons + [f"m5_reconciliation_error: 对账配置非法（{e}）"
+                              "（留痕与配置不一致，结构化拒绝）"]
+
+        def _diff(field, a, b):
+            if copy.deepcopy(a) != copy.deepcopy(b):
+                reasons.append(f"m5_reconciliation_mismatch: {field} 与自同"
+                               f"一 integrate_window 输出重算的已验收 M5 "
+                               f"结果不一致（提供 {a!r} vs 重算 {b!r}，"
+                               "禁止消费篡改/错配结果）")
+        _diff("aggregate_state", m5.get("aggregate_state"),
+              recomputed.get("aggregate_state"))
+        if recomputed.get("aggregate_state") == "aggregated":
+            _diff("csi_base_candidate", m5.get("csi_base_candidate"),
+                  recomputed.get("csi_base_candidate"))
+            _diff("csi_adjusted_candidate", m5.get("csi_adjusted_candidate"),
+                  recomputed.get("csi_adjusted_candidate"))
+        _diff("final_qualification", m5.get("final_qualification"),
+              recomputed.get("final_qualification"))
+        _diff("reference_config", m5.get("reference_config"),
+              recomputed.get("reference_config"))
+        _diff("integration_version", m5.get("integration_version"),
+              recomputed.get("integration_version"))
+        _diff("rules_config_version", m5.get("rules_config_version"),
+              recomputed.get("rules_config_version"))
+        _diff("identity_echo", m5.get("identity_echo"),
+              recomputed.get("identity_echo"))
+        _diff("window", m5.get("window"), recomputed.get("window"))
+        if floors is not None:
+            _diff("mechanism2", m5.get("mechanism2"),
+                  recomputed.get("mechanism2"))
+        return reasons
+
     # ---- 内部：作用域指纹 -------------------------------------------------
     def _scope_of(self, info):
-        """P0.4 作用域指纹：任一项变化即不得继承确认计数。"""
+        """P0.4/限定 B2 作用域指纹：任一项变化即不得继承确认计数。
+
+        机制 2 须含完整静态配置内容（触发线与下限），排除每窗触发结果
+        （triggers/applied_floor 等）。"""
+
+        def _m2_static():
+            m2 = info["m5"].get("mechanism2")
+            if not isinstance(m2, dict) or m2.get("enabled") is not True:
+                return {"enabled": False}
+            snap = m2.get("config_snapshot")
+            if not isinstance(snap, dict) \
+                    or not isinstance(snap.get("lines"), dict):
+                return {"enabled": True,
+                        "config_version": m2.get("config_version"),
+                        "static_lines": None}
+            return {"enabled": True,
+                    "config_version": m2.get("config_version"),
+                    "static_lines": {d: {"trigger_normalized_min":
+                                         l.get("trigger_normalized_min"),
+                                         "floor": l.get("floor")}
+                                     for d, l in snap["lines"].items()
+                                     if isinstance(l, dict)}}
+
         ident = info["ident"]
         m5 = info["m5"]
-        m2 = m5.get("mechanism2") \
-            if isinstance(m5.get("mechanism2"), dict) else {}
         fq = m5.get("final_qualification") or {}
         return {
             "session_id": ident["session_id"],
@@ -335,15 +515,14 @@ class LevelTracker:
             "fps": ident["fps"],
             "roi_version": ident["roi_version"],
             "calibration_version": ident["calibration_version"],
-            "window_config": ident["window_config"],
+            "window_config": copy.deepcopy(ident["window_config"]),
             "reference_config_version": ident["reference_config_version"],
             "reference_config_digest": ident["reference_config_digest"],
-            "input_fingerprints": ident["input_fingerprints"],
+            "input_fingerprints": copy.deepcopy(ident["input_fingerprints"]),
             "integration_version": m5.get("integration_version"),
             "aggregation_rule_version": m5.get("aggregation_rule_version"),
             "rules_config_version": m5.get("rules_config_version"),
-            "mechanism2_enabled": bool(m2.get("enabled")),
-            "mechanism2_config_version": m2.get("config_version"),
+            "mechanism2_static": _m2_static(),
             "expected_min_valid_domains": fq.get("min_valid_domains"),
             "level_config_version": self._cfg["config_version"],
             "level_thresholds": (self._cfg["caution_min"],
@@ -399,89 +578,163 @@ class LevelTracker:
         return (not reasons), reasons, W, S, fps
 
     def _content_key(self, info):
-        """同窗幂等/冲突判定的内容键（分值与参与域证据的规范摘要）。"""
-        parts = [{"domain": p.get("domain"), "score": p.get("score")}
-                 for p in (info["m5"].get("participants") or [])
-                 if isinstance(p, dict)]
-        return _canonical({"adjusted": info["adjusted"],
-                           "participants": parts,
-                           "existing_evidence":
-                               info["m5"].get("existing_evidence")})
+        """限定 B2 同窗幂等/冲突判定的内容键：实质内容（真实门控、
+        base、adjusted、实际参与域快照及原始证据、既有机制 3 证据）。"""
+        return _canonical({
+            "raw_gate_state": info["raw_state"],
+            "base": info["base"],
+            "adjusted": info["adjusted"],
+            "participants": copy.deepcopy(info["m5"].get("participants")),
+            "existing_evidence": info["m5"].get("existing_evidence")})
 
     # ---- 公开入口 ---------------------------------------------------------
+    def consume_integration(self, integration_out, mech2_floors=None,
+                            expected_min_valid_domains=None):
+        """限定 B1 公开实际消费入口（薄包装）：从同一实际 integrate_
+        window 输出调用已验收 M5 aggregate_candidate（调用方显式注入可信
+        机制 2 下限配置与预期有效域门槛），再成对消费。M6 不重写 M5
+        聚合算法。"""
+        agg = m5mod.aggregate_candidate(
+            copy.deepcopy(integration_out), mech2_floors=mech2_floors,
+            expected_min_valid_domains=expected_min_valid_domains)
+        return self.consume(integration_out, agg)
+
     def consume(self, integration_out, m5_result):
         """消费同一实际窗口的 (integrate_window 输出, M5 聚合结果)。
 
-        时序：首窗建立作用域并计 1；重复同窗同内容幂等重放（不重复计数、
-        不刷新确认时间）；同窗冲突/P0.1 核验失败保守打断；旧窗/乱序/
-        作用域变化显式拒绝且不改动状态；跳窗先打断，本窗从 1 重新累计。
+        限定 A2 处理顺序：先核验可识别的作用域与合法时间身份（帧号/
+        索引整数、作用域指纹、水位/乱序定位），显式拒绝外区/旧窗/乱序/
+        不可识别的无效结果（不改变当前状态、不更新可信时间水位）；仅
+        当前位置窗口的内容/配置/对账失败方保守打断。
+        时序（限定 A1）：首窗建立作用域并计 1；水位之内（含同窗）重放
+        一律拒绝（未打断且同窗同内容才幂等重放，不重复计数/刷新确认
+        时间）；同窗冲突保守打断；跳窗先打断，本窗从 1 重新累计；打断
+        不清时间水位与窗口身份，恢复后新合法窗从 1 累计。
         返回深拷贝输出字典（JSON allow_nan=False 可序列化）。
         """
+        snap = self._snapshot()
         ok, reasons, info = self._extract(integration_out, m5_result)
         ident, win = info.get("ident"), info.get("window")
-        if not ok or not isinstance(ident, dict) \
-                or not isinstance(win, dict):
-            # P0.5：无效/M5 不可聚合/结构缺项均打断连续证据
-            at_s = None
-            if isinstance(ident, dict) and isinstance(win, dict) \
-                    and isinstance(win.get("frame_end"), (int, float)) \
-                    and isinstance(ident.get("fps"), (int, float)):
-                at_s = win["frame_end"] / ident["fps"]
-            self._break_locked(at_s)
-            return self._output("interrupted",
-                                ["interrupted: " + r for r in reasons],
-                                at_s)
-        frame_ok, frame_reasons, W, S, fps = self._frame_math(ident, win)
-        end_s = win["frame_end"] / fps if fps else None
-        if not frame_ok:
-            self._break_locked(end_s)
-            return self._output("interrupted",
-                                ["interrupted: " + r
-                                 for r in frame_reasons], end_s)
-        content_key = self._content_key(info)
-        idx, fs, fe = win["index"], win["frame_start"], win["frame_end"]
-
-        # ---- 作用域一致（同版本不同配置内容不得继承确认计数）----------
-        scope = self._scope_of(info)
+        evidence = info.get("m5", {}).get("existing_evidence") \
+            if isinstance(info.get("m5"), dict) else None
+        # ---- A2-1：不可识别身份 → 显式拒绝（不打断、不更新水位）------
+        if not isinstance(ident, dict) or not isinstance(win, dict):
+            return self._output(
+                "rejected",
+                ["unidentifiable_input: 身份/窗口不可识别（" +
+                 "; ".join(reasons) + "），显式拒绝，不改变当前状态、"
+                 "不更新可信时间水位"], None, window=None,
+                debug_evidence=evidence, rollback=snap)
+        window_trace = _window_trace(ident, win)
+        idx, fs, fe = win.get("index"), win.get("frame_start"), \
+            win.get("frame_end")
+        # ---- A2-2：帧号/索引合法性（先验证，再定位/计算时间，C1）------
+        int_ok = all(not isinstance(v, bool) and isinstance(v, int)
+                     and v >= 0 for v in (idx, fs, fe)) and fs <= fe
+        if not int_ok:
+            return self._output(
+                "rejected",
+                ["window_time_identity_invalid: 帧号/索引非法（须为非负整"
+                 "数且起止有序），无法定位合法时间身份，显式拒绝，不改"
+                 "变当前状态"], None, window=window_trace,
+                debug_evidence=evidence, rollback=snap)
+        # ---- A2-3：作用域核验（外区/配置变化 → 拒绝，不改变状态）----
+        try:
+            scope = self._scope_of(info)
+            scope_key = _canonical(scope)
+        except (ValueError, TypeError) as e:
+            return self._output(
+                "rejected",
+                [f"scope_unserializable: 作用域指纹含非法内容（{e}），显"
+                 "式拒绝，不改变当前状态"], None, window=window_trace,
+                debug_evidence=evidence, rollback=snap)
         if self._scope is None:
-            self._scope = scope
-        elif _canonical(self._scope) != _canonical(scope):
+            self._scope = copy.deepcopy(scope)
+        elif _canonical(self._scope) != scope_key:
             return self._output(
                 "rejected",
                 ["scope_mismatch: 作用域指纹变化（session/zone/时间基/"
                  "窗口配置/ROI/标定/参考版本或内容摘要/输入指纹/规则或"
-                 "参数版本/机制 2 配置/预期门槛/等级配置之一变化），不"
-                 "得继承确认计数；请按新作用域实例化新跟踪器"],
-                end_s)
-
-        # ---- 时序判定 ------------------------------------------------
-        gap_break = False
+                 "参数版本/机制 2 静态配置（触发线与下限）/预期门槛/等级"
+                 "配置之一变化），不得继承确认计数；请按新作用域实例化新"
+                 "跟踪器"], None, window=window_trace,
+                debug_evidence=evidence, rollback=snap)
+        # ---- A2-4：水位/乱序定位（旧窗/乱序 → 拒绝，不打断）----------
         if self._last_index is not None:
-            if idx == self._last_index and fs == self._last_frame_start \
-                    and fe == self._last_frame_end:
+            if fe < self._last_frame_end or idx < self._last_index:
+                return self._output(
+                    "rejected",
+                    [f"out_of_order_window: 窗口 index={idx} 早于已消费"
+                     f"窗口 index={self._last_index}（时间水位 "
+                     f"{self._last_window_end_s}s 之内，旧窗口/乱序结果"
+                     "不得覆盖当前状态、不得复活历史窗口或补计数）"],
+                    self._last_window_end_s, window=window_trace,
+                    debug_evidence=evidence, rollback=snap)
+            if fe == self._last_frame_end and not (
+                    idx == self._last_index and fs == self._last_frame_start):
+                return self._output(
+                    "rejected",
+                    [f"watermark_collision: 末帧 {fe} 等于已消费水位但窗"
+                     "口身份不一致，显式拒绝（同一时间边界不得冒认已消费"
+                     "窗口）"],
+                    self._last_window_end_s, window=window_trace,
+                    debug_evidence=evidence, rollback=snap)
+        # ---- A2-5/C1：帧数学（FPS/S≤W/跨度/原点；非法 → 保守打断）----
+        frame_ok, frame_reasons, W, S, fps = self._frame_math(ident, win)
+        if not frame_ok:
+            self._break_locked(None)
+            return self._output(
+                "interrupted",
+                ["interrupted: " + r for r in frame_reasons], None,
+                window=window_trace, debug_evidence=evidence,
+                rollback=snap)
+        end_s = fe / fps
+        # ---- A2-6：内容/对账核验（当前位置无效 → 保守打断）------------
+        if not ok:
+            self._break_locked(end_s)
+            return self._output("interrupted",
+                                ["interrupted: " + r for r in reasons],
+                                end_s, window=window_trace,
+                                debug_evidence=evidence, rollback=snap)
+        try:
+            content_key = self._content_key(info)
+        except (ValueError, TypeError) as e:
+            self._break_locked(end_s)
+            return self._output(
+                "interrupted",
+                [f"interrupted: content_key_invalid: 同窗内容键含非法内容"
+                 f"（{e}），保守打断"], end_s, window=window_trace,
+                debug_evidence=evidence, rollback=snap)
+
+        # ---- A1 时序判定：同窗（幂等/冲突）与连续性 ---------------------
+        gap_break = self._broken
+        if self._last_index is not None:
+            if fe == self._last_frame_end:
+                # 同窗（帧边界与身份一致）
+                if self._broken:
+                    # 打断后重放原窗口：拒绝，不重新计数、不恢复旧证据
+                    return self._output(
+                        "rejected",
+                        ["stale_window_replay: 打断后重放已消费窗口（时间"
+                         "水位之内），不得重新计数或恢复旧证据"],
+                        end_s, window=window_trace,
+                        debug_evidence=evidence, rollback=snap)
                 if content_key == self._last_content_key:
                     # 幂等重放：返回原评估结果，不重复计数/刷新确认时间
                     csi, lvl, deg = self._last_eval or (None, None, False)
                     return self._output("idempotent_replay", [], end_s,
                                         candidate_csi=csi, level=lvl,
                                         degraded=deg,
-                                        evidence=info["m5"]
-                                        .get("existing_evidence"))
+                                        evidence=evidence,
+                                        window=window_trace)
                 # 同窗内容冲突：显式拒绝并保守打断
                 self._break_locked(end_s)
                 return self._output(
                     "interrupted",
                     ["interrupted: window_content_conflict: 同一身份同"
                      "一窗口帧区间但内容不一致，显式拒绝并保守打断"],
-                    end_s)
-            if idx < self._last_index or fs < self._last_frame_start:
-                # 旧窗口/乱序：不覆盖当前状态、不补计数、不打断
-                return self._output(
-                    "rejected",
-                    [f"out_of_order_window: 窗口 index={idx} 早于已消费"
-                     f"窗口 index={self._last_index}（旧窗口/乱序结果不"
-                     "得覆盖当前状态或补计数）"],
-                    end_s)
+                    end_s, window=window_trace, debug_evidence=evidence,
+                    rollback=snap)
             if not (idx == self._last_index + 1
                     and fs == self._last_frame_start + S
                     and fe == self._last_frame_end + S):
@@ -520,19 +773,22 @@ class LevelTracker:
         self._last_frame_start = fs
         self._last_frame_end = fe
         self._last_content_key = content_key
-        self._last_window_end_s = end_s
+        self._last_window_end_s = max(self._last_window_end_s or 0.0, end_s)
+        self._broken = False
         degraded = info["raw_state"] == "partial"
         self._last_eval = (adjusted, level, degraded)
         return self._output("evaluated", [], end_s,
                             candidate_csi=adjusted, level=level,
-                            degraded=degraded,
-                            evidence=info["m5"].get("existing_evidence"),
-                            gap_break=gap_break)
+                            degraded=degraded, evidence=evidence,
+                            gap_break=gap_break, window=window_trace)
 
     def report_event(self, event_type, observed_at_s, note=None):
         """P0.5 显式打断事件（missing/invalid/timeout/critical_missing/
         system_fault/m5_not_aggregated）。观测时刻由受信任调用方显式提供
-        （视频相对秒）；早于已消费窗口末帧的过期事件拒绝倒写状态。"""
+        （视频相对秒）；早于已消费窗口末帧的过期事件拒绝倒写状态。
+
+        限定 A1：打断只清零确认计数与当前评估，时间水位与已消费窗口身
+        份保留（确认计数清零与时间游标清零分离）。"""
         if event_type not in _EVENT_TYPES:
             raise ValueError(f"event_type={event_type!r} 非法（须 ∈ "
                              f"{_EVENT_TYPES}）")
@@ -547,23 +803,26 @@ class LevelTracker:
                 self._last_window_end_s)
         reason = f"event:{event_type}" + (f"（{note}）" if note else "")
         self._break_locked(at_s)
-        self._last_index = None       # 恢复后合法新窗从 1 重新累计
-        self._last_frame_start = None
-        self._last_frame_end = None
-        self._last_content_key = None
-        return self._output("interrupted", ["interrupted: " + reason],
-                            at_s)
+        return self._output("interrupted", ["interrupted: " + reason], at_s)
 
     # ---- 输出 -------------------------------------------------------------
     def _output(self, state, reasons, at_s, candidate_csi=None, level=None,
-                degraded=False, evidence=None, gap_break=False):
+                degraded=False, evidence=None, gap_break=False, window=None,
+                debug_evidence=None, rollback=None):
+        """组装输出（深拷贝隔离）。拒绝响应的当前候选分值、瞬时候选等
+        级与 confirmed_level_candidate 均为 null（限定 A3），跟踪器既有
+        状态经 tracker_state_unchanged 独立标注；拒绝/打断路径保留安全
+        debug_evidence 调试留痕（限定 C3），与可信证据分列。"""
+        rejected = state == "rejected"
         confirmed = self._confirmed_level
         evidence_allowed = state in ("evaluated", "idempotent_replay")
+        debug = copy.deepcopy(debug_evidence) \
+            if debug_evidence is not None else None
         out = {
             "evaluation_state": state,
-            "candidate_csi": candidate_csi,
-            "level_candidate": level,
-            "confirmed_level_candidate": confirmed,
+            "candidate_csi": None if rejected else candidate_csi,
+            "level_candidate": None if rejected else level,
+            "confirmed_level_candidate": None if rejected else confirmed,
             "confirmation": {
                 "state": ("confirmed" if confirmed
                           else ("pending" if self._counter
@@ -574,10 +833,12 @@ class LevelTracker:
                 "confirmed_at_s": self._confirmed_at_s,
             },
             "last_known_level": copy.deepcopy(self._last_known),
-            "degraded": degraded,
+            "degraded": False if rejected else degraded,
             "interrupted": state == "interrupted",
             "gap_break": gap_break,
             "window_end_s": at_s,
+            # 限定 C2：完整窗口留痕（index/frame_start/frame_end/FPS/时间基）
+            "window": copy.deepcopy(window) if window is not None else None,
             "scope_identity": copy.deepcopy(self._scope),
             "config_snapshot": {
                 "level_rule_module_version": LEVEL_RULE_MODULE_VERSION,
@@ -593,16 +854,24 @@ class LevelTracker:
                                         "止未授权启用",
             },
             "rejection_reasons": list(reasons),
+            # 限定 A3：跟踪器未被改变的既有状态独立标注，不冒充被拒绝
+            # 窗口的当前结果
+            "tracker_state_unchanged": rejected,
             # P0.6：既有机制证据只读深拷贝透传（机制 3 独立于等级映射，
             # 不重新计算、不生成新管理提示；全局质量不达标时为空）
             "existing_evidence": copy.deepcopy(evidence)
             if evidence_allowed and evidence is not None else None,
+            # 限定 C3：拒绝/打断路径的安全调试证据（与可信证据分列，
+            # 不得提升为可信同源提示）
+            "debug_evidence": debug
+            if not evidence_allowed and debug is not None else None,
             "evidence_note": ("既有机制证据只读透传（不因等待 N-out-of-N"
                               "丢弃；机制 3 不据候选综合分值生成新管理提"
                               "示）" if evidence_allowed else
                               "全局质量不达标/状态非 evaluated：不产生可"
                               "信提示（#31 C2 拼接矛盾场景仅为拒绝路径"
-                              "调试留痕，不得提升为可信同源提示）"),
+                              "调试留痕，不得提升为可信同源提示；拒绝/打"
+                              "断路径仅保留 debug_evidence 安全调试证据）"),
             "human_review_recommended": confirmed is not None,
             "human_review_note": "候选等级仅供辅助评估，任何已确认候选等"
                                  "级须建议人工确认后方可采信；本轮不输出"
@@ -615,12 +884,49 @@ class LevelTracker:
         try:
             json.dumps(out, allow_nan=False)
         except (ValueError, TypeError) as e:
-            out["evaluation_state"] = "not_evaluable"
-            out["candidate_csi"] = None
-            out["level_candidate"] = None
-            out["confirmed_level_candidate"] = None
-            out["existing_evidence"] = None
-            out["rejection_reasons"] = [
-                f"output_not_serializable: M6 输出含非法内容（{e}），结"
-                "构化拒绝，不转发污染内容"]
+            # 限定 C1：出口守卫形成完整安全输出并回滚本次状态提交，
+            # 不得保留污染结构、不得污染计数器或时间水位
+            if rollback is not None:
+                self._restore(rollback)
+            safe = {
+                "evaluation_state": "not_evaluable",
+                "candidate_csi": None,
+                "level_candidate": None,
+                "confirmed_level_candidate": None,
+                "confirmation": {
+                    "state": "not_evaluable",
+                    "counter": self._counter,
+                    "required": self._cfg["confirm_windows"],
+                    "pending_level": self._pending_level,
+                    "confirmed_at_s": self._confirmed_at_s,
+                },
+                "last_known_level": copy.deepcopy(self._last_known),
+                "degraded": False,
+                "interrupted": False,
+                "gap_break": False,
+                "window_end_s": at_s,
+                "window": None,
+                "scope_identity": None,
+                "config_snapshot": {
+                    "level_rule_module_version": LEVEL_RULE_MODULE_VERSION,
+                    "level_config_version": self._cfg["config_version"],
+                    "candidate_test_labeled": True,
+                },
+                "rejection_reasons": [
+                    f"output_not_serializable: M6 输出含非法内容（{e}），"
+                    "已回滚本次状态提交并形成完整安全输出，不转发污染内"
+                    "容"],
+                "tracker_state_unchanged": True,
+                "existing_evidence": None,
+                "debug_evidence": None,
+                "evidence_note": "输出序列化失败：不产生可信提示证据",
+                "human_review_recommended": False,
+                "human_review_note": "输出安全守卫触发，本轮不输出正式等"
+                                     "级/正式评分/人流管理建议",
+                "candidate_only": True,
+                "formal_scoring_permitted": False,
+                "csi": None,
+                "level": None,
+            }
+            return copy.deepcopy(safe)
         return copy.deepcopy(out)
