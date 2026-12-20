@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -32,6 +33,8 @@ from .validate import (
 
 SERIES_METRICS = ("headcount", "peak_density", "csi", "level", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8")
 MAX_URL = 4096
+MAX_CONCURRENT_REQUESTS = 32
+REQUEST_TIMEOUT_SEC = 30
 STARTED_AT = time.time()
 
 
@@ -86,6 +89,11 @@ class Handler(BaseHTTPRequestHandler):
         if os.environ.get("W2_ACCESS_LOG"):
             super().log_message(fmt, *args)
 
+    def setup(self) -> None:
+        super().setup()
+        # 请求超时：慢/挂死连接不得永久占用并发额度
+        self.connection.settimeout(REQUEST_TIMEOUT_SEC)
+
     def _send_json(self, code: int, body: dict[str, Any]) -> None:
         blob = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -110,8 +118,24 @@ class Handler(BaseHTTPRequestHandler):
         return rec.payload
 
     def do_GET(self) -> None:  # noqa: N802
+        # 有限请求并发：超限等待 5 秒后 503，避免慢客户端拖垮线程
+        sem: threading.BoundedSemaphore = self.server.request_semaphore  # type: ignore[attr-defined]
+        if not sem.acquire(timeout=5):
+            try:
+                self._send_json(503, fault_body("服务繁忙：请求并发超过上限", time.time()))
+            except Exception:
+                pass
+            return
+        try:
+            self._do_GET_inner()
+        finally:
+            sem.release()
+
+    def _do_GET_inner(self) -> None:
         try:
             path = urlparse(self.path).path
+            if "%" in path:
+                raise ApiError(404, "路径不存在")  # 编码路径一律拒绝，杜绝解码逃逸
             if path.startswith("/api/") or path in (
                 "/sessions", "/zones", "/result/latest", "/result/window",
                 "/series", "/quality/latest", "/health",
@@ -121,7 +145,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._route_static(path)
         except ApiError as e:
             self._send_json(e.code, fault_body(e.detail, time.time()))
-        except BrokenPipeError:
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
             pass
         except Exception as e:  # 兜底：不泄漏内部细节
             try:
@@ -145,6 +169,10 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/zones", "/api/zones"):
             sid = require_str(params, "session_id", pattern=r"[A-Za-z0-9_.\-]{1,64}")
             scope = optional_str(params, "scope")
+            if not self.repo.session_known(sid):
+                raise ApiError(404, "未知会话")
+            if scope is not None and not self.repo.scope_known(scope):
+                raise ApiError(404, "未知配置身份（scope）")
             zones = self.repo.zones(sid, scope)
             return self._send_json(200, {
                 "status": "ok",
@@ -153,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
             })
         if path in ("/result/latest", "/api/result/latest"):
             sid, zid, scope = self._triple(params)
+            self._require_target(sid, zid, scope)
             rec = self.repo.latest(sid, zid, scope)
             if rec is None:
                 return self._send_json(200, {
@@ -160,18 +189,20 @@ class Handler(BaseHTTPRequestHandler):
                     "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
                     "detail": "该区域当前作用域无结果窗口",
                 })
-            self._check_snapshot_applicability(params, sid, zid, scope)
+            self._check_snapshot_applicability(params, sid, zid, scope, rec=rec)
             return self._send_json(200, self._window_view(rec))
         if path in ("/result/window", "/api/result/window"):
             sid, zid, scope = self._triple(params)
+            self._require_target(sid, zid, scope)
             index = parse_index(params)
             rec = self.repo.window(sid, zid, scope, index)
-            self._check_snapshot_applicability(params, sid, zid, scope)
+            self._check_snapshot_applicability(params, sid, zid, scope, rec=rec, index=index)
             return self._send_json(200, self._window_view(rec))
         if path in ("/series", "/api/series"):
             return self._series(params)
         if path in ("/quality/latest", "/api/quality/latest"):
             sid, zid, scope = self._triple(params)
+            self._require_target(sid, zid, scope)
             rec = self.repo.latest(sid, zid, scope)
             if rec is None:
                 return self._send_json(200, {
@@ -179,7 +210,7 @@ class Handler(BaseHTTPRequestHandler):
                     "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
                     "detail": "该区域当前作用域无结果窗口",
                 })
-            self._check_snapshot_applicability(params, sid, zid, scope)
+            self._check_snapshot_applicability(params, sid, zid, scope, rec=rec)
             return self._send_json(200, {
                 "status": "ok",
                 "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
@@ -188,20 +219,49 @@ class Handler(BaseHTTPRequestHandler):
             })
         raise ApiError(404, "未知端点")
 
+    def _require_target(self, sid: str, zid: str, scope: str) -> None:
+        """资源存在性合同：未知 session/zone/scope → 404（区别于已知区域
+        无结果的 200/no_data）。"""
+        if not self.repo.session_known(sid):
+            raise ApiError(404, "未知会话")
+        if not self.repo.scope_known(scope):
+            raise ApiError(404, "未知配置身份（scope）")
+        if zid not in self.repo.zones(sid):
+            raise ApiError(404, "未知区域")
+
     def _triple(self, params: dict[str, str]) -> tuple[str, str, str]:
         sid = require_str(params, "session_id", pattern=r"[A-Za-z0-9_.\-]{1,64}")
         zid = require_str(params, "zone_id", pattern=r"[A-Za-z0-9_.\-]{1,64}")
         return sid, zid, self._scope_of(params)
 
     def _check_snapshot_applicability(
-        self, params: dict[str, str], sid: str, zid: str, scope: str
+        self,
+        params: dict[str, str],
+        sid: str,
+        zid: str,
+        scope: str,
+        *,
+        rec: WindowRecord,
+        index: int | None = None,
     ) -> None:
-        """非分页端点 snapshot 可选：提供则核验适用范围。"""
+        """非分页端点 snapshot 可选：核验 token 适用范围与冻结内容一致性。
+
+        - token 必须存在且绑定同一 session/zone/scope（分页身份不属本端点判定）；
+        - latest：冻结视图中该区域的最新窗口内容指纹必须与现行一致；
+        - 指定窗口：必须存在于冻结视图且内容指纹一致（否则 409）。
+        """
         token = optional_str(params, "snapshot")
         if token is None:
             return
-        ident = SeriesIdentity(sid, zid, scope, "_point", None, None)
-        self.snaps.resolve(token, ident)
+        snap = self.snaps.get_applicable(token, sid, zid, scope)
+        if index is None:
+            pt = max(snap.points, key=lambda p: p.index)
+        else:
+            pt = next((p for p in snap.points if p.index == index), None)
+            if pt is None:
+                raise ApiError(409, "指定窗口不在该 snapshot 冻结视图内")
+        if pt.content_hash != rec.content_hash:
+            raise ApiError(409, "结果已在 snapshot 冻结后修订（revision 内容变化）")
 
     def _parse_ts(self, params: dict[str, str], name: str) -> float | None:
         raw = optional_str(params, name)
@@ -217,11 +277,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _series(self, params: dict[str, str]) -> None:
         sid, zid, scope = self._triple(params)
+        self._require_target(sid, zid, scope)
         metric = require_str(params, "metric")
         if metric not in SERIES_METRICS:
             raise ApiError(400, f"metric 必须是 { '/'.join(SERIES_METRICS) } 之一")
         from_ts = self._parse_ts(params, "from")
         to_ts = self._parse_ts(params, "to")
+        if from_ts is not None and to_ts is not None and from_ts > to_ts:
+            raise ApiError(400, "from 不得大于 to")
         offset, limit = parse_offset_limit(params)
         token = optional_str(params, "snapshot")
         identity = SeriesIdentity(sid, zid, scope, metric, from_ts, to_ts)
@@ -240,11 +303,17 @@ class Handler(BaseHTTPRequestHandler):
             ]
             snap = self.snaps.create(identity, frozen)
 
-        pts = [
-            p.point for p in snap.points
-            if (from_ts is None or (p.point.get("start_ts") or -1) >= from_ts)
-            and (to_ts is None or (p.point.get("start_ts") or -1) <= to_ts)
-        ]
+        def _in_range(p: FrozenPoint) -> bool:
+            # start_ts=0 是合法边界值，不得被 `or -1` 排除；
+            # 带筛选时 start_ts 缺失的点不满足条件（保持 null 语义）
+            st = p.point.get("start_ts")
+            if from_ts is not None and (st is None or st < from_ts):
+                return False
+            if to_ts is not None and (st is None or st > to_ts):
+                return False
+            return True
+
+        pts = [p.point for p in snap.points if _in_range(p)]
         page = pts[offset:offset + limit]
         self._send_json(200, {
             "status": "ok",
@@ -273,9 +342,12 @@ class Handler(BaseHTTPRequestHandler):
         if full != root_real and not full.startswith(root_real + os.sep):
             raise ApiError(404, "路径不存在")
         if not os.path.isfile(full):
-            # SPA 回退：仅对无后缀路径回退 index.html
+            # SPA 回退：仅对无后缀路径回退 index.html；回退后重新校验真实路径
             if "." not in os.path.basename(rel):
                 full = os.path.join(root_real, "index.html")
+                full_real = os.path.realpath(full)
+                if full_real != root_real and not full_real.startswith(root_real + os.sep):
+                    raise ApiError(404, "资源不存在")
                 if not os.path.isfile(full):
                     raise ApiError(404, "资源不存在")
             else:
@@ -313,6 +385,7 @@ def build_server(
     httpd.repo = repo  # type: ignore[attr-defined]
     httpd.snaps = SnapshotManager(ttl_sec=snapshot_ttl)  # type: ignore[attr-defined]
     httpd.dist_root = os.path.abspath(dist_dir) if dist_dir else None  # type: ignore[attr-defined]
+    httpd.request_semaphore = threading.BoundedSemaphore(MAX_CONCURRENT_REQUESTS)  # type: ignore[attr-defined]
     return httpd
 
 

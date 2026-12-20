@@ -1,8 +1,10 @@
 数据集: 2885 个窗口文件, 14.4 MB（720 窗口 x 4 区域 + revision 归档文件）
-生成耗时: 7.19 s
-服务构建+全量扫描(reload): 3515 ms
-health 查询: 23.7 ms
-/series 全量720点首次(含快照冻结): 7.3 ms, 响应 17 KB
-/result/latest 查询: 16.0 ms
-进程工作集: 扫描前 36 MB → 查询后 86 MB（含解释器与全量内存索引）
+生成耗时: 5.4 s
+服务构建+全量扫描(reload): 1173 ms（2880 窗口；身份核验优化后。逐文件 realpath 版本为 12.8 s，已改为 root 级校验 + 文件级符号链接拒绝）
+health 查询: 8.1 ms
+/series 全量720点首次(含快照冻结): 44.1 ms
+/result/latest 查询: p50 6.9 ms, max 16.2 ms
+索引内存分配峰值(tracemalloc): 54.7 MB
+进程工作集: 扫描+查询后 86 MB（按监听端口定位真实服务进程）
 参考: 设计目标服务常驻 <100MB；本机 Windows 开发机测量，非 RK3588 实测
+测量方法: python -m server.app 独立进程 + urllib 计时；netstat 定位 PID 后经 PowerShell 读工作集

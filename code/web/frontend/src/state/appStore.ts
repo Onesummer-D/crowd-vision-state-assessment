@@ -16,6 +16,8 @@ interface AppState {
   sessions: SessionMeta[]
   currentSessionId: string | null
   currentZoneId: string | null
+  /** 当前配置身份（scope）；null = 尚未解析 */
+  currentScopeId: string | null
   loading: boolean
   error: string | null
   demo: DemoContext
@@ -29,6 +31,7 @@ const state = reactive<AppState>({
   sessions: [],
   currentSessionId: null,
   currentZoneId: null,
+  currentScopeId: null,
   loading: false,
   error: null,
   demo: {
@@ -49,6 +52,7 @@ async function init(): Promise<void> {
   try {
     state.sessions = await provider.listSessions()
     state.currentSessionId = state.sessions[0]?.sessionId ?? null
+    if (state.currentSessionId) await resolveScope(state.currentSessionId)
     if (provider.kind === 'http') {
       state.demo.serviceStatus = 'connected'
       state.demo.serviceStatusLabel = '本地只读服务已连接（v0.3，synthetic/debug）'
@@ -69,6 +73,30 @@ async function selectSession(sessionId: string): Promise<void> {
   if (state.currentSessionId === sessionId) return
   state.currentSessionId = sessionId
   state.currentZoneId = null
+  state.currentScopeId = null
+  epoch += 1
+  await resolveScope(sessionId)
+}
+
+/** 解析并固定会话的默认配置身份（失败保留 null，页面照常展示错误） */
+async function resolveScope(sessionId: string): Promise<void> {
+  try {
+    const scopes = await provider.listScopes(sessionId)
+    state.currentScopeId = scopes[0] ?? null
+  } catch {
+    state.currentScopeId = null
+  }
+}
+
+/** 显式切换配置身份：请求代次随之失效，由各页面的守卫自行丢弃迟到响应 */
+async function selectScope(scopeId: string): Promise<void> {
+  const sid = state.currentSessionId
+  if (!sid) throw new Error('尚未选择会话，无法切换配置身份')
+  await provider.selectScope(sid, scopeId)
+  if (state.currentScopeId === scopeId) return
+  state.currentScopeId = scopeId
+  state.currentZoneId = null
+  epoch += 1
 }
 
 function selectZone(zoneId: string | null): void {
@@ -81,21 +109,28 @@ function selectZone(zoneId: string | null): void {
  *
  * 每个独立数据流（页面/侦听器）必须持有自己的守卫实例，
  * 禁止跨流共享代次（否则并发侦听相互误杀）。
+ * 会话/配置身份切换会推进全局 epoch，使所有在途请求失效。
  */
 export interface RequestGuard {
   begin(): number
   isStale(gen: number): boolean
 }
 
+/** 全局失效 epoch：选择会话/区域/配置身份时推进 */
+let epoch = 0
+
 export function createRequestGuard(): RequestGuard {
   let gen = 0
+  let genEpoch = 0
   return {
     begin() {
       gen += 1
+      genEpoch = epoch
       return gen
     },
     isStale(g: number) {
-      return g !== gen
+      // 代次不符，或该代次启动后全局 epoch 已推进（会话/区域/配置身份切换）
+      return g !== gen || genEpoch !== epoch
     },
   }
 }
@@ -117,6 +152,7 @@ export const appStore = {
   init,
   selectSession,
   selectZone,
+  selectScope,
   createRequestGuard,
   freshnessOf,
 }

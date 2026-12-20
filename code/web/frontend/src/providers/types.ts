@@ -28,4 +28,8 @@ export interface DataProvider {
    */
   qualityReport(sessionId: string, zoneId?: string): Promise<QualityReport>
   devices(): Promise<DeviceInfo[]>
+  /** 会话的可用配置身份列表（W2 HTTP：来自 /sessions） */
+  listScopes(sessionId: string): Promise<string[]>
+  /** 显式选择配置身份；未知身份必须抛错 */
+  selectScope(sessionId: string, scopeId: string): Promise<void>
 }

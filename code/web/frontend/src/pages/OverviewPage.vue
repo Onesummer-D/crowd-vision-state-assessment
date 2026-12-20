@@ -21,6 +21,8 @@ const trendGuard = appStore.createRequestGuard()
 const snapshots = ref<ZoneWindowSnapshot[]>([])
 const zoneIds = ref<string[]>([]) // 请求返回的合法区域清单（身份校验依据）
 const quality = ref<{ issues: { zoneId: string; severity: string; code: string; message: string }[] } | null>(null)
+/** 已知合法区域但服务显式拒绝（如序列冲突）：fault 卡 + 汇总置空 */
+const unavailableZones = ref<{ zoneId: string; reason: string }[]>([])
 /** 质量报告身份核验失败：局部提示，不写入质量摘要 */
 const qualityIdentityError = ref<string | null>(null)
 const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
@@ -31,6 +33,7 @@ async function load() {
   const gen = guard.begin()
   snapshots.value = []
   zoneIds.value = []
+  unavailableZones.value = []
   quality.value = null
   qualityIdentityError.value = null
   loadError.value = null
@@ -42,10 +45,21 @@ async function load() {
   }
   try {
     const zones = await appStore.provider.listZones(sid)
-    const snaps = await Promise.all(zones.map((z) => appStore.provider.latestSnapshot(sid, z)))
+    // 逐区域容错：单区域服务显式拒绝（如 latest 序列冲突 500）不得摧毁整页；
+    // 失败区域记入不可用清单，汇总 KPI 由聚合层保守置空
+    const settled = await Promise.all(zones.map((z) =>
+      appStore.provider.latestSnapshot(sid, z).then(
+        (snap) => ({ ok: true as const, snap }),
+        (e) => ({ ok: false as const, zoneId: z, reason: e instanceof Error ? e.message : String(e) }),
+      ),
+    ))
     if (guard.isStale(gen)) return // 丢弃迟到响应
     zoneIds.value = zones
-    snapshots.value = snaps
+    snapshots.value = settled.filter((r) => r.ok).map((r) => (r as { ok: true; snap: ZoneWindowSnapshot }).snap)
+    unavailableZones.value = settled.filter((r) => !r.ok).map((r) => ({
+      zoneId: (r as { ok: false; zoneId: string }).zoneId,
+      reason: (r as { ok: false; reason: string }).reason,
+    }))
     // 先暂存异步质量结果，核验请求代次与身份后再写入页面状态（防迟到覆盖）
     const q = await appStore.provider.qualityReport(sid)
     if (guard.isStale(gen)) return
@@ -60,17 +74,18 @@ async function load() {
     if (guard.isStale(gen)) return
     snapshots.value = [] // 失败不残留
     zoneIds.value = []
+    unavailableZones.value = []
     loadError.value = e instanceof Error ? e.message : String(e)
     loadState.value = 'error'
   }
 }
 
-watch(() => state.currentSessionId, load, { immediate: true })
+watch(() => [state.currentSessionId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
 const model = computed(() =>
   state.currentSessionId && snapshots.value.length > 0
     ? // 逐请求绑定：zoneIds 既是合法清单也是按位置的请求清单（请求 A 必须返回 A）
-      buildOverview(state.currentSessionId, snapshots.value, zoneIds.value, zoneIds.value)
+      buildOverview(state.currentSessionId, snapshots.value, zoneIds.value, zoneIds.value, unavailableZones.value)
     : null,
 )
 

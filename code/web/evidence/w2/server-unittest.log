@@ -1,32 +1,5 @@
-test_conflict_returns_500 (test_server.ServerCase.test_conflict_returns_500) ... ok
-test_conflict_same_revision (test_server.ServerCase.test_conflict_same_revision) ... ok
-test_corrupted_file_isolated (test_server.ServerCase.test_corrupted_file_isolated) ... ok
-test_degraded_shown_without_scoring_eligibility (test_server.ServerCase.test_degraded_shown_without_scoring_eligibility) ... ok
-test_fault_window (test_server.ServerCase.test_fault_window) ... ok
-test_health (test_server.ServerCase.test_health) ... ok
-test_historical_detail_unknown_not_empty (test_server.ServerCase.test_historical_detail_unknown_not_empty) ... ok
-test_historical_qualification_replayed (test_server.ServerCase.test_historical_qualification_replayed) ... ok
-test_latest_ok_window_contract (test_server.ServerCase.test_latest_ok_window_contract) ... ok
-test_latest_skips_conflicted_window (test_server.ServerCase.test_latest_skips_conflicted_window) ... ok
-test_low_revision_superseded (test_server.ServerCase.test_low_revision_superseded) ... ok
-test_missing_params_400 (test_server.ServerCase.test_missing_params_400) ... ok
-test_no_data_not_zero_filled (test_server.ServerCase.test_no_data_not_zero_filled) ... ok
-test_no_dir_listing (test_server.ServerCase.test_no_dir_listing) ... ok
-test_non_finite_rejected (test_server.ServerCase.test_non_finite_rejected) ... ok
-test_not_evaluable_calibration_invalid (test_server.ServerCase.test_not_evaluable_calibration_invalid) ... ok
-test_path_traversal_blocked (test_server.ServerCase.test_path_traversal_blocked) ... ok
-test_quality_latest_identity (test_server.ServerCase.test_quality_latest_identity) ... ok
-test_real_zero_vs_null (test_server.ServerCase.test_real_zero_vs_null) ... ok
-test_revision_update_returns_latest (test_server.ServerCase.test_revision_update_returns_latest) ... ok
-test_scope_isolation_same_index (test_server.ServerCase.test_scope_isolation_same_index) ... ok
-test_series_snapshot_expiry (test_server.ServerCase.test_series_snapshot_expiry) ... ok
-test_series_snapshot_freezes_view (test_server.ServerCase.test_series_snapshot_freezes_view) ... ok
-test_series_snapshot_identity_mismatch (test_server.ServerCase.test_series_snapshot_identity_mismatch) ... ok
-test_sessions_expose_scopes (test_server.ServerCase.test_sessions_expose_scopes) ... ok
-test_unknown_window_404 (test_server.ServerCase.test_unknown_window_404) ... ok
-test_zones_discovery_by_scope (test_server.ServerCase.test_zones_discovery_by_scope) ... ok
-
+......................................s....
 ----------------------------------------------------------------------
-Ran 27 tests in 1.211s
+Ran 43 tests in 2.907s
 
-OK
+OK (skipped=1)

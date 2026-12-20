@@ -40,16 +40,30 @@ const ELIGIBILITY_BY_STATE: Record<string, DomainEligibility> = {
   degraded: 'degraded',
   missing: 'missing',
   config_not_ready: 'config_not_ready',
+  pending_config: 'pending_config',
   diagnostic_only: 'diagnostic_only',
   not_applicable: 'not_applicable',
 }
 
-function firstNumeric(raw: unknown): number | null {
-  if (!raw || typeof raw !== 'object') return null
-  for (const v of Object.values(raw as Record<string, unknown>)) {
-    if (typeof v === 'number' && Number.isFinite(v)) return v
+/**
+ * 各域原始展示值的显式取数字段（rawValue 口径与 W1 fixture 一致）：
+ * 禁止“取第一个数值”的猜测式映射，未列出的域（如 D3 走成分结构）为 null。
+ */
+const RAW_VALUE_KEY: Record<string, string> = {
+  D1: 'peak_per_m2',
+  D4: 'person_median_mps',
+  D6: 'reverse_ratio',
+  D7: 'median_lower_bound_s',
+  D8: 'slope_per_min',
+}
+
+function eligibilityOf(state: string | undefined, dim: string): DomainEligibility {
+  const key = state ?? ''
+  const mapped = ELIGIBILITY_BY_STATE[key]
+  if (!mapped) {
+    throw new Error(`未知域资格状态：${key || '(缺失)'}（dim=${dim}），拒绝默认 not_applicable`)
   }
-  return null
+  return mapped
 }
 
 interface MetricPayload {
@@ -79,11 +93,16 @@ function mapMetric(m: MetricPayload): DomainRecord | null {
   const dim = m.dim
   if (!dim) return null
   const raw = m.raw ?? null
+  const key = RAW_VALUE_KEY[dim]
+  const rawValue =
+    key && raw && typeof raw[key] === 'number' && Number.isFinite(raw[key] as number)
+      ? (raw[key] as number)
+      : null
   const rec: DomainRecord = {
     dimId: dim,
     label: m.name ?? dim,
-    eligibility: ELIGIBILITY_BY_STATE[m.state ?? ''] ?? 'not_applicable',
-    rawValue: firstNumeric(raw),
+    eligibility: eligibilityOf(m.state, dim),
+    rawValue,
     rawUnit: (raw?.unit as string | undefined) ?? null,
     inmv: typeof m.inmv === 'number' && Number.isFinite(m.inmv) ? m.inmv : null,
   }
@@ -181,15 +200,52 @@ export function mapWindow(
     scoredDims: detailMissing ? [] : (sets.V_score === null ? [] : strs(sets.V_score)),
     criticalDims: strs(sets.critical),
     historicalReplay: detailMissing || undefined,
-    humanReview: (() => {
-      const hr = p.human_review as { recommended?: boolean; note?: string } | null
-      if (!hr || hr.recommended !== true) return null
-      return { reason: hr.note ?? '人工核查提示（已核验证据）', evidenceChecked: true }
-    })(),
+    ...mapTripleDim(p),
+    ...mapHumanReview(p),
     csi: null,
     level: null,
     formalScoringPermitted: false,
   }
+}
+
+/** 数据来源 / 运行方式 / 算法用途三独立维度（载荷顶层字段）；语义非法时抛错，不静默猜测 */
+function mapTripleDim(p: Record<string, unknown>): Pick<ZoneWindowSnapshot, 'origin' | 'runMode' | 'purpose'> {
+  const origin = p.data_origin
+  if (origin !== 'synthetic' && origin !== 'authorized') {
+    throw new Error(`非法数据来源身份：${String(origin)}（仅允许 synthetic/authorized）`)
+  }
+  const runMode = p.run_mode
+  if (runMode !== 'replay' && runMode !== 'live') {
+    throw new Error(`非法运行方式身份：${String(runMode)}（仅允许 replay/live）`)
+  }
+  const purpose = p.purpose
+  if (purpose !== 'debug' && purpose !== 'candidate') {
+    throw new Error(`非法算法用途身份：${String(purpose)}（仅允许 debug/candidate）`)
+  }
+  return { origin, runMode, purpose }
+}
+
+/**
+ * 人工核查：必须 evidence_checked=true 且 recommended=true 才展示；
+ * 否则抑制展示并说明原因，绝不因候选分数自行产生提示。
+ */
+function mapHumanReview(
+  p: Record<string, unknown>,
+): Pick<ZoneWindowSnapshot, 'humanReview' | 'humanReviewSuppressed'> {
+  const hr = p.human_review as
+    | { recommended?: boolean; evidence_checked?: boolean; note?: string }
+    | null
+  if (!hr) return { humanReview: null }
+  if (hr.recommended === true && hr.evidence_checked === true) {
+    return {
+      humanReview: { reason: hr.note ?? '人工核查提示（已核验证据）', evidenceChecked: true },
+    }
+  }
+  const why =
+    hr.recommended === true && hr.evidence_checked !== true
+      ? '人工核查提示未核验证据（evidence_checked=false），按纪律抑制展示'
+      : '服务端未推荐人工核查'
+  return { humanReview: null, humanReviewSuppressed: why }
 }
 
 /** series 点 → HistoryPoint（headcount=null 保持断点语义） */

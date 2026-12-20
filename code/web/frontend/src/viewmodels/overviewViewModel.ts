@@ -152,20 +152,44 @@ export function verifyIdentity(
   }
 }
 
+/** 已知合法区域但结果不可用（如服务端显式拒绝：序列冲突/服务错误） */
+export interface UnavailableZone {
+  zoneId: string
+  reason: string
+}
+
 export function buildOverview(
   sessionId: string,
   snapshots: ZoneWindowSnapshot[],
   legalZones?: string[],
   requestZones?: string[],
+  unavailableZones: UnavailableZone[] = [],
 ): OverviewModel {
   // 数据身份校验：fail-closed，异常时汇总置空，防止污染（含互换/输入顺序交换反例）
   const verdict = verifyIdentity(sessionId, snapshots, legalZones, requestZones)
   snapshots = verdict.legal
-  const zoneCards = snapshots.map(buildZoneCard)
+  // 结果不可用区域：以 fault 卡展示实际原因（如 latest 序列冲突显式 500），
+  // 且阻断同窗汇总（该区域的当前真实状态未知，禁止用其余区域冒充完整口径）
+  const unavailableCards = unavailableZones.map((u) =>
+    buildZoneCard({
+      sessionId, zoneId: u.zoneId, windowId: '—',
+      status: 'fault', statusReason: u.reason,
+      windowStart: '—', windowEnd: '—', generatedAt: '—', lastObservedAt: null,
+      counts: { headcount: null, areaM2: null, framesValid: null, framesTotal: null },
+      peakDensity: null, frameCoverage: null,
+      domains: [], applicableDims: [], validDims: [], scoredDims: [], criticalDims: [],
+      humanReview: null, csi: null, level: null, formalScoringPermitted: false,
+    }),
+  )
+  const zoneCards = [...snapshots.map(buildZoneCard), ...unavailableCards]
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
-  const uncovered = snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId)
-  // 保守聚合合同：存在身份异常时强制置空，即使剩余数据窗口同步
-  const synced = !verdict.anomaly && sameSyncWindow(sessionId, snapshots)
+  const uncovered = [
+    ...snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId),
+    ...unavailableZones.map((u) => u.zoneId),
+  ]
+  // 保守聚合合同：存在身份异常或区域结果不可用时强制置空
+  const synced =
+    unavailableZones.length === 0 && !verdict.anomaly && sameSyncWindow(sessionId, snapshots)
   const windowId = synced ? snapshots[0].windowId : null
 
   // 同窗汇总 KPI：仅在同步窗口且身份核验通过时计算；异常/混窗一律置空
@@ -188,8 +212,12 @@ export function buildOverview(
     : null
   const coverageZones = coverages.length
 
+  const unavailableNote =
+    unavailableZones.length > 0
+      ? `区域结果不可用（服务显式拒绝）：${unavailableZones.map((u) => `${u.zoneId}（${u.reason}）`).join('、')}。同窗汇总 KPI 已置空`
+      : null
   const base = `会话 ${sessionId}${windowId ? ` · 窗口 ${windowId}（${snapshots[0].windowStart.slice(11, 19)}–${snapshots[0].windowEnd.slice(11, 19)}）` : ' · 各区域窗口不同步'}`
-  const total = snapshots.length
+  const total = snapshots.length + unavailableZones.length
   return {
     sessionId,
     windowId,
@@ -221,7 +249,7 @@ export function buildOverview(
       observed.length > 1
         ? '各区域人数独立统计，未做跨区域去重核验；人数之和仅表示区域人次合计，非独立人员总数。'
         : null,
-    identityNote: verdict.note,
-    identityAnomaly: verdict.anomaly,
+    identityNote: [verdict.note, unavailableNote].filter(Boolean).join('；') || null,
+    identityAnomaly: verdict.anomaly || unavailableZones.length > 0,
   }
 }

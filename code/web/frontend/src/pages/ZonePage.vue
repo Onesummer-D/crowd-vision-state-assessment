@@ -136,13 +136,20 @@ async function load() {
 watch(() => [route.query.session, route.query.zone, route.query.window] as const, applyRouteIntent, {
   immediate: true,
 })
-watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+watch(() => [state.currentSessionId, state.currentZoneId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
-/** 冷启动深链接：会话初始化完成（loading 结束且会话列表就绪）后补消费一次性路由意图（幂等） */
+/** 冷启动深链接：会话初始化完成（loading 结束且会话列表就绪）后补消费一次性路由意图。
+ * 仅消费一次：旧存活组件不得在后续 loading 波动时重放历史路由意图，
+ * 把用户已切换的会话/区域强行拉回（store 是唯一权威）。 */
+let coldStartIntentConsumed = false
 watch(
   () => state.loading,
   (loading) => {
-    if (!loading && state.sessions.length > 0) applyRouteIntent()
+    if (coldStartIntentConsumed) return
+    if (!loading && state.sessions.length > 0) {
+      coldStartIntentConsumed = true
+      applyRouteIntent()
+    }
   },
 )
 

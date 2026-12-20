@@ -74,13 +74,26 @@ python -m server.app --data fixtures/server-data --dist frontend/dist --port 800
 ### 测试
 
 ```bash
-# 服务端集成测试（实际启动 HTTP 服务，27 项，stdlib unittest）
+# 服务端集成测试（实际启动 HTTP 服务，43 项含身份/冲突/快照/预算反例，stdlib unittest）
 python -m unittest discover -s code/web/tests/server -v
 # 前端（Vitest 默认 fixture 模式，HTTP 用例 mock fetch）
 cd code/web/frontend && npm test
 # HTTP 联调浏览器验收（自起 Python 服务 + puppeteer-core 驱动本机 Edge）
 node scripts/browser-test-http.mjs
 ```
+
+## W2 首轮复审集中整改记录（2026-12-20）
+
+整改裁定 ADJUST WITH PARTIAL ACCEPTANCE 的对照与验证结果：
+
+| 组别 | 整改要点 | 验证 |
+| --- | --- | --- |
+| P0.1 仓储与合成数据合同 | 配置身份（scope）由 `identity.compute_scope_id` 唯一入口规范化并逐文件重算核验；同 scope 异配置/未登记 scope/错绑会话隔离；合成数据统计口径修正（headcount=末帧在框、peak_density=峰值人数/面积、D1 raw 与 counts 严格一致、INMV 正向 clip）；资格语义与接口文档示例对齐（corridor 候选满足 / open 三域候选不足 / 真实零值 / degraded） | 服务端新增 15 项反例测试 |
+| P0.2 HTTP 与资源边界 | 请求并发信号量（超限 503）；未知 session/zone/scope 404 区别于已知区域 200 no_data；latest 序列冲突显式 500 禁止回退冒充最新；快照按实际字节预算（超限 413）+ 适用范围核验（修订后 409）；`_in_range` 修复 start_ts=0 边界 | 服务端测试 + 浏览器验收 |
+| P0.3 provider 与前端映射 | ServiceError（非 2xx）与 200 业务 fault 分类；series 首响应必须带 token、续页 token 变更/缺 token/offset 回声/降序/重复 index/total 不一致即拒；409 有界重查一次（清累计重取首屏）；scope 选择入口（listScopes/selectScope + 顶栏下拉，切换后全局请求代次失效）；rawValue 按域显式映射（D1 peak_per_m2 等，删 firstNumeric）；未知资格状态抛错；人工核查必须 evidence_checked=true 且 recommended=true；三维度（data_origin/run_mode/purpose）映射并校验；质量报告按 /quality/latest 逐区域消费当前质量 + series 窗口状态统计分离；单区域服务显式拒绝（冲突 500）逐区域容错为 fault 卡 + 汇总置空 | Vitest 111→117（新增 6 组正反例） |
+
+工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 117/117；服务端 unittest 43/43（1 项符号链接用例 Windows 环境 skip）；HTTP 浏览器验收 24/24（新增四态冲突卡、scope 切换重载、600 窗口历史分页、375/390/桌面无横向溢出、断连无回退）；W1 浏览器回归 29/29；断网零外部请求。
+资源复测（720 窗 × 4 区，本机 Windows 开发机，非 RK3588 实测）：reload 1173 ms（身份核验优化后；逐文件 realpath 版本 12.8 s 已修正）、/series 首查 44.1 ms、latest p50 6.9 ms、工作集 86 MB（详见 evidence/w2/resource-measurement.log）。
 
 ## 字段映射与 PENDING 清单（W2）
 

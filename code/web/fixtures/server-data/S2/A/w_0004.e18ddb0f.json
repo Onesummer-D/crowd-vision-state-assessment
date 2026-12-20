@@ -45,7 +45,9 @@
   "area_m2": null,
   "frames_valid": null,
   "frames_total": null,
-  "peak_density": null
+  "peak_density": null,
+  "peak_headcount": null,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "raw_gate_state": "unavailable",
  "final_qualification": "not_evaluable",
@@ -68,6 +70,11 @@
    "D3",
    "D6"
   ]
+ },
+ "coverage": {
+  "valid_over_applicable": "4/7",
+  "scoring_over_valid": "4/4",
+  "min_valid_domains": 4
  },
  "quality": {
   "usable": false,

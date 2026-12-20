@@ -41,11 +41,13 @@
  },
  "device_fault": null,
  "counts": {
-  "headcount": 6,
+  "headcount": 180,
   "area_m2": 120.0,
   "frames_valid": 291,
   "frames_total": 300,
-  "peak_density": 0.05
+  "peak_density": 2.1,
+  "peak_headcount": 252,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "detail_missing": true,
  "metrics": [],

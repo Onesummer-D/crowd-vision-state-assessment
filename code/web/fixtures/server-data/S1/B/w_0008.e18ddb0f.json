@@ -45,7 +45,9 @@
   "area_m2": 120.0,
   "frames_valid": 291,
   "frames_total": 300,
-  "peak_density": 0.0917
+  "peak_density": 0.1417,
+  "peak_headcount": 17,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "metrics": [
   {
@@ -53,11 +55,11 @@
    "name": "peak_density",
    "source": "dets",
    "raw": {
-    "peak_per_m2": 1.85,
-    "mean_per_m2": 1.42,
+    "peak_per_m2": 0.1417,
+    "mean_per_m2": 0.1165,
     "unit": "person/m2"
    },
-   "inmv": 91.666667,
+   "inmv": 0.0,
    "direction": "forward",
    "state": "valid",
    "local_eligible": true,
@@ -224,7 +226,7 @@
   "min_valid_domains": 4
  },
  "raw_gate_state": "partial",
- "final_qualification": "candidate_met",
+ "final_qualification": "candidate_not_met",
  "quality": {
   "usable": true,
   "valid_frame_coverage": 0.97,

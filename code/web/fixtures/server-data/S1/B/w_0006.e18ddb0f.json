@@ -41,11 +41,13 @@
  },
  "device_fault": null,
  "counts": {
-  "headcount": 6,
+  "headcount": 9,
   "area_m2": 120.0,
   "frames_valid": 291,
   "frames_total": 300,
-  "peak_density": 0.05
+  "peak_density": 0.1083,
+  "peak_headcount": 13,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "detail_missing": true,
  "metrics": [],
@@ -72,7 +74,7 @@
   "min_valid_domains": 4
  },
  "raw_gate_state": "partial",
- "final_qualification": "candidate_met",
+ "final_qualification": "candidate_not_met",
  "quality": {
   "usable": true,
   "valid_frame_coverage": 0.97,

@@ -120,6 +120,14 @@ export interface ZoneWindowSnapshot extends TripleId {
   historicalReplay?: boolean
   /** 人工核查：仅 evidenceChecked=true 才允许展示；独立于 level */
   humanReview: { reason: string; evidenceChecked: boolean } | null
+  /** 人工核查被抑制时的说明（如 evidence_checked=false），展示层据此提示 */
+  humanReviewSuppressed?: string | null
+  /** 数据来源（synthetic/authorized），HTTP 载荷映射；fixture 演示数据可不填 */
+  origin?: DataOrigin
+  /** 运行方式（replay/live），HTTP 载荷映射；fixture 演示数据可不填 */
+  runMode?: RunMode
+  /** 算法用途及许可（debug/candidate），HTTP 载荷映射；fixture 演示数据可不填 */
+  purpose?: AlgoPurpose
   csi: null
   level: null
   formalScoringPermitted: false

@@ -92,7 +92,7 @@ async function load() {
 }
 
 /** 单一入口：[会话, 区域] 任一变化（含初始化）只触发一次 load */
-watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+watch(() => [state.currentSessionId, state.currentZoneId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
 /** 路由离开：使未完成的旧请求失效 */
 onBeforeUnmount(() => {

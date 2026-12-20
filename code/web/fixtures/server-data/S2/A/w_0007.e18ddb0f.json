@@ -41,11 +41,13 @@
  },
  "device_fault": null,
  "counts": {
-  "headcount": 10,
+  "headcount": 180,
   "area_m2": 120.0,
   "frames_valid": 291,
   "frames_total": 300,
-  "peak_density": 0.0833
+  "peak_density": 2.1,
+  "peak_headcount": 252,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "metrics": [
   {
@@ -54,10 +56,10 @@
    "source": "dets",
    "raw": {
     "peak_per_m2": 2.1,
-    "mean_per_m2": 1.42,
+    "mean_per_m2": 1.7988,
     "unit": "person/m2"
    },
-   "inmv": 91.666667,
+   "inmv": 100.0,
    "direction": "forward",
    "state": "valid",
    "local_eligible": true,
@@ -65,7 +67,7 @@
    "normalization": {
     "L": 0.2,
     "U": 2.0,
-    "saturated": false,
+    "saturated": true,
     "basis": "candidate_P10_P90"
    }
   },

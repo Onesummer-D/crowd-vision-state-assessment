@@ -28,6 +28,17 @@ import {
 
 const PAGE_SIZE = 500
 
+/** 非 2xx 服务错误（连接/HTTP 层）：调用方可据此与业务故障区分 */
+export class ServiceError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message)
+    this.name = 'ServiceError'
+  }
+}
+
 interface SessionPayload {
   session_id?: string
   label?: string
@@ -59,24 +70,56 @@ export class HttpProvider implements DataProvider {
     throw new Error(`会话 ${sessionId} 无可用配置身份（scope）`)
   }
 
+  /** 会话的可用配置身份列表（供顶栏切换） */
+  async listScopes(sessionId: string): Promise<string[]> {
+    if (this.scopesBySession.size === 0) await this.listSessions()
+    const scopes = this.scopesBySession.get(sessionId) ?? []
+    if (scopes.length === 0) throw new Error(`会话 ${sessionId} 无可用配置身份（scope）`)
+    return [...scopes]
+  }
+
+  /** 显式选择配置身份：仅允许该会话已登记的身份，否则抛错 */
+  async selectScope(sessionId: string, scopeId: string): Promise<void> {
+    const scopes = await this.listScopes(sessionId)
+    if (!scopes.includes(scopeId)) {
+      throw new Error(
+        `配置身份 ${scopeId} 不属于会话 ${sessionId}（可用：${scopes.join(' / ')}）`,
+      )
+    }
+    this.scopeSticky = scopeId
+  }
+
   private async getJson(path: string): Promise<Record<string, unknown>> {
     let resp: Response
     try {
       resp = await this.fetchImpl(`${this.baseUrl}${path}`, { method: 'GET' })
     } catch (e) {
-      throw new Error(`本地服务连接失败：${e instanceof Error ? e.message : String(e)}`)
+      throw new ServiceError(
+        `本地服务连接失败：${e instanceof Error ? e.message : String(e)}`, 0,
+      )
     }
     let body: Record<string, unknown>
     try {
       body = (await resp.json()) as Record<string, unknown>
     } catch {
-      throw new Error(`本地服务返回非 JSON（HTTP ${resp.status}）`)
+      throw new ServiceError(`本地服务返回非 JSON（HTTP ${resp.status}）`, resp.status)
     }
-    if (!resp.ok || body.status === 'fault') {
+    if (!resp.ok) {
       const detail = typeof body.detail === 'string' ? body.detail : `HTTP ${resp.status}`
-      throw new Error(`服务错误（HTTP ${resp.status}）：${detail}`)
+      throw new ServiceError(`服务错误（HTTP ${resp.status}）：${detail}`, resp.status)
+    }
+    // 200 + status=fault：业务故障（如修订冲突 409、序列冲突 500），
+    // 与传输层错误分类，但同样禁止回退/静默
+    if (body.status === 'fault') {
+      const detail = typeof body.detail === 'string' ? body.detail : '业务故障'
+      throw new Error(`服务业务故障（HTTP ${resp.status}）：${detail}`)
     }
     return body
+  }
+
+  /** 可预期的合同错误（409 修订冲突等）：有界重查的依据 */
+  private static isConflict(e: unknown): boolean {
+    return e instanceof ServiceError && e.status === 409
   }
 
   /** 载荷身份核验：session/zone/scope 必须与请求一致（服务端透传不改写） */
@@ -159,6 +202,10 @@ export class HttpProvider implements DataProvider {
   /**
    * 历史序列：metric=headcount，固定快照 token 自动翻页。
    * 服务端冻结首次查询的修订视图，后续页原样回传 token。
+   *
+   * 合同核验：首响应必须给出 token；续页 token 不得变更；offset 回声、
+   * index 降序且无重复、total 一致；409 修订冲突时有界重查一次（清空
+   * 累计、offset=0 重取首屏），仍冲突则抛错。
    */
   private async seriesPoints(
     sessionId: string, zoneId: string,
@@ -167,21 +214,65 @@ export class HttpProvider implements DataProvider {
     const base = `/series?session_id=${encodeURIComponent(sessionId)}` +
       `&zone_id=${encodeURIComponent(zoneId)}&scope=${encodeURIComponent(scope)}` +
       `&metric=headcount`
-    const all: Record<string, unknown>[] = []
     let token = ''
+    let total = -1
+    let lastIndex = Number.POSITIVE_INFINITY
+    const seen = new Set<number>()
+    const all: Record<string, unknown>[] = []
     let offset = 0
+    let retried = false
     for (;;) {
       const q = token ? `&snapshot=${encodeURIComponent(token)}` : ''
-      const body = await this.getJson(`${base}${q}&offset=${offset}&limit=${PAGE_SIZE}`)
+      let body: Record<string, unknown>
+      try {
+        body = await this.getJson(`${base}${q}&offset=${offset}&limit=${PAGE_SIZE}`)
+      } catch (e) {
+        if (HttpProvider.isConflict(e) && !retried) {
+          // 冻结视图被修订冲突：清空累计，整体重查一次
+          retried = true
+          token = ''
+          total = -1
+          lastIndex = Number.POSITIVE_INFINITY
+          seen.clear()
+          all.length = 0
+          offset = 0
+          continue
+        }
+        throw e
+      }
       const ident = (body.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
       if (ident.session_id !== sessionId || ident.zone_id !== zoneId ||
           ident.scope !== scope) {
         throw new Error('series 响应身份与请求不符，已拒绝')
       }
-      token = typeof body.snapshot === 'string' ? body.snapshot : token
+      const echo = typeof body.offset === 'number' ? body.offset : null
+      if (echo !== null && echo !== offset) {
+        throw new Error(`series offset 回声不符：请求 ${offset}，返回 ${echo}`)
+      }
+      const pageToken = typeof body.snapshot === 'string' ? body.snapshot : ''
+      if (!pageToken) throw new Error('series 响应缺少快照 token，已拒绝')
+      if (token && pageToken !== token) {
+        throw new Error('series 续页快照 token 变更，冻结视图被破坏，已拒绝')
+      }
+      token = pageToken
+      const bodyTotal = typeof body.total === 'number' ? body.total : null
+      if (bodyTotal === null) throw new Error('series 响应缺少 total，已拒绝')
+      if (total >= 0 && bodyTotal !== total) {
+        throw new Error(`series total 不一致：首屏 ${total}，续页 ${bodyTotal}，已拒绝`)
+      }
+      total = bodyTotal
       const page = (body.points as Record<string, unknown>[] | undefined) ?? []
+      for (const pt of page) {
+        const idx = typeof pt.index === 'number' ? pt.index : null
+        if (idx === null) throw new Error('series 点缺少 index，已拒绝')
+        if (seen.has(idx)) throw new Error(`series 出现重复 index=${idx}，已拒绝`)
+        if (idx > lastIndex) {
+          throw new Error(`series index 非降序：${idx} 出现于 ${lastIndex} 之后，已拒绝`)
+        }
+        seen.add(idx)
+        lastIndex = idx
+      }
       all.push(...page)
-      const total = typeof body.total === 'number' ? body.total : all.length
       offset += page.length
       if (offset >= total || page.length === 0) break
     }
@@ -205,6 +296,48 @@ export class HttpProvider implements DataProvider {
     let otherWindowCount = 0
     let generatedAt = ''
     for (const z of zones) {
+      // 当前窗口质量（/quality/latest，区域级合同来源）与历史窗口状态
+      // 统计（series）分离消费，身份逐项核验。
+      // 单区域当前质量服务显式拒绝（如序列冲突 500）→ 该问题可见，报告不崩溃。
+      const scope = this.scopeOf(sessionId)
+      let qBody: Record<string, unknown>
+      try {
+        qBody = await this.getJson(
+          `/quality/latest?session_id=${encodeURIComponent(sessionId)}` +
+          `&zone_id=${encodeURIComponent(z)}&scope=${encodeURIComponent(scope)}`,
+        )
+      } catch (e) {
+        issues.push({
+          zoneId: z,
+          severity: 'critical',
+          code: 'latest_quality_unavailable',
+          message: `区域 ${z} 当前质量不可用：${e instanceof Error ? e.message : String(e)}`,
+          impact: '该错误仅作用于当前质量；历史窗口状态统计仍独立消费',
+          exclusionReason: 'quality/latest 服务显式拒绝',
+        })
+        qBody = { status: 'no_data',
+                  identity: { session_id: sessionId, zone_id: z, scope } }
+      }
+      if (!isEmptyPayload(qBody)) {
+        const qIdent = (qBody.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
+        if (qIdent.session_id !== sessionId || qIdent.zone_id !== z ||
+            qIdent.scope !== scope) {
+          throw new Error('quality/latest 响应身份与请求不符，已拒绝')
+        }
+        const q = (qBody.quality ?? null) as Record<string, unknown> | null
+        if (q && q.usable === false) {
+          const cov = typeof q.valid_frame_coverage === 'number'
+            ? `，有效帧覆盖率 ${q.valid_frame_coverage}` : ''
+          issues.push({
+            zoneId: z,
+            severity: 'critical',
+            code: 'latest_quality_unusable',
+            message: `区域 ${z} 最新窗口质量不可用${cov}`,
+            impact: '最新窗口不进入有效域集合，候选评分资格按门控表达',
+            exclusionReason: 'quality.usable=false',
+          })
+        }
+      }
       const points = await this.seriesPoints(sessionId, z)
       for (const pt of points.points) {
         const status = pt.status as string

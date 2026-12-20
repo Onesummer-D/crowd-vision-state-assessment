@@ -71,4 +71,17 @@ export const fixtureProvider: DataProvider = {
   async devices() {
     return clone(devices)
   },
+  // fixture 为单一合成配置身份：列表恒为单一伪 scope，选择仅校验归属
+  async listScopes(sessionId: string) {
+    if (!sessions.some((s) => s.sessionId === sessionId)) {
+      throw new Error(`未知会话：${sessionId}`)
+    }
+    return ['fixture-synthetic-debug']
+  },
+  async selectScope(sessionId: string, scopeId: string) {
+    const scopes = await this.listScopes(sessionId)
+    if (!scopes.includes(scopeId)) {
+      throw new Error(`配置身份 ${scopeId} 不属于会话 ${sessionId}`)
+    }
+  },
 }

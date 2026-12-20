@@ -45,7 +45,9 @@
   "area_m2": 120.0,
   "frames_valid": 285,
   "frames_total": 300,
-  "peak_density": null
+  "peak_density": null,
+  "peak_headcount": null,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "raw_gate_state": "unavailable",
  "final_qualification": "not_evaluable",
@@ -88,7 +90,7 @@
    "scoring_eligible": false,
    "missing_reason": {
     "layer": "quality",
-    "detail": "calibration_invalid: absolute_speed_unavailable"
+    "detail": "absolute_speed_unavailable"
    }
   }
  ],

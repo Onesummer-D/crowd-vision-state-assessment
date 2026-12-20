@@ -45,7 +45,9 @@
   "area_m2": 120.0,
   "frames_valid": 264,
   "frames_total": 300,
-  "peak_density": 1.85
+  "peak_density": 1.85,
+  "peak_headcount": 222,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "raw_gate_state": "unavailable",
  "final_qualification": "candidate_not_met",
@@ -60,7 +62,7 @@
    "source": "dets",
    "raw": {
     "peak_per_m2": 1.85,
-    "mean_per_m2": 1.42,
+    "mean_per_m2": 0.0917,
     "unit": "person/m2",
     "peak_basis": "reliable_lower_bound"
    },
@@ -69,6 +71,12 @@
    "state": "degraded",
    "local_eligible": true,
    "scoring_eligible": false,
+   "normalization": {
+    "L": 0.2,
+    "U": 2.0,
+    "saturated": false,
+    "basis": "candidate_P10_P90"
+   },
    "degraded_reason": {
     "layer": "quality",
     "detail": "partial_exclusion：raw peak 按可靠下界口径给出；降级展示、不入评分"

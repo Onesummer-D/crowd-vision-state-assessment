@@ -45,7 +45,9 @@
   "area_m2": 120.0,
   "frames_valid": 232,
   "frames_total": 240,
-  "peak_density": 0.0
+  "peak_density": 0.0,
+  "peak_headcount": 0,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "metrics": [
   {
@@ -53,11 +55,11 @@
    "name": "peak_density",
    "source": "dets",
    "raw": {
-    "peak_per_m2": 1.85,
-    "mean_per_m2": 1.42,
+    "peak_per_m2": 0.0,
+    "mean_per_m2": 0.0,
     "unit": "person/m2"
    },
-   "inmv": 91.666667,
+   "inmv": 0.0,
    "direction": "forward",
    "state": "valid",
    "local_eligible": true,
@@ -74,11 +76,11 @@
    "name": "stagnation",
    "source": "tracks",
    "raw": {
-    "N_stag": 7,
-    "growth_per_s": 0.0132,
+    "N_stag": 0,
+    "growth_per_s": 0.0,
     "unit": "person|person/s"
    },
-   "inmv": 34.0,
+   "inmv": 0.0,
    "direction": "forward",
    "state": "valid",
    "local_eligible": true,
@@ -86,22 +88,22 @@
    "components": [
     {
      "component": "N_stag",
-     "raw": 7,
+     "raw": 0,
      "bounds": [
       0,
       20
      ],
-     "component_score": 0.35,
+     "component_score": 0.0,
      "scale": "0-1"
     },
     {
      "component": "growth_per_s",
-     "raw": 0.0132,
+     "raw": 0.0,
      "bounds": [
       0,
       0.04
      ],
-     "component_score": 0.33,
+     "component_score": 0.0,
      "scale": "0-1",
      "growth_basis": "ok"
     }
@@ -112,18 +114,17 @@
    "name": "speed",
    "source": "tracks",
    "raw": {
-    "person_median_mps": 1.05,
+    "person_median_mps": null,
     "unit": "m/s"
    },
-   "inmv": 12.5,
+   "inmv": null,
    "direction": "reverse",
-   "state": "valid",
-   "local_eligible": true,
-   "scoring_eligible": true,
-   "deviation": {
-    "phase_reference_mps": 1.2,
-    "deviation_ratio": 0.125,
-    "formula": "clip((mu-v)/mu,0,1), mu>0"
+   "state": "missing",
+   "local_eligible": false,
+   "scoring_eligible": false,
+   "missing_reason": {
+    "layer": "quality",
+    "detail": "absolute_speed_unavailable"
    }
   },
   {
@@ -205,13 +206,11 @@
   ],
   "V": [
    "D1",
-   "D3",
-   "D4"
+   "D3"
   ],
   "V_score": [
    "D1",
-   "D3",
-   "D4"
+   "D3"
   ],
   "critical": [
    "D1",
@@ -219,12 +218,12 @@
   ]
  },
  "coverage": {
-  "valid_over_applicable": "3/6",
-  "scoring_over_valid": "3/3",
+  "valid_over_applicable": "2/6",
+  "scoring_over_valid": "2/2",
   "min_valid_domains": 4
  },
  "raw_gate_state": "partial",
- "final_qualification": "candidate_met",
+ "final_qualification": "candidate_not_met",
  "quality": {
   "usable": true,
   "valid_frame_coverage": 0.97,
