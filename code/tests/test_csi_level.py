@@ -922,6 +922,27 @@ def main():
           and o_ok2["evaluation_state"] == "evaluated"
           and o_ok2["confirmation"]["counter"] == 1)
 
+    # ==== 终审 C 单点：时间换算溢出与提交安全闭环 =====================
+    # frame_end=10**308、fps=1e-9：帧号各自可转有限浮点，除法结果为 inf
+    io, m5r = synth_pair(10 ** 307, 20.0, W=10, S=10, fps=1e-9)
+    tr = m6.LevelTracker(LV_CFG)
+    o_ov = tr.consume(io, m5r)
+    check("终审C 反例：frame_end=10**308、fps=1e-9 换算溢出 → 结构化拒绝",
+          o_ov["evaluation_state"] == "rejected"
+          and any("observation_time_not_finite" in r
+                  for r in o_ov["rejection_reasons"]),
+          str(o_ov["rejection_reasons"]))
+    json_safe("终审C 反例：拒绝输出 JSON allow_nan=False 可序列化", o_ov)
+    check("终审C 反例：计数/作用域/水位均不污染",
+          o_ov["confirmation"]["counter"] == 0
+          and o_ov["scope_identity"] is None
+          and o_ov["window_end_s"] is None)
+    o_lg = tr.consume(*synth_pair(0, 20.0))
+    check("终审C 反例：溢出拒绝后合法首窗正常建立作用域并从 1 累计",
+          o_lg["evaluation_state"] == "evaluated"
+          and o_lg["confirmation"]["counter"] == 1
+          and o_lg["scope_identity"] is not None)
+
     # ==== 限定 C2：完整窗口留痕 ======================================
     tr = m6.LevelTracker(LV_CFG)
     o = tr.consume(*synth_pair(2, 55.0, zone="A", session="sC2"))

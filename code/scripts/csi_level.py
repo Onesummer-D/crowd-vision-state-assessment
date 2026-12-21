@@ -214,6 +214,17 @@ def _window_trace(ident, win):
             "time_base": tb if isinstance(tb, str) else None}
 
 
+def _finite_or_none(v):
+    """终审 C 单点：安全输出出口守卫——时间字段仅保留有限可表示值，
+    非有限/不可表示一律置 None（fallback 输出不得携带非有限 at_s）。"""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        return v if math.isfinite(float(v)) else None
+    except OverflowError:
+        return None
+
+
 def _canonical(obj):
     """作用域/内容指纹的规范序列化（sort_keys，便于跨进程一致）。"""
     return json.dumps(obj, sort_keys=True, ensure_ascii=False,
@@ -733,7 +744,22 @@ class LevelTracker:
                 ["interrupted: " + r for r in frame_reasons], None,
                 window=window_trace, debug_evidence=evidence,
                 rollback=snap)
-        end_s = fe / fps
+        # ---- 终审 C 单点：时间换算安全闭环（提交前验证观测时间有限）----
+        # 帧号与 FPS 各自有限不代表换算结果有限：frame_end=10**308、
+        # fps=1e-9 时除法结果溢出（inf/OverflowError）。任何计数、作用域、
+        # 水位提交之前必须验证实际观测时间有限且可表示。
+        try:
+            end_s = fe / fps
+        except OverflowError:
+            end_s = float("inf")
+        if not math.isfinite(end_s):
+            return self._output(
+                "rejected",
+                ["observation_time_not_finite: 实际观测时间（frame_end/"
+                 "FPS 换算）非有限或不可表示（帧号与 FPS 虽各自有限，除法"
+                 "结果溢出），显式拒绝，不提交计数/作用域/时间水位"],
+                None, window=window_trace, debug_evidence=evidence,
+                rollback=snap)
         # ---- 最小 A：consume 实际以水位拒绝打断水位以内的未消费窗口 ----
         # 结束 < 水位一律拒绝；结束 == 水位且已打断一律拒绝（同窗=打断后
         # 重放，不同窗=等号边界冒认）；仅未打断且同窗同内容允许幂等重放。
@@ -798,7 +824,8 @@ class LevelTracker:
                                         candidate_csi=csi, level=lvl,
                                         degraded=deg,
                                         evidence=evidence,
-                                        window=window_trace)
+                                        window=window_trace,
+                                        rollback=snap)
                 # 同窗内容冲突：显式拒绝并保守打断
                 self._break_locked(end_s)
                 return self._output(
@@ -857,7 +884,8 @@ class LevelTracker:
         return self._output("evaluated", [], end_s,
                             candidate_csi=adjusted, level=level,
                             degraded=degraded, evidence=evidence,
-                            gap_break=gap_break, window=window_trace)
+                            gap_break=gap_break, window=window_trace,
+                            rollback=snap)
 
     def report_event(self, event_type, observed_at_s, note=None):
         """P0.5 显式打断事件（missing/invalid/timeout/critical_missing/
@@ -984,7 +1012,8 @@ class LevelTracker:
                 "degraded": False,
                 "interrupted": False,
                 "gap_break": False,
-                "window_end_s": at_s,
+                # 终审 C 单点：安全 fallback 不得携带非有限 at_s
+                "window_end_s": _finite_or_none(at_s),
                 "window": None,
                 "scope_identity": None,
                 "config_snapshot": {
