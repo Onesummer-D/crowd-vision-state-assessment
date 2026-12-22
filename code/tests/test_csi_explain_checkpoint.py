@@ -35,6 +35,19 @@ D. 多触发与 D3 解释完整性——D1/D6 多关键触发全部记录、最�
 达到共享 coverage_min、可靠标定与密度资格；实测负向用例验证低覆盖与
 标定无效路径不产生提示。
 
+PR #33 独立复审裁定 ADJUST WITH PARTIAL ACCEPTANCE（限定整改轮，
+2026-12-22，仅改本文件与设计文档，不新增文件、不改 CI/旧测试）：
+- 限定 A2：纠正 A1 描述——全局质量**实际合格**，M6 因关键缺失打断将
+  机制 3 证据置入 debug_evidence，与"全局质量不达标"是不同场景。
+- 限定 A3：A2/B 补严格全局质量/有效标定/同源 D1 证据断言；B 补无触发
+  对照；C8 补区域/窗口/参考摘要/窗口配置错配；C9 补 #31 C2 同构的
+  M4 gating 与顶层结构矛盾反例。
+- 限定 C：last_valid_frame 限定本窗口闭区间（新增末帧缺失但窗口可用、
+  空有效观测两反例）；B2 明确为 M4 原始 |V| 门槛并断言 |V|=3；合法零值
+  改用严格数值判定（修正 or 哨兵误判）；B 场景明示 D3=20/D4=60/
+  base≈40.8333（保留未舍入值与明确容差口径）；D3 两成分参考界完整对照
+  + 复用已验收 M3 score_d3 的缺一成分负例。
+
 **合成证据隔离声明**：本文件全部区域配置、参考界、候选阈值线
 （high_density_threshold / mech2_candidate_lines / M5 floors / M6
 等级配置）均为合成测试夹具（candidate_test_labeled 显式标注，证据
@@ -60,6 +73,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import csi_rules as cr                            # noqa: E402
 import csi_window_integration as wi               # noqa: E402
 import csi_aggregate as m5                        # noqa: E402
+import csi_inmv as m3                             # noqa: E402
 import csi_level as m6                            # noqa: E402
 import test_csi_window_integration as tw          # noqa: E402  #28 夹具
 import test_csi_m1_m2_m4_wiring as wiring         # noqa: E402 合法目录构造
@@ -106,6 +120,16 @@ def check(name, cond, detail=""):
     else:
         FAILS.append(name)
         print(f"[FAIL] {name} {detail}")
+
+
+def _num(x):
+    """严格数值判定：None/缺失/布尔/非数 → None。
+
+    修正 `x or -1`、`.get(k, -1)` 哨兵表达式对合法零值（0.0/0）与
+    None 的误判（限定 C3）。"""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return x
 
 
 def null_contract(name, out):
@@ -247,9 +271,11 @@ def main():
               .get("mechanism3", {}).get("density_valid") is True,
               str(out_a1.get("raw_valid_set")))
         m3_a1 = (g_a1.get("trigger_evidence") or {}).get("mechanism3") or {}
+        d_a1 = _num(m3_a1.get("density"))
         check("A1: M4 实际产生 mechanism3.fired（密度 6/49 > 线 0.05，手算）",
               m3_a1.get("fired") is True
-              and abs(m3_a1.get("density", 0) - round(PEAK_6, 6)) < 1e-9
+              and d_a1 is not None
+              and abs(d_a1 - round(PEAK_6, 6)) < 1e-9
               and m3_a1.get("threshold") == HDT
               and m3_a1.get("unit") == cr.DOMAIN_UNITS["D1"],
               str(m3_a1))
@@ -279,8 +305,20 @@ def main():
         # ---- M7 检查点：可靠证据独立于普通等级确认即可证明 -----------
         # 仅消费 integrate_window 实际输出 + 可信 joint 窗口产物，
         # 不实例化 LevelTracker、不再次调用 M6（M6 有状态，单窗一次）。
-        last_valid = max(f for f, st in (loaded_a1.get("frame_status") or {})
-                         .items() if st == "valid" and f <= 19)
+        # last_valid_frame 限定本窗口闭区间 [frame_start, frame_end]
+        # （限定 C1）：禁止回取前窗有效帧，禁止复制 end_ts。
+        w_a1 = out_a1.get("window") or {}
+        fs_a1, fe_a1 = w_a1.get("frame_start"), w_a1.get("frame_end")
+        last_valid = max((f for f, st in
+                          (loaded_a1.get("frame_status") or {}).items()
+                          if st == "valid" and fs_a1 <= f <= fe_a1),
+                         default=None)
+        check("A1: last_valid_frame 取自本窗口闭区间且为实际末次有效帧 19"
+              "（≠ end_ts 复制）",
+              last_valid == 19
+              and (fs_a1, fe_a1) == (10, 19)
+              and (loaded_a1.get("frame_status") or {}).get(fe_a1) == "valid",
+              str({"window": w_a1, "last_valid_frame": last_valid}))
         evidence_ok = (
             m3_a1.get("fired") is True
             and bool(g_a1.get("density_hint"))
@@ -327,14 +365,19 @@ def main():
               str({k: lv_a1.get(k) for k in
                    ("candidate_csi", "level_candidate",
                     "confirmed_level_candidate")}))
-        check("A1: 全局质量不达标时无可信提示证据（existing_evidence=null），"
-              "机制 3 证据仅 debug_evidence 留痕且 human_review_recommended"
-              "=false",
-              lv_a1.get("existing_evidence") is None
+        check("A1: 全局质量实际合格（usable=true/覆盖达标/标定有效）下，M6 "
+              "因关键缺失打断将机制 3 证据置入 debug_evidence（与全局质量"
+              "不达标是不同场景），均不得升级为可信提示：existing_evidence"
+              "=null、human_review_recommended=false（限定 A2 纠正）",
+              win1.get("usable") is True
+              and win1.get("coverage") >= WC["coverage_min"]
+              and cal_a1.get("valid") is True
+              and lv_a1.get("existing_evidence") is None
               and (lv_a1.get("debug_evidence") or {})
               .get("mechanism3", {}).get("fired") is True
               and lv_a1.get("human_review_recommended") is False,
-              str({"existing": lv_a1.get("existing_evidence"),
+              str({"usable": win1.get("usable"),
+                   "existing": lv_a1.get("existing_evidence"),
                    "debug": lv_a1.get("debug_evidence"),
                    "hrr": lv_a1.get("human_review_recommended")}))
         null_contract("A1 M6 输出", lv_a1)
@@ -374,6 +417,18 @@ def main():
                            identity=ident_a2,
                            domain_context=d6_ctx(joint_a2, ident_a2))
         g_a2 = out_a2.get("gating") or {}
+        win_a2 = window_product(joint_a2, 1)[1]
+        cal_a2 = win_a2.get("calibration") or {}
+        check("A2: 严格全局质量 + 有效标定 + 同源 D1 可靠证据（限定 A3）",
+              win_a2.get("usable") is True
+              and win_a2.get("coverage") >= WC["coverage_min"]
+              and cal_a2.get("valid") is True
+              and "D1" in (out_a2.get("raw_valid_set") or [])
+              and (g_a2.get("trigger_evidence") or {})
+              .get("mechanism3", {}).get("density_valid") is True,
+              str({"usable": win_a2.get("usable"),
+                   "coverage": win_a2.get("coverage"),
+                   "V": out_a2.get("raw_valid_set")}))
         d6_reason = None
         for m in (g_a2.get("missing") or []):
             if m.get("domain") == "D6":
@@ -428,12 +483,14 @@ def main():
         s_d3_b = scores_b.get("D3") or {}
         # 手算对照（公式独立重算，原始值取自实际 M3 快照）：
         # D1=(raw−L)/(U−L)×100，界 [0, 12/49] → 50；
-        # D4=偏离率 (μ−v)/μ×100，μ=2.5、v=中位速度 0.5 → 80；
+        # D4=偏离率 (μ−v)/μ×100，μ=2.5、v=中位速度 1.0 → 60（旧注释误写
+        #   0.5/80，按实测修正，限定 C4）；
         # D6=逆向比例×100（界 [0,1]）→ 手算 1/3×100；
-        # D3=双成分等权：(N_stag/10 + saturate(growth,0,1))/2×100。
+        # D3=双成分等权：(N_stag/10 + saturate(growth,0,1))/2×100；
+        #   实测 N_stag=2→0.2、growth=2.0→饱和 1.0 → (0.2+1.0)/2×100=60。
         d1_hand = 100.0 * round(PEAK_6, 6) / round(2.0 * PEAK_6, 6)
         d4_hand = 100.0 * (2.5 - 1.0) / 2.5
-        rr = s_d6_b.get("raw")
+        rr = _num(s_d6_b.get("raw"))
         d6_hand = None if rr is None else 100.0 * rr / 1.0
         d3_snap = (s_d3_b.get("snapshot") or {})
         d3_comps = (d3_snap.get("components") or {})
@@ -447,29 +504,49 @@ def main():
                    if n_norm is not None and g_norm is not None else None)
         base_hand = (d1_hand + d3_hand + d4_hand
                      + (d6_hand or 0.0)) / 4.0
+        sc_d1 = _num(s_d1_b.get("score"))
+        sc_d4 = _num(s_d4_b.get("score"))
         check("B 手算：D1 INMV=50（(6/49)/(12/49)×100），D4 偏离率=60"
               "（(2.5−1.0)/2.5×100）",
-              abs(s_d1_b.get("score", -1) - d1_hand) < 1e-9
-              and abs(s_d4_b.get("score", -1) - d4_hand) < 1e-9,
+              sc_d1 is not None and sc_d4 is not None
+              and abs(sc_d1 - d1_hand) < 1e-9
+              and abs(sc_d4 - d4_hand) < 1e-9,
               str({"D1": s_d1_b.get("score"), "D4": s_d4_b.get("score"),
                    "hand_D1": d1_hand}))
+        sc_d3 = _num(s_d3_b.get("score"))
         check("B: D6 逆向比例有效（raw=1/3 手算口径）且 D3 双成分合成"
               "（手算 (N_stag/10 + saturate(growth))/2×100）",
-              s_d6_b.get("missing") is False and abs(rr - 1.0 / 3.0) < 1e-6
+              s_d6_b.get("missing") is False and rr is not None
+              and abs(rr - 1.0 / 3.0) < 1e-6
               and s_d3_b.get("missing") is False
-              and abs(s_d3_b.get("score", -1) - (d3_hand or -1)) < 1e-9,
+              and sc_d3 is not None and d3_hand is not None
+              and abs(sc_d3 - d3_hand) < 1e-9,
               str({"D6_raw": rr, "D3": s_d3_b.get("score"),
                    "hand_D3": d3_hand}))
-        check("B: M5 实际聚合，base=四域等权均值（手算 40.8333）且机制 2"
-              "关闭态 adjusted==base、constraint_applied=false",
+        base_actual = _num(agg_b.get("csi_base_candidate"))
+        check("B: M5 实际聚合，base=四域等权均值（手算 50.8333，容差 1e-6，"
+              "模块未舍入实际值直读）且机制 2 关闭态 adjusted==base、"
+              "constraint_applied=false（限定 C4 明示口径）",
               agg_b.get("aggregate_state") == "aggregated"
-              and abs(agg_b.get("csi_base_candidate", -1) - base_hand) < 1e-6
-              and agg_b.get("csi_adjusted_candidate")
-              == agg_b.get("csi_base_candidate")
+              and base_actual is not None
+              and abs(base_actual - base_hand) < 1e-6
+              and agg_b.get("base_unrounded") == base_actual
+              and agg_b.get("csi_adjusted_candidate") == base_actual
               and agg_b.get("mechanism2", {}).get("constraint_applied")
               is False,
               str({"base": agg_b.get("csi_base_candidate"),
                    "hand": base_hand}))
+        check("B 手算明示：D3=60.0、D4=60.0、base≈50.8333（D3/D4 容差 1e-9、"
+              "base 容差 1e-6；未舍入实际值 50.833325；修正旧文档 20.0/"
+              "40.8333 误记，限定 C4）",
+              d3_hand is not None and abs(d3_hand - 60.0) < 1e-9
+              and abs(d4_hand - 60.0) < 1e-9
+              and base_actual is not None
+              and abs(base_actual - 50.833325) < 1e-6
+              and abs(base_actual
+                      - (d1_hand + 60.0 + d4_hand + (d6_hand or 0.0)) / 4.0)
+              < 1e-6,
+              str({"D3": d3_hand, "D4": d4_hand, "base": base_actual}))
 
         tr_b = m6.LevelTracker(LV_CFG)
         lv_b = tr_b.consume(copy.deepcopy(out_b), agg_b)
@@ -495,6 +572,49 @@ def main():
               == agg_b["csi_adjusted_candidate"],
               str({"level_candidate": lv_b.get("level_candidate"),
                    "candidate_csi": lv_b.get("candidate_csi")}))
+        # 限定 A1/A3：普通等级仍 pending，但经核验的可靠即时提示证据成立
+        # （fired + 全局质量 + 标定 + D1∈V + 同源身份），允许即时表达人工
+        # 核查提示，不等待普通等级确认（M7 侧 human_review 表达须经同样
+        # 回溯核验，不得直接复制 M6 human_review_recommended）。
+        win_b = window_product(joint_b, 1)[1]
+        cal_b = win_b.get("calibration") or {}
+        check("B: 普通等级 pending 但拟可信即时提示证据成立（fired + usable"
+              " 严格 true + 覆盖达标 + 标定有效 + D1∈V + 同源身份核验，"
+              "限定 A1）",
+              lv_b.get("evaluation_state") == "evaluated"
+              and lv_b.get("confirmation", {}).get("state") == "pending"
+              and m3_b.get("fired") is True
+              and win_b.get("usable") is True
+              and win_b.get("coverage") >= WC["coverage_min"]
+              and cal_b.get("valid") is True
+              and "D1" in (out_b.get("raw_valid_set") or []),
+              str({"usable": win_b.get("usable"),
+                   "coverage": win_b.get("coverage"),
+                   "calib": cal_b.get("valid")}))
+        # B 无触发对照（限定 A3）：同一可信场景把候选线抬到实际密度之上
+        # → 机制 3 无触发证据，M6 existing_evidence 为 null。
+        wd_b = (joint_b["windows"][1].get("window_density") or {}).get("A") \
+            or {}
+        peak_b = _num(wd_b.get("peak_per_m2"))
+        out_boff = integrate(joint_b, loaded_b, 1, references=refs_b,
+                             gating_params={
+                                 "high_density_threshold":
+                                 (peak_b + 0.01) if peak_b is not None
+                                 else HDT + 1.0,
+                                 "candidate_test_labeled": True})
+        agg_boff = m5.aggregate_candidate(copy.deepcopy(out_boff))
+        tr_boff = m6.LevelTracker(LV_CFG)
+        lv_boff = tr_boff.consume(copy.deepcopy(out_boff), agg_boff)
+        check("B 无触发对照：候选线高于实际密度 → 机制 3 无触发证据、M6 "
+              "existing_evidence=null、human_review_recommended=false",
+              ((out_boff.get("gating") or {}).get("trigger_evidence") or {})
+              .get("mechanism3") is None
+              and (out_boff.get("gating") or {}).get("density_hint") is None
+              and lv_boff.get("existing_evidence") is None
+              and lv_boff.get("human_review_recommended") is False,
+              str({"m3": ((out_boff.get("gating") or {})
+                          .get("trigger_evidence") or {}),
+                   "existing": lv_boff.get("existing_evidence")}))
         null_contract("B M6 输出", lv_b)
 
         # ---- B2. M4 分支覆盖如实记录：insufficient_valid_domains 分支
@@ -505,14 +625,18 @@ def main():
         out_nb = integrate(joint_nb, loaded_nb, 1, gating_params=gp_m3)
         g_nb = out_nb.get("gating") or {}
         m3_nb = (g_nb.get("trigger_evidence") or {}).get("mechanism3") or {}
-        check("B2: 有效域不足分支（|V|=3<4）M4 仅产生 mechanism3.fired、"
-              "density_hint 为 null（如实记录分支差异，不伪造字段）",
+        v_nb = out_nb.get("raw_valid_set") or []
+        check("B2: M4 原始 |V| 门槛分支（|V|=3<4，实测 raw_valid_set=" +
+              str(v_nb) + "）仅产生 mechanism3.fired、density_hint 为 null"
+              "（如实记录分支差异，不伪造字段；限定 C2 修正：该分支判据"
+              "为 M4 原始有效集合 V，非 V_score）",
               out_nb.get("output_state") == "unavailable"
               and g_nb.get("reason") == "insufficient_valid_domains"
+              and len(v_nb) == 3
               and m3_nb.get("fired") is True
               and g_nb.get("density_hint") is None,
               str((out_nb.get("output_state"), g_nb.get("reason"),
-                   g_nb.get("density_hint"))))
+                   g_nb.get("density_hint"), v_nb)))
         # 对照：同场景 density_hint 产生于 critical_domain_not_valid（A1）
 
         # ============================================================
@@ -661,6 +785,46 @@ def main():
               and out_c8.get("scores") is None
               and out_c8.get("gating") is None,
               str(out_c8.get("rejection_reasons")))
+        # 限定 A3：C8 补区域/窗口/参考摘要/窗口配置错配（同为保守拒绝，
+        # 无评分无提示证据）。
+        ident_zone = tw.make_identity(joint_b, "A", 1, refs_b)
+        ident_zone["zone_id"] = "B"
+        out_c8z = integrate(joint_b, loaded_b, 1, references=refs_b,
+                            gating_params=gp_m3, identity=ident_zone)
+        check("C8: 区域身份错配 → rejected，无评分无提示证据",
+              out_c8z.get("integration_state") == "rejected"
+              and out_c8z.get("scores") is None
+              and out_c8z.get("gating") is None,
+              str(out_c8z.get("rejection_reasons")))
+        ident_win = tw.make_identity(joint_b, "A", 1, refs_b)
+        ident_win["window"]["index"] = 2
+        out_c8w = integrate(joint_b, loaded_b, 1, references=refs_b,
+                            gating_params=gp_m3, identity=ident_win)
+        check("C8: 窗口身份错配 → rejected，无评分无提示证据",
+              out_c8w.get("integration_state") == "rejected"
+              and out_c8w.get("scores") is None
+              and out_c8w.get("gating") is None,
+              str(out_c8w.get("rejection_reasons")))
+        ident_ref = tw.make_identity(joint_b, "A", 1, refs_b)
+        ident_ref["reference_config_digest"] = "forged-digest-v0"
+        out_c8r = integrate(joint_b, loaded_b, 1, references=refs_b,
+                            gating_params=gp_m3, identity=ident_ref)
+        check("C8: 参考配置内容摘要错配（同版本不同内容）→ rejected，无评分"
+              "无提示证据",
+              out_c8r.get("integration_state") == "rejected"
+              and out_c8r.get("scores") is None
+              and out_c8r.get("gating") is None,
+              str(out_c8r.get("rejection_reasons")))
+        ident_wc = tw.make_identity(joint_b, "A", 1, refs_b)
+        ident_wc["window_config"] = dict(ident_wc["window_config"],
+                                         window_frames=99)
+        out_c8c = integrate(joint_b, loaded_b, 1, references=refs_b,
+                            gating_params=gp_m3, identity=ident_wc)
+        check("C8: 窗口配置快照错配 → rejected，无评分无提示证据",
+              out_c8c.get("integration_state") == "rejected"
+              and out_c8c.get("scores") is None
+              and out_c8c.get("gating") is None,
+              str(out_c8c.get("rejection_reasons")))
 
         # C9: #31 C2 矛盾拼接证据 → M5 对账拒绝 → M6 仅 debug 留痕
         # （篡改只作用于 M5 结果：同一干净 integrate_window 输出重算即
@@ -696,6 +860,33 @@ def main():
                    "reasons": lv_c9.get("rejection_reasons"),
                    "debug": lv_c9.get("debug_evidence")}))
         null_contract("C9 M6 输出", lv_c9)
+        # C9b（限定 A3）：#31 C2 同构反例——M4 实际 gating/scores 与顶层
+        # 集成结构矛盾（顶层 V_score 被剥离 D1，实际 gating 完好）→ M5
+        # 交叉对账拒绝，拼接结构不得成为可信提示。
+        out_c9b = copy.deepcopy(out_b)
+        out_c9b["V_score"] = [d for d in (out_c9b.get("V_score") or [])
+                              if d != "D1"]
+        agg_c9b = m5.aggregate_candidate(copy.deepcopy(out_c9b))
+        reasons_c9b = agg_c9b.get("not_aggregated_reasons") or []
+        check("C9b: M4 gating 与顶层结构矛盾（#31 C2 同构：顶层 V_score 剥离"
+              " D1）→ M5 交叉对账拒绝、不聚合",
+              agg_c9b.get("aggregate_state") == "not_aggregated"
+              and any("mismatch" in r or "insufficient_valid_domains" in r
+                      for r in reasons_c9b),
+              str(reasons_c9b))
+        tr_c9b = m6.LevelTracker(LV_CFG)
+        lv_c9b = tr_c9b.consume(copy.deepcopy(out_c9b), agg_c9b)
+        check("C9b: 结构矛盾拼接不得成为可信提示（interrupted、"
+              "existing_evidence=null、human_review_recommended=false、当前"
+              "分值/等级 null）",
+              lv_c9b.get("evaluation_state") == "interrupted"
+              and lv_c9b.get("existing_evidence") is None
+              and lv_c9b.get("human_review_recommended") is False
+              and lv_c9b.get("candidate_csi") is None
+              and lv_c9b.get("confirmed_level_candidate") is None,
+              str({"state": lv_c9b.get("evaluation_state"),
+                   "reasons": lv_c9b.get("rejection_reasons")}))
+        null_contract("C9b M6 输出", lv_c9b)
 
         # ============================================================
         # D. 多触发与 D3 解释完整性
@@ -781,24 +972,35 @@ def main():
         wts = snap.get("weights") or {}
         n_stag = comps.get("N_stag") or {}
         growth = comps.get("growth_per_s") or {}
-        bounds = (snap.get("components") or {}).get("N_stag", {}) \
+        snap_comps = snap.get("components") or {}
+        bounds = (snap_comps.get("N_stag") or {}).get("reference_bounds") \
+            or {}
+        g_bounds = (snap_comps.get("growth_per_s") or {}) \
             .get("reference_bounds") or {}
+        n_norm_actual = _num(n_stag.get("normalized"))
+        g_norm_actual = _num(growth.get("normalized"))
+        d3_score_actual = _num(d3_part.get("score"))
         check("D3: D3 两成分完整留痕（N_stag 原始值/单位/0–1 值、growth "
-              "原始值/单位/0–1 值、域内等权、域级 INMV 0–100、归一化参考界）",
+              "原始值/单位/0–1 值、域内等权、域级 INMV 0–100、两成分归一化"
+              "参考界完整对照 [0,10]/[0,1]）",
               d3_part is not None
               and n_stag.get("raw") == n_raw and n_stag.get("unit") == "人"
-              and abs(n_stag.get("normalized", -1) - (n_norm or -1)) < 1e-9
+              and n_norm_actual is not None and n_norm is not None
+              and abs(n_norm_actual - n_norm) < 1e-9
               and growth.get("raw") == g_raw
               and growth.get("unit") == "人/s"
-              and abs(growth.get("normalized", -1) - (g_norm or -1)) < 1e-9
+              and g_norm_actual is not None and g_norm is not None
+              and abs(g_norm_actual - g_norm) < 1e-9
               and wts.get("N_stag") == 0.5 and wts.get("growth_per_s") == 0.5
-              and abs(d3_part.get("score", -1) - (d3_hand or -1)) < 1e-9
+              and d3_score_actual is not None and d3_hand is not None
+              and abs(d3_score_actual - d3_hand) < 1e-9
               and d3_part.get("raw") == {"N_stag": n_raw,
                                          "growth_per_s": g_raw}
-              and bounds.get("low") == 0 and bounds.get("high") == 10,
+              and bounds.get("low") == 0 and bounds.get("high") == 10
+              and g_bounds.get("low") == 0 and g_bounds.get("high") == 1,
               str({"components": comps, "weights": wts,
                    "score": (d3_part or {}).get("score"),
-                   "bounds": bounds}))
+                   "bounds": bounds, "g_bounds": g_bounds}))
         check("D3: D3 只占一个聚合分母席位（denominator=4，参与域 4 个）",
               agg_b.get("denominator") == 4
               and len(agg_b.get("participants") or []) == 4
@@ -814,6 +1016,19 @@ def main():
         check("D3: D3 缺失/配置原因链可溯（本窗 valid 时无缺失记录，missing"
               " 原因为 None）",
               d3_missing is None, str(d3_missing))
+        # 限定 C5：缺一必要成分负例——复用已验收 M3 纯函数 score_d3
+        # （证据范围：M3 成分级归一化合同；非端到端窗口链路）。
+        d3_neg = m3.score_d3(
+            {"N_stag": 2, "growth_per_s": None},
+            {"N_stag": {"low": 0, "high": 10, "unit": "人"},
+             "growth_per_s": {"low": 0, "high": 1, "unit": "人/s"}})
+        check("D3: 缺一必要成分负例（复用已验收 M3 score_d3 纯函数）→ D3 "
+              "整体 missing、score=null、不按 0 计、原因含 component_missing",
+              d3_neg.get("missing") is True
+              and d3_neg.get("score") is None
+              and d3_neg.get("reason") is not None
+              and "component_missing" in d3_neg["reason"],
+              str(d3_neg.get("reason")))
 
         # D4: 不可聚合时不得声称已施加数值约束（机制 2 配置开启但 M5
         #     不聚合：保留下限配置快照、行结果 not_evaluated_not_aggregated）
@@ -834,6 +1049,64 @@ def main():
                    "lines": lines,
                    "adjusted": agg_a1_f.get("csi_adjusted_candidate")}))
 
+        # ============================================================
+        # E. last_valid_frame 本窗口闭区间纪律（限定 C1）
+        # ============================================================
+        # E1：窗口末帧缺失但窗口仍可用 → last_valid_frame 为窗内实际末次
+        #     有效帧（18），不得复制 end_ts（19）、不得回取前窗帧。
+        status_e1 = [[str(f), "valid"] for f in range(40)]
+        status_e1[19][1] = "missing"
+        dets_e1 = [r for r in dets_b if int(r[0]) != 19]
+        trks_e1 = [r for r in trks_b if int(r[0]) != 19]
+        loaded_e1, joint_e1 = build_scene(td / "e1", dets_e1, trks_e1,
+                                          "sess_e1", tw.CFG_A,
+                                          status_rows=status_e1,
+                                          corridor=True)
+        out_e1 = integrate(joint_e1, loaded_e1, 1, references=refs_b,
+                           gating_params=gp_m3)
+        win_e1 = window_product(joint_e1, 1)[1]
+        w_e1 = out_e1.get("window") or {}
+        lv_e1 = max((f for f, st in
+                     (loaded_e1.get("frame_status") or {}).items()
+                     if st == "valid"
+                     and w_e1.get("frame_start") <= f <= w_e1.get("frame_end")),
+                    default=None)
+        check("E1: 末帧（19）缺失但窗口仍可用（usable=true、覆盖 0.9 ≥ "
+              "coverage_min）→ last_valid_frame=18（窗内闭区间实际末次有效"
+              "帧，禁止复制 end_ts、禁止回取前窗）",
+              win_e1.get("usable") is True
+              and (win_e1.get("coverage") or 0) >= WC["coverage_min"]
+              and w_e1.get("frame_end") == 19
+              and lv_e1 == 18,
+              str({"usable": win_e1.get("usable"),
+                   "coverage": win_e1.get("coverage"),
+                   "window": w_e1, "last_valid_frame": lv_e1}))
+        # E2：本窗口有效观测为空 → last_valid_frame=null（不回取前窗帧 9）。
+        status_e2 = [[str(f), "valid"] for f in range(40)]
+        for f in range(10, 20):
+            status_e2[f][1] = "missing"
+        dets_e2 = [r for r in dets_b if not (10 <= int(r[0]) <= 19)]
+        trks_e2 = [r for r in trks_b if not (10 <= int(r[0]) <= 19)]
+        loaded_e2, joint_e2 = build_scene(td / "e2", dets_e2, trks_e2,
+                                          "sess_e2", tw.CFG_A,
+                                          status_rows=status_e2,
+                                          corridor=True)
+        out_e2 = integrate(joint_e2, loaded_e2, 1, references=refs_b,
+                           gating_params=gp_m3)
+        win_e2 = window_product(joint_e2, 1)[1]
+        w_e2 = out_e2.get("window") or {}
+        lv_e2 = max((f for f, st in
+                     (loaded_e2.get("frame_status") or {}).items()
+                     if st == "valid"
+                     and w_e2.get("frame_start") <= f <= w_e2.get("frame_end")),
+                    default=None)
+        check("E2: 本窗口有效观测为空（10–19 全 missing，usable=false）→ "
+              "last_valid_frame=null（无有效观测为 null，不回取前窗有效帧）",
+              win_e2.get("usable") is False and lv_e2 is None,
+              str({"usable": win_e2.get("usable"),
+                   "coverage": win_e2.get("coverage"),
+                   "last_valid_frame": lv_e2}))
+
 
 if __name__ == "__main__":
     main()
@@ -841,4 +1114,5 @@ if __name__ == "__main__":
         print("\nM7-P0 同源证据检查点失败用例：", FAILS)
         raise SystemExit(1)
     print("\nM7-P0 同源证据检查点全部通过：A1/A2 并发正例、B 即时提示独立 "
-          "+ M4 分支覆盖、C 负向证据、D 多触发与 D3 解释完整性")
+          "+ M4 分支覆盖、C 负向证据（含结构矛盾同构反例）、D 多触发与 D3 "
+          "解释完整性、E last_valid_frame 闭区间纪律")
