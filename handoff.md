@@ -2,7 +2,7 @@
 
 **项目：面向快速部署场景的人群视觉感知与状态评估系统**
 
-版本：2026-12-21 / 交接快照 v3.33（#33 M7-P0限定收尾 / M7-P1 HOLD / #30 W2 ADJUST）  
+版本：2026-12-23 / 交接快照 v3.34（#33 M7-P0 ACCEPT WITH SCOPE / P0.5留痕授权 / P1 HOLD / #30 W2 ADJUST）  
 用途：项目负责人更换对话窗口、Agent 接手任务、成员协作与独立复审。  
 仓库：https://github.com/Onesummer-D/crowd-vision-state-assessment
 
@@ -53,7 +53,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 
 | 项 | HEAD / 状态 | 下一步 |
 | --- | --- | --- |
-| main（本文更新前） | `6da51d2b21017cbc13abc0acf6c5aa80fcdf8b04`；Tree `c01fb6fe2fd00b6624a4ecb09ab05f41fb0e628a` | handoff v3.32；CI50747813102 13/13 success；本次仅更新handoff |
+| main（本文更新前） | `8e152855c7094a1fa401379df50ad8ad67afa178`；Tree `a5811d0f5fa078868fc1a5e03392c610941e3799` | handoff v3.33；CI50836012722 13/13 success；本次仅更新handoff |
 | [PR #18](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/18) CSI 工程设计 | HEAD `e01b0258a1642ce121c47fcad9cd8470c6f5dab7`；Tree `5fef0c963df8df8693d445c62e27d39c33bb35d6`；Base `5f8b9c67027e70cf272e7613b6de5fc33f075b8c` | ACCEPT，已合并 `fe720efc399661fd5a90f2bd09ae1821965b4002`；[CI 46217701366](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46217701366) 10/10；5 文档，设计入库不等于参数或效度冻结 |
 | [PR #19](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/19) M1 联合消费 | HEAD `d7587bb3b72a1735c5c5a5b7174d3b0fc81d9236`；Tree `0bd00b98858a0d41a77182354fa68a99ce3dda25`；Base `9f51b14d7c5b357173337a1e971d06972fc3b104`；merge `abfe39ea0b26f7cd6def60dd167ce58a8f62411b` | ACCEPT / CLOSED；[CI 46282508876](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46282508876) 12/12；50 文件；终审 manifest 分类、单模型文件保护、空场窗口原因码及反例已入库；真实物理精度待实测 |
 | [PR #20](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/20) Web 草案 v0.2 | HEAD `a82ba7c62c2e6e03c497d5d3503129befd0f2fad`；Tree `072eda04ef20f1e24a3e6eef07719765fe7b4661`；Base `fe720efc399661fd5a90f2bd09ae1821965b4002`；merge `00328b921d1f65aa2faff350fe812d5dc2fad922` | ACCEPT WITH SCOPE；2文档已入库；2026-12-15邓接手夏的Web工作，原协作对象变更为邓/黄，v0.2仍未冻结，仓库尚无Web实现目录 |
@@ -68,7 +68,7 @@ README.md、PROGRESS.md、docs/阶段规划.md、候选模型登记，以及本�
 | [PR #30](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/30) Web W2 | HEAD `bc875ae1383da1c64fee4adbe839040bad55e265`；Tree `7827b43e9e79ad2787742bc8ce9800b69a2cd8e4`；merge base `ccef56468178b2d7905a20fcf28f1434fc2d14df` | ADJUST WITH PARTIAL ACCEPTANCE；Draft，83文件+13907/-56，增量71文件+2347/-599；双CI13/13但无Web步骤；v3.27限定整改 |
 | [PR #31](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/31) M5候选综合评分 | Merge `992d9d941e8ee5fbd766880abde8b25b8565aabe`；Tree `dd9013e9073e111ca3491af372164b716a9b53fd`；验收HEAD `ff3d8d7533823ccd3960180ff2d646a6ce554d1c` | ACCEPT WITH SCOPE / CLOSED；3文件+1506/-0、业务blob一致；main CI 50589627998 13/13，M5实际82条PASS；C2范围限定 |
 | [PR #32](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/32) M6候选等级 | Merge `67a373079443255d8c7cb33bca240601959babea`；Tree `982cab9d7de36ce6273a2ed2b33028dadc97b89c`；已验收HEAD `66b29482c07dc97c07fd6c93e5fece2d1f3c9c94` | ACCEPT WITH SCOPE · CLOSED；3文件+2210/-0，main CI50743664888 13/13、实际164 PASS；v3.31 |
-| [PR #33](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/33) M7-P0证据与合同 | HEAD `50f29ebbdf1f3539d0f012e8dfbf034c4db8e2fd`；Tree `7ad4d587bb2a4794f0ee6335170134d80b218932`；Base `6da51d2b21017cbc13abc0acf6c5aa80fcdf8b04` | ADJUST WITH PARTIAL ACCEPTANCE；Draft，2文件+1242/-0，双CI13/13；P0 48 PASS为报告、原始日志待归档；v3.33 |
+| [PR #33](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/33) M7-P0证据与合同 | HEAD `06c078ba902cfc46b2881876f91dbcc3ddbbb255`；Tree `6e2ea7c7cd161748897ddf861eaf98cef79472cd`；Base `8e152855c7094a1fa401379df50ad8ad67afa178` | ACCEPT WITH SCOPE；P0证据通过，Draft待P0.5留痕；2文件+1667/-0，双CI13/13、归档P0 63 PASS；v3.34 |
 | [PR #29](https://github.com/Onesummer-D/crowd-vision-state-assessment/pull/29) Web v0.3 会签文档 | HEAD `feac35d2363c2d45bd6020bb52bacedeb52bcbcc`；Tree `4bbbd4022dc260046a19cd94073f64c97c562316`；merge `c7e3f6aac681f9c8751fd4c9b75338367c90f20c`；Tree `f859653f5281fb21aac967a0cf401d2057b9d1bc` | ACCEPT WITH SCOPE / CLOSED；双父5dfc4887+feac35d2；实际两文档+360/-139，HEAD至merge仅handoff，v3.19 blob一致；[PR CI 50305504037](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50305504037)、[push CI 50305494189](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50305494189)、[merge CI 50308358953](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/50308358953) 各13/13；候选合同确认完成，真实M7未验收；W2开工 |
 | 板端分支 | `rq3/board-integration` @ `6ccbe38ff21bc68a809bc26739de13ecb971e291`；Tree `1864be699f1d8a2d7816865b788de0027ff0a1c0`；Base 3398d4aa | ACCEPT WITH SCOPE；CI [46145319013](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46145319013) 10/10；仅新增五份板端文档；停工待设备，两处文档待实施前修正 |
 | 固定帧率离线技术冻结基线 | main 历史合并 `62a23a2e84c044d7799d1664ebf1f620319f35f6`；Tree `be6ca2c0d9eee24e53b80064ce4a029450e2aeab` | [CI 46140212109](https://github.com/Onesummer-D/crowd-vision-state-assessment/actions/runs/46140212109) 10/10；生产端 v1.2.1、校验器 v1.3、契约文档 v1.2.2、roi_v2.1 |
@@ -94,7 +94,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 | 角色 | 长期定位 | 当前任务及下一步 |
 | --- | --- | --- |
 | 邓（负责人） | 全局规划、RQ1、RQ3集成、Web应用当前负责人、独立审查协调 | #30 W2限定整改；W3/W4 HOLD；实验准备并行 |
-| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28/#31/#32已结项；#33 M7-P0 v3.33限定收尾；P1 HOLD |
+| 黄（RQ2） | 区域指标、CSI、M7数据输出与Web数据契约 | #28/#31/#32已结项；#33 M7-P0通过，P0.5限定留痕授权；P1 HOLD |
 | 陈（硬件） | 设备规格与兼容性、相机、真实标定、板端运行环境 | 夏采购已由负责人确认完成；陈的具体板型、相机、实际到货、点亮/NPU/Runtime仍待证据；到货后按原A1检查点、地面标定及独立核验、完整I/O契约、时延功耗持续运行测试执行 |
 | 夏（系统与数据） | 采购执行、台账/授权、场地及系统测试协助 | 负责人2026-12-15确认其硬件采购已OK；保留订单/发票/物流及到货台账、数据许可/知情同意和现场记录职责；Web开发暂交邓，不再并行开发重复前端 |
 
@@ -108,7 +108,7 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 | A2 / B：历史校验 | 历史校验、独立复核 | CLOSED，备用 | 不另写校验器；系统独立测试待明确对象及放行 |
 | A3 / C：文档与采集方案（#15） | 采集方案、研究材料 | ACCEPT，暂停 | 不重写采集方案；后续报告/可视化待放行 |
 | A4 / D：原唯一生产端（#16） | 生产端源码、校验器、来源登记 | ACCEPT / CLOSED，授权台账已入 main 3398d4aa | 不另建板端线或重复整改；仅出现明确生产端缺陷再恢复 |
-| 黄的 Agent（M7） | RQ2 CSI与M7数据契约 | #33 ADJUST WITH PARTIAL ACCEPTANCE | 原两文件限定收尾，P1/上游补丁HOLD，旧stash保留 |
+| 黄的 Agent（M7） | RQ2 CSI与M7数据契约 | #33 ACCEPT WITH SCOPE（P0）；P0.5授权 | 仅integration两键+原P0测试/文档，P1 HOLD，旧stash保留 |
 | Web Agent（W2） | code/web只读服务及前端 | #30 ADJUST WITH PARTIAL ACCEPTANCE | v3.27集中收尾，原PR；W3/W4 HOLD |
 | RQ1 历史训练 Agent | 训练/数据/评价、候选登记及报告 | 五模型集中训练已收尾 | 仅证据修复及后续正式评价，E4-b 暂缓/E3 搁置，不擅自重训或开启 test |
 | 陈/夏执行 Agent（如启用） | 硬件/标定、授权/台账、测试协助 | 夏采购完成（负责人确认），板端到货/验收待反馈 | 陈核实实际硬件身份及A1启动条件；夏补台账/授权/测试协助，不再承担当前Web编码，不跨线改核心计算 |
@@ -117,12 +117,12 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 
 ## 4. 立即执行的指令与合并队列
 
-当前#18–#29（含#28）及#31/#32均已合并；#30 W2按v3.27限定整改，M6 CLOSED，#33 M7-P0按v3.33限定收尾，P1/M8及W3/W4 HOLD。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
+当前#18–#29（含#28）及#31/#32均已合并；#30 W2按v3.27限定整改，M6 CLOSED，#33 M7-P0证据通过、P0.5按v3.34限定留痕，P1/M8及W3/W4 HOLD。夏采购完成，A1到货待核验，A4结项、A2/A3备用。板端M1–M8与CSI M1–M9不同。
 
 ### 4.1 项目负责人
 
 1. 不再要求重做 #10/#16/#17、ROI、哈希或因果性实验。技术冻结基线见第 2 节；本次 handoff 提交后以实际最新 main 为准。
-2. #19/#22/#23/#24/#25/#26/#27/#28/#29/#31/#32已结项，不重复派工；黄按v3.33限定收尾#33，Web#30按v3.27限定整改，M7-P1/M8/W3/W4 HOLD，D2/D5 pending，正式许可false。
+2. #19/#22/#23/#24/#25/#26/#27/#28/#29/#31/#32已结项，不重复派工；黄按v3.34执行#33 P0.5，Web#30按v3.27限定整改，M7-P1/M8/W3/W4 HOLD，D2/D5 pending，正式许可false。
 3. A1停在设备等待点，A2/A3备用，A4关闭。夏采购完成（12-15负责人确认），不重复要求选购；核实陈板卡/相机及实际SKU、订单、到货、发票、实物验收记录；负责人组织预采集与知情同意，正式采集按#15执行。
 4. sample04授权留痕已完成，未来采集另行授权，原视频不得提交外部AI。Web当前由邓负责，黄提供结果数据契约及未来M7输出；接口草案双方确认后才做业务stub。
 5. 无 GPU 租赁或新训练需求。M1 CSV、合成用例、CSI 设计及 Web 普通电脑即可；正式受控推理与独立测试按实际算力安排。
@@ -317,7 +317,13 @@ main 与 #22 最终 HEAD Tree 完全一致，merge 的两父提交为 28ddb672 �
 - P0.4验收：Python3.11本地测试真实HTTP socket（临时端口）、索引及fixture语义、七端点/参数/404/409/5xx与业务fault、两会话两区两scope同index隔离、原子替换/半写/损坏/重复/低revision/冲突、快照跨页插入与旧窗修订保持完整冻结内容及顺序、过期/篡改/跨scope/查询条件、并发/限额/路径穿越/符号链接/静态路由/不泄漏路径；前端单测及真实浏览器HTTP联调（含冷启动、会话scope切换乱序、错误身份、连接失败无fixture回退、历史翻页、四态及回放、375/390/桌面无溢出），保留W1既有102 Vitest/29浏览器回归，不改旧断言掩盖问题，新增W2证据分开。npm ci/typecheck/test/build/check:offline，服务同源dist断网运行且外部请求0；本机按720窗/区代表性合成规模记录内存/响应耗时/快照上限与gzip（<100MB/<2MB是设计目标，记录设备/规模/测量方法，非RK3588实测）；提供Windows/Linux可复制启动与离线测试命令、数据布局/参数、已实现映射与PENDING清单。保留公共13 job，报告PR/push实际CI；W2测试本地证据不冒充公共CI覆盖。
 - P0先确认数据包结构/端点映射及存储边界，再同PR实现服务→HTTP provider→联调；如需扩大白名单、改根合同或算法/正式schema先报告最小方案停设计检查点。交付独立Draft精确Base/HEAD/Tree/diff、测试/浏览器/资源/负例证据及未决项，停工等独立审查，不自行合并。W3真实M7和W4板端另行授权；#28及硬件/实验准备并行，2027-01-15检查点不变。
 
-**2026-12-21 #33 M7-P0独立复审 / v3.33（ADJUST WITH PARTIAL ACCEPTANCE，原两文件限定收尾；P1/上游补丁仍HOLD）**：
+**2026-12-23 #33 M7-P0限定复审结项 / v3.34（ACCEPT WITH SCOPE；P0证据检查点通过，授权P0.5上游只读留痕；P1仍HOLD）**：
+- #33 HEAD06c078ba902cfc46b2881876f91dbcc3ddbbb255 / Tree6e2ea7c7cd161748897ddf861eaf98cef79472cd / Base8e152855c7094a1fa401379df50ad8ad67afa178，ahead4/behind0，Open Draft mergeable；同步a5759e9e5fc02120c4b8ae544906e7c271af1378双父50f29ebbdf1f3539d0f012e8dfbf034c4db8e2fd+8e152855，仅handoff变化；四棵未截断recursive tree对账末次增量仅原两文件+522/-97、累计2新增+1667/-0（test1118/doc549，blob68073f0fb737c0f27db26c1f113fd0dbaed5525d/ca438d7c316c3595f2c91ade3714259109fe7738）。Push50972917624/PR50972923186各13/13，csi-rules jobs157362425756/157362443515原始八步各106/138/51/156/100/136/82/164 PASS（933/0 FAIL）；前main CI50836012722 13/13。交付评论7937243456实际回读完整P0 stdout（Python3.12.16、HEAD、命令、63 PASS/0 FAIL/exit0），P0未接CI，独立审查未本机复跑，评论日志为Agent运行证据。数值纠正：B D3 N_stag=2→0.2、growth=2→1饱和、D3=60，D1=50/D4=60/D6≈33.3333，M5 base50.833325（未再舍入聚合，源值已有精度），替代v3.33引用旧20/40.8333。A1/A2真实同源局部关键缺失、B pending触发、B2原始V不足、C8五类错配、C9/C9b结构或证据矛盾、D3两界/缺成分、E窗内有效帧闭区间均有实际报告日志与源码；四身份字段、资格三层、当前历史分离等设计接受。P0证据检查点通过，不等于生产M7/schema/Web兼容验收。
+- 剩余小项纳入P0.5同轮收口（不单开P0整改）：doc L264称B实际hint存在，源码M4 partial/computable仅fired，B须断言density_hint is None、证据实际D1/可信候选线/全局有限质量及同源匹配；test L599–617无触发对照漏传D6 domain_context，且M5 existing_evidence在正常无触发时可能为含note/空机制键的字典，不能以M6 existing_evidence=null证明普通等级同等可算。保持B同一真实身份/refs/D6准入/门槛/M5配置及新独立tracker，仅改变高密度线，断言两侧均aggregated/evaluated、相同base/adjusted/counter/level、无触发项而非整个existing_evidence为空。C9b顶层V_score删D1为有效结构矛盾反例，但不是原#31 C2 gate拼接本身；另以A1实际gate替换B的gate（只在负例），明确M5对账拒绝、M6非可信证据；不扩大生产范围。A1全局合格/M6 debug不得升格，但可靠源M4仍可独立核验表达；B2保守PENDING。doc L118/315误以adapter快照含local_eligible（实际adapter L210–220只有status/reason/value/scoring_eligible及可选components/unit/samples），不得虚构键；local展示资格映射留P1，adapter_meta实际gating_params不含candidate_test_labeled，完整可信显式配置由调用侧另保留。doc L367–375附加digest不隔离既有scope、L400 D8集合枚举、L492无破坏性结论等，按待会签修正：A/V/V_score/Critical仅D1–D7且D8独立，final V_score来自实际M3，不靠M1密度资格替代；完整静态配置摘要须进入候选config_version身份或后续会签修改scope规则，不能仅附列；M5 config_snapshot动态result须排除，D6方向/准入与D7开关等静态配置纳入身份，schema路径/版本/互操作仍P1待验（v0.3/contract1.2不改）。表中revision正整数非Unix、generated_at独立、window_id及window_config真实路径，补必要metrics/quality/weights/confirmation字段待P1；不宣称已兼容/已冻结。无需重新验证已接受的A/B/C主体。
+- **P0.5限定实施授权（同一#33 Draft，不另起重复PR）**：同步最新main保留v3.34，以上述HEAD为业务基线；仅新增/修改范围：既有code/scripts/csi_window_integration.py（本轮唯一生产文件）、原#33 code/tests/test_csi_explain_checkpoint.py及docs/CSIM7输出合同与实施准备.md。仅在正常完成adapter的既有返回添加indicator_states_snapshot=copy.deepcopy(built['indicator_states'])、adapter_meta=copy.deepcopy(built['meta'])（两个独立深拷贝，实际同次执行，不重复adapter/门控/归一化、不新增/推断字段）；包括该路径产生真实fault/unavailable；_reject L179–186及region_config_missing/config_invalid等提前返回两键均显式null，D7绑定拒绝经_reject；保持原ValueError及异常行为，不吞异常/不伪造快照、不改已有字段/版本/算法/可信印记/资格/参数；无第三键，不为补丁重开M1–M6。不增加CI步骤、不改旧测试、不新增文件。原输出含缺键的异常态亦保持原状；若快照本身不安全JSON、需要额外生产字段/版本或改计算，停工报告，不自行扩范围。两键是独立可变副本，非不可篡改凭证；保留同次可信调用/身份/配置绑定，P1不能仅信裸回声或外部字典。
+- P0.5验收：实际正常B、A1/A2 unavailable、A1b adapter已运行的M4 fault、C7早期M2 fault、C8身份拒绝、实际缺区域配置及D7拒绝出口（能构造则实际调用，不能如实说明源码覆盖/原因），显式null vs 有快照；D7默认与显式候选接线、D1 degraded/零值、全局低覆盖、D3成分与缺失；用真实adapter执行观测或独立对照核实新键等于同次实际产物、一次执行且非mock成功；深拷贝双向/嵌套隔离（修改新键不污染joint/loaded、原gating/scores/d7_online及下一次消费，反向亦然）；实际基线与补丁同样输入/配置/窗口对照，剔除新增两键后原输出深相等（旧版用独立worktree/可信基线，不手写期望），M5/M6输出与确认结果不变，合法场景严格JSON allow_nan=False；明确未产字段PENDING。保留63主体断言，完成上面小项与新测试，原8步回归实际执行、双CI各13/13（P0/P0.5仍未接CI，独立完整stdout需HEAD/命令/Python/exit及评论），交精确HEAD/Tree/Base/实际增量累计/白名单/对照证据，停工Draft待独立审查，不自行合并。通过后才另行授权P1 csi_explain/schema/test及CI等，Web接入后置。#30仍bc875ae1383da1c64fee4adbe839040bad55e265 Draft，v3.27不变；M6 CLOSED、M7-P1/M8/W3/W4 HOLD，正式csi/level恒null/formal=false、候选参数未冻结、D2/D5 pending、D8诊断、旧stash及RQ3/硬件纪律保持。
+
+**2026-12-21 #33 M7-P0独立复审 / v3.33（历史裁定，当前以v3.34为准）**：
 - #33 HEAD50f29ebbdf1f3539d0f012e8dfbf034c4db8e2fd / Tree7ad4d587bb2a4794f0ee6335170134d80b218932 / Base6da51d2b21017cbc13abc0acf6c5aa80fcdf8b04，ahead2/behind0，Open Draft mergeable；完整recursive tree未截断，唯一新增checkpoint test844行（blob8f553f39282d983492e116d9e5b224e2aff1f288）、设计doc398行（blob02b9c20348d83d00a65b3c4c686392b4843524f9），累计+1242/-0。Push50832608210/PR50832721066各13/13，csi-rules jobs156883485491/156883874506原始日志八步106/138/51/156/100/136/82/164条PASS（各933、0 FAIL），前main CI50747813102各13/13。P0未接CI，源码静态48断言（44直接check+4 null_contract），Agent报告48 PASS/0 FAIL，PR正文/文档仅摘要，尚无原始stdout且PR无交付评论；未本机复跑，不能声称独立执行。A1配置层关键D3缺失、A2真实D6样本不足均实际调用trusted_consume→integrate→M5→M6，接受证据路径设计；A1b实际fault边界、B pending及M5手算方向、D多触发及D3单席位设计通过主体审查；不是生产M7输出验收。
 - 限定A（doc L210–224,301–319/test L279–339,L365–498）：文档仅允许fired+density_hint发布，错误吞掉B合格pending仅fired的即时提示，与已会签机制3独立于N确认冲突。分列原始mechanism3与原始density_hint（不存在保持null），M7 human_review可在严格核验同源、实际D1可靠、usable严格true/coverage有限达门槛/有效标定、可信显式候选线、无身份/证据/资格矛盾后按已产出fired证据即时表达，不重算触发、不伪造density_hint；A1/A2局部缺失与全局失败分开，B2不足域只fired的发布策略明确为保守暂不发布/PENDING待会签，不能一概把所有无hint都禁掉；empty_valid_set必无可靠D1触发，unmatched分支静态分析标未实测。A1测试L330和doc L224误称全局质量不达标，实际全局合格但M6中断仅debug，改准确。C9 M5单字段篡改不等同#31原始M4 gate拼接；补原#31同构gate/顶层矛盾独立负例，及区域/窗口/参考或配置错配（C8现仅session）；A2/B补严格全局质量/标定/同源D1实际证据断言，B确认普通等级pending但拟可信提示成立，至少一组无触发对照；用P0测试级证据检查明确区分干净M4与矛盾，不写生产模块、不升debug、不重复驱动M6。
 - 限定B（doc L235–270,288–348）：纠正已会签四字段为data_origin=synthetic、run_mode=replay、purpose=candidate、formal_scoring_permitted=false，candidate/candidate_only独立附加；不得用data_origin={synthetic,replay}/evidence_class替代。Web v0.3 final_qualification顶层是candidate_met/candidate_not_met/not_evaluable枚举，上游布尔/reasons另存；domain_sets.A/V/V_score/critical、window_config与time_basis等已定路径逐项列映射，候选base/adjusted/等级属于扩展非现有v0.3可直接消费；不宣称无破坏性兼容，列须双方会签/版本迁移及W2保持不消费。local_eligible表示局部可计算展示，不能等同raw V或adapter.scoring_eligible，后者亦不能直接等同最终V_score；明确raw资格与最终归一化资格，未知留PENDING；三层原因分别来源，D2/D5 pending、D7默认与显式区分、D8诊断。候选分值当前发布同时要求M5可信聚合及M6当前有效且同源，rejected/interrupted/not_evaluable/旧窗时即使M5数值存在也不得发布为当前，保留必要debug；denominator/weights空集合与null约定统一。config_version+digest仅附列不能自动隔离现有Web scope，明确综合静态配置身份纳入scope既定三配置身份的版本/内容策略（含ROI/标定/参考digest、门控/M5/M6静态快照，不含每窗结果），提议而非冻结。明确schema草案顶层路径、必填/类型/null/枚举、schema版本候选及结构/语义校验策略；原始字段缺口保留，不写schema生产文件。
@@ -591,4 +597,4 @@ roi_v2.1 已入 main：验证全幅 ROI 使用连续几何坐标 [0,W]×[0,H]；
 
 维护规则（负责人 2026-11-28 明确长期要求）：每次与工作进度有关的复审结束后，审查助手必须在同一轮同步更新仓库 handoff.md，先读取最新 main、只更新本文件、安全提交、远端回读、报告 commit/变更范围/CI。遇并发冲突或权限不足明确说明，不能假报成功。重要裁定、人员/Agent 所有权变更、阶段出口、PR 合并和研究方法冻结均应记录。短周期运行日志留在 PROGRESS 或实验记录，不在 handoff 中复制所有输出。交接时优先给下一对话最新仓库 URL、handoff.md 和刚收到的 Agent 汇报。
 
-**当前主线：#19/#21/#22/#23/#24/#25/#26/#27/#28/#29/#31/#32均已合并；M6 ACCEPT WITH SCOPE · CLOSED，#33 M7-P0 ADJUST WITH PARTIAL ACCEPTANCE（v3.33限定收尾，P1/上游补丁/M8 HOLD），#30 W2 ADJUST WITH PARTIAL ACCEPTANCE（v3.27保持）；W3/W4 HOLD，D2/D5 pending、D8 diagnostic_only、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
+**当前主线：#19/#21/#22/#23/#24/#25/#26/#27/#28/#29/#31/#32均已合并；M6 ACCEPT WITH SCOPE · CLOSED，#33 M7-P0 ACCEPT WITH SCOPE（v3.34，P0.5限定留痕授权，P1/M8 HOLD），#30 W2 ADJUST WITH PARTIAL ACCEPTANCE（v3.27保持）；W3/W4 HOLD，D2/D5 pending、D8 diagnostic_only、正式评分禁止；夏采购完成、设备到货验收待证据，A1等设备、A4结项、A2/A3备用。无新训练或量化。**
