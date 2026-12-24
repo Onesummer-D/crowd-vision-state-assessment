@@ -14,6 +14,15 @@ ACCEPTANCE 完成限定整改——限定 A（机制 3 证据映射三层区分�
 测试、不修改 Web 合同。手算对照值修正：D3=60.0、base=50.833325（旧文档
 20.0/40.8333 为误记）。
 
+**本轮更新（2026-12-24，M7-P0.5）**：按 handoff v3.34《PR #33｜M7-P0.5
+上游最小留痕补丁实施授权》完成两键只读留痕补丁实施与配套验收，并同步关闭
+P0 剩余小项（§五.1 B 无触发对照补齐 D6 上下文、§五.2 C10 gating 拼接
+反例、§五.3 合同文字收口）——不单独开启整改轮次。生产文件
+`code/scripts/csi_window_integration.py` 仅新增两返回键（白名单第一项，
+仅限新增两键及相关返回出口）；专项测试扩至 **90 项断言全部 [PASS]**
+（原 63 条语义保留）；表 3 最小补丁由 PENDING 转为已实施；§一表 1 新增两
+键来源行（READY）。M7-P1 生产实现继续 HOLD。
+
 ## 0. 精确基线与范围
 
 | 项 | 值 |
@@ -24,6 +33,8 @@ ACCEPTANCE 完成限定整改——限定 A（机制 3 证据映射三层区分�
 | 新增文件（白名单，仅此两个） | `docs/CSIM7输出合同与实施准备.md`、`code/tests/test_csi_explain_checkpoint.py` |
 | 未触碰 | M1–M6 生产模块、#28/#31/#32 已验收产物、既有测试、CI、Web、handoff、根合同 |
 | 执行环境 | 仓库根目录，`python code/tests/test_csi_explain_checkpoint.py`（托管 Python，全绿） |
+| M7-P0.5 基线业务 HEAD | `06c078ba902cfc46b2881876f91dbcc3ddbbb255`（Tree `6e2ea7c7cd161748897ddf861eaf98cef79472cd`，授权 main `d1317763afcd673c3a1b500dec1e50f602fa779f`） |
+| M7-P0.5 修改文件（白名单三项） | `code/scripts/csi_window_integration.py`（唯一授权修改的既有生产文件，仅限新增两键及相关返回出口）、`code/tests/test_csi_explain_checkpoint.py`、本文档 |
 
 合成证据隔离声明：全部区域配置、参考界、候选阈值线（high_density_threshold /
 mech2_candidate_lines / M5 floors / M6 等级配置）均为合成测试夹具
@@ -84,8 +95,10 @@ M7 必须遵守的消费纪律（授权书 §三）：
 | 身份回声 | `identity_echo` | 仅展示，不作可信依据 |
 | 窗口边界/索引 | `window.frame_start/frame_end/index` | |
 | 时间基 | `time_base` | FIXED_FPS_TIME_BASE，视频相对时间 |
-| 窗口配置 | `window_config` | normalize 后快照 |
+| 窗口配置 | `window_config` | normalize 后快照；按 Web v0.3 既有 `window_config` 路径发布 |
 | 版本 | `integration_version` / `rules_config_version` | |
+| adapter 指标状态快照 | `indicator_states_snapshot` | **READY（M7-P0.5 已实施）**：同一次实际 adapter 执行的逐域原始指标状态（status/reason/value/scoring_eligible/可选 components、unit、samples）独立深拷贝；**目前没有 local_eligible**（实际 adapter `_state` 不生产该字段，局部展示资格映射留待 M7-P1，禁止虚构） |
+| adapter 元数据快照 | `adapter_meta` | **READY（M7-P0.5 已实施）**：同次执行的窗口 usable/覆盖留痕、标定摘要、生效 gating_params、D7 在线状态、d8 诊断标记等独立深拷贝；其中实际 gating_params 不含完整 candidate_test_labeled 留痕，完整可信显式配置仍须由同次受信任调用侧提供 |
 | 正式合同字段 | `csi=None, level=None, formal_scoring_permitted=False, candidate_only=True` | 恒值，直接透传 |
 
 **表 2：可信 joint / loaded 产物直读（rq2_joint_consume.py:482–544）**
@@ -104,44 +117,62 @@ M7 必须遵守的消费纪律（授权书 §三）：
 | 逐帧明细 | `joint.per_frame` | |
 | **末次有效帧/时刻** | `loaded.frame_status` → 取状态有效末帧 | **禁止复制 end_ts**；A1 实测末次有效帧 19（30 帧窗）→ last_valid_ts = 19/fps（视频相对） |
 
-**表 3：现有模块**未保留**、M7 解释输出**必需**的字段（PENDING，需上游只读留痕扩展）**
+**表 3：现有模块**未保留**、M7 解释输出**必需**的字段（原 PENDING；M7-P0.5 最小留痕补丁已实施，见下文）**
 
 | 缺失字段 | 现位置 | 必要性 |
 | --- | --- | --- |
 | adapter `indicator_states` 逐域原始值/单位/样本数/`scoring_eligible` | `csi_window_adapter.py:437` `build_indicator_states` 返回 `{"indicator_states","meta"}`，integrate_window（csi_window_integration.py:943）消费后**未保留**到输出 | D1 peak_per_m2 原始值与评分主标量、D3 成分原始值、D4 原始速度、D6 逆向比例的"原始指标解释"层（合同 §五.C）必须有来源；C5 标定无效时 raw=null 的展示依据 |
 | adapter `meta`（窗口 usable、覆盖率、trend_realtime 快照等） | 同上 | 质量快照与全局质量判定的同源留痕 |
 
-**最小补丁提案（限定 C7 完善版；本阶段不实施，尚未授权修改上游生产模块）**：
+**最小补丁实施（M7-P0.5，handoff v3.34 授权，2026-12-24 已完成）**：
 
-- **字段**：integrate_window 返回字典新增两键：
+- **字段**：integrate_window 返回字典新增两键（唯一授权生产变更，仅限
+  新增两键及相关返回出口）：
   - `indicator_states_snapshot`：`copy.deepcopy(built["indicator_states"])`
     —— **同一次实际 adapter 执行**的逐域指标状态快照（原始值/单位/样本数/
-    scoring_eligible/local_eligible），非重算、非另起一次 adapter 调用；
+    scoring_eligible 及可选 components），非重算、非另起一次 adapter 调用；
+    **adapter `_state` 目前不生产 local_eligible，本补丁禁止虚构该字段**
+    （局部展示资格的映射留待 M7-P1 独立解决）；
   - `adapter_meta`：`copy.deepcopy(built["meta"])` —— 同次执行的 adapter
-    元数据（窗口 usable/覆盖率/trend_realtime 快照、D7 在线状态等）。
-- **隔离**：两键均为只读深拷贝，与输入 joint/loaded 及输出其余字段隔离；
-  下游修改快照不影响模块内部状态。
-- **出口覆盖**：
-  - 正常集成出口（返回处附带两键，integrated）；
-  - 真实故障出口（fault）与缺配置出口（reject/_reject）：凡已执行 adapter
-    者同样附带（证据留痕不随出口丢失）；**未执行 adapter 的提前拒绝出口**
-    （身份核验失败等，adapter 尚未运行）返回 `null` 或显式缺失状态键
-    （如 `"adapter_not_executed": true`），禁止伪造空指标状态；
-  - 版本/身份/配置留痕：两键内容本身不含版本字段，版本与身份沿用返回
-    字典既有 `integration_version`/`rules_config_version`/`identity_echo`/
-    `reference_config`/`window_config`，补丁不新增版本语义。
-- **文件**：`code/scripts/csi_window_integration.py`（仅返回处与 fault/
-  reject 出口，约 :870–1021 区间）。
-- **必要性**：见表 3；无此留痕 M7 只能输出归一化分值，无法满足"参与指标
-  原始值可回溯"的合同目标，也无法区分原始指标层与归一化层。
+    元数据（窗口 usable/覆盖率/trend_realtime 快照、生效 gating_params、
+    D7 在线状态、d8 诊断标记等）。其中实际 gating_params 不含完整
+    candidate_test_labeled 留痕，完整可信显式配置仍须由同次受信任调用侧
+    提供。
+- **隔离**：两键均为只读深拷贝，与输入 joint/loaded 及输出其余字段隔离
+  （专项 F2 实测：双向修改不互染、下一窗口消费不受影响、嵌套对象独立）。
+- **出口覆盖（实测，专项 F1）**：
+
+| 出口 | 两新增字段 |
+| --- | --- |
+| 正常完成 adapter（B 可聚合窗，实测） | 实际快照 |
+| adapter 已执行，M4 unavailable（A1/A2 关键域缺失，实测） | 实际快照 |
+| adapter 已执行，M4 fault（A1b 增长基线缺失，实测） | 实际快照 |
+| 身份核验提前拒绝（C8 会话错配等，实测） | 均为 null |
+| M2 区域配置缺失（两区 ROI 仅配置 A 消费 B，实测） | 均为 null |
+| M2 配置非法提前 fault（C7，实测） | 均为 null |
+| D7 绑定提前拒绝（源码覆盖：三处均经 `_reject`，adapter 未执行） | 均为 null |
+
+  D7 提前拒绝出口真实构造不可行（D7 统计由同次受信任调用内部生成、绑定
+  恒一致，不伪造内部状态触发），按授权书 §四.A 以源码覆盖登记：
+  adapter 执行前全部 6 处返回出口均为 `_reject`（两键 null，C8 实测）
+  或两键显式 null 的 M2 提前返回（C7 与区域配置缺失实测）。未执行
+  adapter 时不得构造空指标快照。
+- **文件**：`code/scripts/csi_window_integration.py`
+  （`_reject`、M2 两处提前返回、正常集成最终返回）。
+- **语义保持**：不再次运行 adapter、M4、M3 或任何指标计算；保持已验收的
+  计算、门控、归一化、资格、身份及配置语义与既有字段/版本/异常处理
+  （含 ValueError）行为（专项 F3 与跨版本基线对照实测）。
 - **反例**：若 M7 自行从 joint 产物重算 adapter 逻辑则违反"只读组装不做新
   计算"；若从 `scores` 快照反推原始值则 D1 在标定无效（raw=null）等场景
   无据可依。
 - **影响**：纯只读深拷贝附带，不改任何计算语义、不改变既有键；既有测试
-  均按键名断言，新增键不破坏回归（本阶段已实际验证既有测试全绿，见 §四）。
+  均按键名断言，新增键不破坏回归（csi-rules 八步骤与双 CI 各 13/13 全绿，
+  本分支实测）。
 - **继续 PENDING 的字段**：D1 mean 辅助展示口径确认、n_excluded_pairs、
-  det_coverage（N/A 语义）、D7 正式接线、D2/D5 生产实现——均保持 PENDING，
-  本补丁不解决。
+  det_coverage（N/A 语义）、D7 正式接线、D2/D5 生产实现、adapter
+  local_eligible 生产——均保持 PENDING，本补丁不解决。两个快照为独立
+  可变副本，不属于不可篡改身份凭证，不得仅凭两个字典就宣称任意外部输入
+  可信。
 
 ---
 
@@ -207,7 +238,7 @@ density_hint；M5 不聚合；M6 打断、当前分值/等级 null、无可信�
 | 机制 3 即时可得 | 首窗即 existing_evidence.mechanism3.fired=true，**不等第三个同级窗口** |
 | 普通确认不受影响 | 首窗 counter=1 pending、confirmed=null、human_review_recommended=false |
 | 拟可信即时提示证据成立（限定 A1） | 普通等级仍 pending，但 fired + usable 严格 true + 覆盖达标 + 标定有效 + D1∈V + 同源身份核验全部通过——允许依据已产生的 fired 证据即时表达人工核查提示（不等待普通等级确认） |
-| 无触发对照（限定 A3） | 同一可信场景候选线抬到实际密度之上 → 机制 3 无触发、无 hint，M6 existing_evidence=null、human_review_recommended=false |
+| 无触发对照（限定 A3 + P0.5 §五.1 修正） | 同一可信场景、相同实际身份/references/D6 准入上下文/共享门槛及 M5 配置（仅抬高候选线、各自独立 LevelTracker）→ 两组均 aggregated/evaluated 且 base/adjusted/counter/level 一致，唯有机制 3 触发证据变化；机制 3 无触发、density_hint 明确断言为 None；existing_evidence 检查具体机制项为空（允许含空机制项及 note 的字典，不强制整个字典为 null） |
 | 不反向推导 | 证据来自 M4 独立判定；level_candidate 仅由 adjusted 映射 |
 
 **B2 M4 分支差异（限定 C2 修正）**：该分支判据为 **M4 原始有效集合
@@ -230,6 +261,7 @@ density_hint；M5 不聚合；M6 打断、当前分值/等级 null、无可信�
 | C8 身份错配（限定 A3 扩充） | 会话 / 区域（zone_id）/ 窗口索引 / 参考配置内容摘要 / 窗口配置快照五类错配均实测 integration_state=rejected，无评分无提示证据 |
 | C9 #31 C2 矛盾拼接证据（M5 侧） | 同一干净输出重算 M5 实际聚合（对账基准）；拼接证据 M6 实质对账拒绝（interrupted、existing_evidence=null、human_review=false、当前分值/等级 null），篡改证据仅 debug_evidence 留痕，**不得成为可信提示** |
 | C9b #31 C2 同构结构矛盾（限定 A3 新增） | M4 实际 gating/scores 与顶层集成结构矛盾（顶层 V_score 被剥离 D1）→ M5 交叉对账拒绝（not_aggregated，原因含 mismatch/insufficient_valid_domains）；M6 interrupted、existing_evidence=null、human_review_recommended=false、当前分值/等级 null——拼接结构不得成为可信提示 |
+| C10 #31 C2 同构 gating 拼接反例（P0.5 §五.2 新增） | 仅在负例中以 A1 实际产生的 gating 替换 B 的 gating（gate 与顶层集成结构矛盾）→ M5 对账拒绝（not_aggregated）；M6 interrupted、existing_evidence=null、human_review_recommended=false、当前分值/等级 null——不得将任何调试证据升级为可信提示 |
 
 **D 多触发与 D3 解释完整性**
 
@@ -262,7 +294,7 @@ density_hint；M5 不聚合；M6 打断、当前分值/等级 null、无可信�
 | --- | --- | --- | --- |
 | critical_domain_not_valid（A1/A2 实测） | ✔ | ✔ | 触发证据 + 全局质量 + 标定 + D1∈V + 同源身份核验通过 → 可即时表达人工核查提示 |
 | B 型首窗高密度（B 实测：unavailable 以外、质量全通过） | ✔ | 有/无按实际 | **允许仅依据已产生的 fired 证据即时表达**（B 场景实测：hint 存在；hint 缺失时 fired 仍成立也不吞掉证据），不等待普通等级确认 |
-| insufficient_valid_domains（B2 实测，M4 原始 |V|<4） | ✔ | **无此字段** | **保守暂不发布**，标注"待会签策略"；**不得扩大为"所有无 hint 场景均禁止发布"** |
+| insufficient_valid_domains（B2 实测，M4 原始 |V|<4） | ✔ | **无此字段** | **保守暂不发布**，标注"待会签策略"；**提示发布策略仍 PENDING**（M7-P1 及后续会签前不得发布 B2 型提示）；**不得扩大为"所有无 hint 场景均禁止发布"** |
 | empty_valid_set | 必无可靠 D1 触发（静态源码分析：空有效集合无 D1 ∈ V 资格） | 无 | 不发布；**证据范围为静态源码分析，无实际测试证据**，标注待补 |
 | unmatched_computable_conditions | 源码显示同 critical_domain_not_valid 机制（静态分析） | 同左（静态分析） | 暂不单独制定映射；**区分静态源码分析与实际测试证据**，该分支无实测，列 PENDING 待补实测 |
 | fault（A1b/C7 实测） | 无 | 无 | 不发布（结果四态 fault） |
@@ -274,6 +306,17 @@ density_hint；M5 不聚合；M6 打断、当前分值/等级 null、无可信�
 未知质量信息不得自动认定合格。C4（低覆盖）、C5（标定无效）、C6（degraded）、
 A1（中断路径 debug_evidence，全局质量合格但 M6 打断）均已实测不得生成可信
 提示；A1 场景与"全局质量不达标"严格区分（限定 A2）。
+
+### 2.4 M7-P0.5 两键留痕专项验收结果（2026-12-24，授权书 §四 A/B/C）
+
+专项测试 `code/tests/test_csi_explain_checkpoint.py` §F（90 项断言中的
+F1–F3 共 14 项，全部实测 `[PASS]`）：
+
+| 验收项 | 实测结论 |
+| --- | --- |
+| A. 实际出口覆盖 | B 正常可聚合窗两键为实际快照（D1–D7 全键、D1=6/49 手算一致、usable/覆盖留痕）；A1/A2（adapter 已执行、M4 unavailable）与 A1b（adapter 已执行、M4 fault）两键仍为实际快照；C7（M2 config_invalid）、C8（身份拒绝）、实际区域配置缺失（两区 ROI 仅配置 A 消费 B）两键均为 null；D7 默认入口 adapter_meta.d7_online 保守 pending、显式候选接线 integrated/computable 且 d7_online 实际留痕；D7 提前拒绝经源码覆盖登记（三处 `_reject`，adapter 未执行）；C6 D1 degraded（status=degraded、scoring_eligible=false）、C4 低覆盖（usable=false、覆盖 0.7）、E2 空有效观测（覆盖 0.0）均如实留痕；真实零值（D7 n_excluded=0）与 D3 成分状态（N_stag=2、growth=2.0 与 M3 快照一致）正确区分 0 与 null |
+| B. 深拷贝隔离 | 对真实 adapter 调用观察计数：同次 integrate_window 仅执行一次（非 mock）；两快照与同次实际产物值相等但对象独立（嵌套对象亦不同一，非浅拷贝）；修改快照嵌套字段不污染 joint/loaded（可信印记与载荷摘要不变）、gating/scores/d7_online 与实际 adapter 产物；污染后同 joint 下一窗口真实消费不受影响；反向修改既有返回与实际 adapter 产物来源不污染已返回快照 |
+| C. 原计算行为不变 | 同一实际合成输入/配置/窗口在补丁 HEAD 与独立旧版 worktree（基线 `06c078ba902cfc46b2881876f91dbcc3ddbbb255` 实际执行，非手写预期）对照：剔除新增两键后 B/A1/A1b/C7/C8/D7 的 integrate_window 输出、M5 聚合、M6 确认结果**全部深度相等**；同输入重跑剔除两键深度相等、M5/M6 一致；合法输出及两新增快照通过严格 JSON `allow_nan=False` 序列化（未出现新的非有限数值或不可序列化对象） |
 
 
 ---
@@ -290,8 +333,8 @@ A1（中断路径 debug_evidence，全局质量合格但 M6 打断）均已实�
 | --- | --- | --- | --- |
 | schema_version / contract_version | string | 由 M7 写入方提供，候选阶段独立版本化 | READY（设计） |
 | session_id / zone_id | string | integrate_window `identity_echo` + joint.meta 同源核验 | READY |
-| window_id.index / frame_start / frame_end | int | integrate_window `window`；同一次调用绑定 | READY |
-| revision / generated_at | int（Unix） | **由可信调用或结果写入方提供**，M7 不维护持久化修订计数 | READY（职责边界已划清） |
+| window_id.index / frame_start / frame_end | int | integrate_window `window`；同一次调用绑定；**按 Web v0.3 既有 `window_id` / `window_config` 路径设计**，不新造路径 | READY |
+| revision / generated_at | 正整数 / int | **revision 为正整数修订号；generated_at 独立为 Unix 时间**——均由可信调用或结果写入方提供，M7 不维护持久化修订计数 | READY（职责边界已划清） |
 | FPS / 窗口长度 / 更新步长 | number / int / int | joint.meta.fps、joint.meta.window_config（window_frames/step_frames） | READY |
 | start_ts / end_ts | 秒，视频相对 | window.frame_start/frame_end ÷ fps（时间基 FIXED_FPS_TIME_BASE） | READY |
 | **last_valid_frame / last_valid_ts** | int / 秒，视频相对 | `loaded.frame_status` 实际末次有效观测；**禁止直接复制 end_ts**（A1 实测帧 19） | READY |
@@ -307,14 +350,16 @@ A1（中断路径 debug_evidence，全局质量合格但 M6 打断）均已实�
 
 四集合分列保留：`applicable`（A）、`raw_valid_set`（V）、`V_score`、
 `critical`，并核验 V_score ⊆ V ⊆ A、Critical ⊆ A（M5 已独立重算保证）。
+**A/V/V_score/Critical 只允许 D1–D7**；D8 为 diagnostic_only 独立诊断，
+不进入评分集合、不参与 denominator、不占用集合席位。
 
 **域级资格三层严格区分（限定 B2）**，不得混同，未知信息保持 PENDING：
 
 | 资格 | 语义 | 实际来源 |
 | --- | --- | --- |
-| local_eligible | 局部可计算/展示资格（adapter 指标状态局部判定） | adapter indicator_states（**PENDING，见 §一表 3 最小补丁**） |
+| local_eligible | 局部可计算/展示资格（adapter 指标状态局部判定） | adapter indicator_states（**M7-P0.5 补丁后快照已可读，但实际 adapter `_state` 目前不生产 local_eligible**——禁止虚构；局部展示资格映射留待 M7-P1 独立解决） |
 | 原始门控资格 | 域进入原始有效集合 | M4 `raw_valid_set`（V） |
-| 最终归一化评分资格 | 域参与归一化评分 | M3/M4 `V_score`（归一化参考有效域）及 M1 window_density 的 scoring_eligible |
+| 最终归一化评分资格 | 域参与归一化评分 | **最终 V_score 取实际 M3 输出**（M3 `evaluate_scores` 归一化后有效域）；M1 window_density 的 scoring_eligible 仅为原始层资格留痕，**不得替代/反推最终 V_score** |
 
 **Web v0.3 已会签路径映射（限定 B2）**：四集合按真实 Web 路径发布为
 `domain_sets.A / domain_sets.V / domain_sets.V_score / domain_sets.critical`
@@ -358,7 +403,14 @@ interrupted / not_evaluable 或旧窗结果时，即使 M5 已产生数值，**�
 | 实际门控参数 | 门控参数快照（high_density_threshold、mech2_candidate_lines、candidate_test_labeled） | 受信任调用侧随输出留痕 |
 | M5 静态下限配置 | mechanism2.config_version + config_snapshot（含未触发线） | M5 输出 |
 | M6 等级配置 | config_snapshot.level_config_version + caution_min/high_min/confirm_windows | M6 输出 |
+| D6 方向与准入配置 | 实际生效主方向配置内容摘要（`direction_config_digest`：方向向量+版本）+ 单向准入证据配置（basis/版本/留痕） | integrate_window D6 复核留痕（**P0.5 收口：纳入完整静态身份考虑**） |
+| D7 候选开关 | `allow_d7_candidate` 显式候选接线开关 + D7 统计配置版本（csi-dwell-online config_version） | integrate_window / adapter_meta（**P0.5 收口：纳入完整静态身份考虑**） |
 | 规则配置版本 | `rules_config_version` | integrate_window/M5/M6 |
+
+**动态内容边界（P0.5 收口）**：M5 `config_snapshot` 中每窗动态触发结果
+（mechanism2.triggers、applied_floor、constraint_applied 等）**不得进入
+静态身份摘要**——静态身份仅取配置版本与快照内容（含未触发线），动态触发
+结果属每窗输出载荷。
 
 **与已会签 Web scope 的兼容（docs/CSI本地Web接口.md §5.1）**：Web scope
 为不透明 ID，由服务端生成并映射三项配置身份——`config_version`（参考/阈值
@@ -366,8 +418,9 @@ interrupted / not_evaluable 或旧窗结果时，即使 M5 已产生数值，**�
 身份；session_id 与 zone_id 单独传递，与 scope 共同构成五元组。本方案的
 ROI/标定/门控参数/M5/M6 配置身份**不改变 scope 三项配置身份的定义**，而是
 作为候选扩展载荷中的附加身份摘要随结果发布；M7 侧生成 scope 的职责仍归
-Web 服务端。**不能仅新增 digest 就宣称现有 Web 已完成配置隔离**——上述
-完整身份方案须与 Web 侧逐项对账后才会签。
+Web 服务端。**静态配置身份不能仅附加 digest 就宣称实现 scope 隔离；
+不能仅新增 digest 就宣称现有 Web 已完成配置隔离**——上述完整身份方案
+（含 D6 方向与准入配置、D7 候选开关）须与 Web 侧逐项对账后才会签。
 
 **版本迁移与待会签事项**：候选分值与等级属于**新增扩展载荷**，不是现有
 v0.3 已可直接消费字段；Web v0.3 的既有字段（domain_sets/final_qualification
@@ -379,7 +432,8 @@ v0.3 已可直接消费字段；Web v0.3 的既有字段（domain_sets/final_qua
 
 候选 schema 版本提议：`csi-result-candidate/0.2`（契约版本随复审递增）。
 目标 JSON 顶层路径与必填规则（结构校验归 JSON Schema；跨字段关系、集合
-关系、有限数值、同源身份归程序语义校验）：
+关系、有限数值、同源身份归程序语义校验）；身份与时间字段按 Web v0.3
+既有 `window_id` / `window_config` 路径设计：
 
 | 顶层路径 | 类型 | 必填 | null 条件 | 枚举/约束 |
 | --- | --- | --- | --- | --- |
@@ -390,14 +444,14 @@ v0.3 已可直接消费字段；Web v0.3 的既有字段（domain_sets/final_qua
 | formal_scoring_permitted / candidate_only | boolean | ✔ | — | false / true（严格布尔） |
 | session_id / zone_id | string | ✔ | — | 非空 |
 | window_id.index / frame_start / frame_end | integer | ✔ | — | 非负整数，start ≤ end |
-| revision / generated_at | integer | ✔（写入方提供） | — | Unix 时间 |
+| revision / generated_at | integer | ✔（写入方提供） | — | revision 为正整数修订号；generated_at 独立为 Unix 时间 |
 | fps / window_length / step_frames | number/integer | ✔ | — | 正数 |
 | time_basis | string | ✔ | — | video_relative |
 | start_ts / end_ts / last_valid_ts | number | ✔ | last_valid_ts 无有效观测时为 null | 视频相对秒 |
 | last_valid_frame | integer/null | ✔ | 本窗口无有效观测为 null | 限定窗口闭区间 |
 | raw_gate_state | string | ✔ | — | computable/partial/unavailable/fault |
 | final_qualification | string | ✔ | — | candidate_met/candidate_not_met/not_evaluable |
-| domain_sets.A/V/V_score/critical | array | ✔ | — | 元素 ∈ D1–D8 且满足子集关系（程序语义校验） |
+| domain_sets.A/V/V_score/critical | array | ✔ | — | 元素 ∈ D1–D7（**D8 独立诊断，不进入集合**）且满足子集关系（程序语义校验） |
 | local_eligible / scoring_eligible | object | PENDING | adapter 未执行/未知为 null | 见 §一表 3 |
 | aggregate_state / evaluation_state | string | ✔ | — | aggregated/not_aggregated；evaluated/idempotent_replay/interrupted/rejected/not_evaluable |
 | csi_base_candidate / csi_adjusted_candidate / level_candidate / confirmed_level_candidate | number/string/null | ✔（可 null） | 资格不成立/M6 非当前有效时 null | 分值 0–100 有限数 |
@@ -539,11 +593,45 @@ Web `human_review` 的 `evidence_checked/recommended` 使用严格布尔值，�
    文件）。本阶段未将 P0 专项测试接入 CI：**双 CI 13/13 绿灯
    仅证明既有回归通过**，P0 验收依据为本节独立实际运行证据。
 
+### M7-P0.5 交付补充（2026-12-24，handoff v3.34 授权）
+
+9. **两键留痕补丁实施**：`code/scripts/csi_window_integration.py` 仅新增
+   `indicator_states_snapshot` / `adapter_meta` 两返回键（同一次实际
+   adapter 执行产物的独立深拷贝）及 adapter 未执行提前出口的两键 null
+   出口（`_reject` + M2 两处提前返回）；不重跑 adapter/M4/M3、不改任何
+   既有计算/门控/归一化/资格/身份/配置语义与异常行为。
+10. **专项验收（§2.4，专项测试 §F 共 14 项新增断言，全部实测 [PASS]）**：
+    出口覆盖、深拷贝隔离、原计算行为不变三项要求全部满足；跨版本基线
+    对照采用**独立旧版 worktree**（基线 `06c078ba902cfc46b2881876f91dbcc3d
+    dbbb255` 实际执行，非手写预期字典）：剔除新增两键后 B/A1/A1b/C7/C8/D7
+    输出、M5 聚合、M6 确认**全部深度相等**；合法输出及快照通过严格 JSON
+    `allow_nan=False` 序列化。
+11. **P0 剩余小项同步关闭**：§五.1 B 无触发对照补齐实际身份/references/
+    D6 准入上下文（此前遗漏 D6 domain_context），仅改变高密度候选线、
+    各自独立 LevelTracker，两组 base/adjusted/counter/level 一致、唯有
+    机制 3 触发证据变化，density_hint 明确断言 None，existing_evidence
+    检查具体机制项为空；§五.2 C10 原 #31 C2 同构 gating 拼接反例（A1
+    实际 gating 负例替换）实测 M5 对账拒绝、M6 无可信当前证据；§五.3
+    合同文字收口十项见 §一/§三标注。
+12. **回归与基线**：csi-rules 原八步骤完整回归 **933 PASS / 0 FAIL**
+    （M2 106 / M4 138 / 接线 51 / M3 156 / D7 100 / 集成 136 / M5 82 /
+    M6 164，各退出码 0，Python 3.12.16）；其余纯标准库与 numpy/scipy
+    CI 步骤本地实跑全绿；依赖 cv2/onnx/ultralytics 的 RQ3 步骤本分支
+    未触碰相关代码，由 push 后 GitHub 双 CI 13/13 验证。检查点专项
+    **90 PASS / 0 FAIL**（原 63 条主体断言语义保留 + 新增 27 条）。
+    精确基线：业务 HEAD `06c078ba902cfc46b2881876f91dbcc3ddbbb255`
+    （Tree `6e2ea7c7cd161748897ddf861eaf98cef79472cd`，开工前已 fetch
+    核验并与授权值一致），授权 main `d1317763afcd673c3a1b500dec1e50f602fa779f`
+    （本地 main 已同步）。
+
 ---
 
 ## 五、停工声明
 
-限定整改轮已完成复审裁定范围内的全部工作，**保持 Draft 正式停工，等待限定
-复审**：不自行合并、不进入 M7-P1、不启动 M8/M9 新专项、不修改 Web。M7-P1
-与上游留痕补丁（`indicator_states_snapshot`/`adapter_meta`）仍 HOLD，待复审
-通过及补丁单独授权。旧 stash 保留，正式评分关闭，候选参数未冻结。
+限定整改轮与 M7-P0.5 留痕补丁轮均已完成各自授权范围内的全部工作，
+**保持 Draft 正式停工，等待独立复审**：不自行合并、不进入 M7-P1、不启动
+M8/M9 新专项、不修改 Web。M7-P1 生产实现继续 HOLD（含 adapter
+local_eligible 局部展示资格映射）；上游两键留痕补丁已按 handoff v3.34
+限定授权实施完毕，待复审。本轮不创建生产 Schema、不修改已会签 Web 合同
+（Schema 草案、候选扩展版本及 Web 兼容方案仍待 P1 及后续会签）。旧 stash
+保留，正式评分关闭，候选参数未冻结。

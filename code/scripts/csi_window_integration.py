@@ -177,10 +177,15 @@ def _is_str(v):
 
 
 def _reject(identity_echo, reasons):
-    """保守拒绝：结构化原因，不出任何数值/资格。"""
+    """保守拒绝：结构化原因，不出任何数值/资格。
+
+    M7-P0.5 留痕补丁：adapter 尚未执行，两快照均为 null（禁止伪造空
+    指标快照）。"""
     return {"integration_state": "rejected",
             "rejection_reasons": list(reasons),
             "identity_echo": identity_echo,
+            "indicator_states_snapshot": None,
+            "adapter_meta": None,
             "candidate_only": True,
             "formal_scoring_permitted": False,
             "csi": None, "level": None}
@@ -875,6 +880,8 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
                 "raw_valid_set": [], "V_score": [],
                 "scores": None, "gating": None,
                 "d7_online": None,
+                "indicator_states_snapshot": None,
+                "adapter_meta": None,
                 "reference_config": {
                     "config_version": references["config_version"],
                     "digest": reference_config_digest(references)},
@@ -894,6 +901,8 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
                 "applicable": [], "critical": [],
                 "raw_valid_set": [], "V_score": [],
                 "scores": None, "gating": None, "d7_online": None,
+                "indicator_states_snapshot": None,
+                "adapter_meta": None,
                 "reference_config": {
                     "config_version": references["config_version"],
                     "digest": reference_config_digest(references)},
@@ -1001,6 +1010,12 @@ def integrate_window(*, joint, loaded, zone, window_index, identity,
             "d7_online": built["meta"].get("d7_online"),
             "d7_note": d7_note,
             "d6_note": d6_note,
+            # ---- M7-P0.5 留痕补丁：同一次实际 adapter 执行的两快照 ----
+            # （独立深拷贝，与输入 joint/loaded 及输出其余字段隔离；
+            # 不重算、不再次运行 adapter/M4/M3/任何指标计算）
+            "indicator_states_snapshot": copy.deepcopy(
+                built["indicator_states"]),
+            "adapter_meta": copy.deepcopy(built["meta"]),
             "reference_config": {
                 "config_version": references["config_version"],
                 "digest": reference_config_digest(references)},

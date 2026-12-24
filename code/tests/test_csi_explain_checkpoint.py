@@ -58,10 +58,29 @@ PR #33 独立复审裁定 ADJUST WITH PARTIAL ACCEPTANCE（限定整改轮，
 **M6 状态消费纪律**：M6（LevelTracker）为有状态模块，每个窗口结果
 仅消费一次；本文件每个 tracker 实例按场景独立，拒绝结果不重复消费。
 
+M7-P0.5 上游最小留痕补丁专项（handoff v3.34 授权，2026-12-24，同轮同步
+关闭 P0 剩余小项，不单独开启整改轮次）：
+- 生产补丁（csi_window_integration.py）：integrate_window 仅新增两键
+  `indicator_states_snapshot` / `adapter_meta`（同一次实际 adapter 执行的
+  独立深拷贝）；adapter 未执行的提前出口（_reject/M2 提前返回）两键均为
+  null，禁止伪造空指标快照。
+- F 专项（§四.A/B/C）：实际出口覆盖（B/A1/A2/A1b 实际快照；C7/C8/区域
+  配置缺失 null；D7 默认 pending 与显式接线；D1 degraded/低覆盖/空观测/
+  真实零值/D3 成分状态）；深拷贝隔离（观察真实 adapter 调用仅执行一次、
+  双向修改隔离、下一窗口消费不受影响）；原计算行为不变（同输入重跑剔除
+  两键深相等、M5/M6 一致、严格 JSON allow_nan=False）。
+- §五.1：B 无触发对照补齐实际身份/references/D6 准入上下文（此前遗漏
+  D6 domain_context），仅改变高密度候选线，各自独立 LevelTracker。
+- §五.2：C10 原 #31 C2 同构反例——负例以 A1 实际 gating 替换 B gating。
+- 跨版本基线对照（独立旧版 worktree 06c078b 实际执行）：剔除两键后
+  B/A1/A1b/C7/C8/D7 输出、M5 聚合、M6 确认全部深度相等（证据见 PR #33
+  交付评论）。
+
 用法（仓库根目录）：
     python code/tests/test_csi_explain_checkpoint.py
 """
 import copy
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -72,6 +91,7 @@ sys.path.insert(0, str(REPO / "tests"))
 
 import csi_rules as cr                            # noqa: E402
 import csi_window_integration as wi               # noqa: E402
+import csi_window_adapter as wa                   # noqa: E402
 import csi_aggregate as m5                        # noqa: E402
 import csi_inmv as m3                             # noqa: E402
 import csi_level as m6                            # noqa: E402
@@ -591,30 +611,64 @@ def main():
               str({"usable": win_b.get("usable"),
                    "coverage": win_b.get("coverage"),
                    "calib": cal_b.get("valid")}))
-        # B 无触发对照（限定 A3）：同一可信场景把候选线抬到实际密度之上
-        # → 机制 3 无触发证据，M6 existing_evidence 为 null。
+        # B 无触发对照（限定 A3 + P0.5 §五.1 同步收口）：与 B 正向保持
+        # 相同实际身份、references、D6 准入上下文、共享门槛及 M5 配置，
+        # 仅抬高高密度候选线；各自独立 LevelTracker。
         wd_b = (joint_b["windows"][1].get("window_density") or {}).get("A") \
             or {}
         peak_b = _num(wd_b.get("peak_per_m2"))
+        gp_boff = {"high_density_threshold":
+                   (peak_b + 0.01) if peak_b is not None else HDT + 1.0,
+                   "candidate_test_labeled": True}
         out_boff = integrate(joint_b, loaded_b, 1, references=refs_b,
-                             gating_params={
-                                 "high_density_threshold":
-                                 (peak_b + 0.01) if peak_b is not None
-                                 else HDT + 1.0,
-                                 "candidate_test_labeled": True})
+                             gating_params=gp_boff, identity=ident_b,
+                             domain_context=d6_ctx(joint_b, ident_b))
         agg_boff = m5.aggregate_candidate(copy.deepcopy(out_boff))
         tr_boff = m6.LevelTracker(LV_CFG)
         lv_boff = tr_boff.consume(copy.deepcopy(out_boff), agg_boff)
-        check("B 无触发对照：候选线高于实际密度 → 机制 3 无触发证据、M6 "
-              "existing_evidence=null、human_review_recommended=false",
-              ((out_boff.get("gating") or {}).get("trigger_evidence") or {})
-              .get("mechanism3") is None
-              and (out_boff.get("gating") or {}).get("density_hint") is None
-              and lv_boff.get("existing_evidence") is None
+        g_boff = out_boff.get("gating") or {}
+        ev_boff = lv_boff.get("existing_evidence")
+        check("B 无触发对照：同身份/references/D6 上下文/共享门槛（仅抬高候选"
+              "线、独立 LevelTracker）→ 两组均 aggregated/evaluated 且 base、"
+              "adjusted、counter、level 一致，唯有机制 3 触发证据变化（P0.5 "
+              "§五.1）",
+              agg_boff.get("aggregate_state") == "aggregated"
+              and lv_boff.get("evaluation_state") == "evaluated"
+              and agg_boff.get("csi_base_candidate")
+              == agg_b.get("csi_base_candidate")
+              and agg_boff.get("csi_adjusted_candidate")
+              == agg_b.get("csi_adjusted_candidate")
+              and lv_boff.get("candidate_csi") == lv_b.get("candidate_csi")
+              and lv_boff.get("level_candidate") == lv_b.get("level_candidate")
+              and lv_boff.get("confirmation", {}).get("counter")
+              == lv_b.get("confirmation", {}).get("counter")
+              and (g_boff.get("trigger_evidence") or {}).get("mechanism3")
+              is None
+              and m3_b.get("fired") is True,
+              str({"base_off": agg_boff.get("csi_base_candidate"),
+                   "base_on": agg_b.get("csi_base_candidate"),
+                   "counter_off": lv_boff.get("confirmation", {})
+                   .get("counter"),
+                   "m3_off": (g_boff.get("trigger_evidence") or {})
+                   .get("mechanism3")}))
+        check("B 无触发对照：候选线高于实际密度 → 机制 3 无触发证据、"
+              "density_hint 明确断言为 None、human_review_recommended=false",
+              g_boff.get("density_hint") is None
               and lv_boff.get("human_review_recommended") is False,
-              str({"m3": ((out_boff.get("gating") or {})
-                          .get("trigger_evidence") or {}),
-                   "existing": lv_boff.get("existing_evidence")}))
+              str({"m3": (g_boff.get("trigger_evidence") or {}),
+                   "hint": g_boff.get("density_hint")}))
+        # P0.5 §五.1：正常无触发时 existing_evidence 仍可能是含空机制项及
+        # note 的字典——检查具体机制项为空，不强制整个字典为 null。
+        ev_boff_m3 = (ev_boff or {}).get("mechanism3") \
+            if isinstance(ev_boff, dict) else None
+        check("B 无触发对照：existing_evidence 检查具体机制项为空（允许含空"
+              "机制项及 note 的字典，不强制整个字典为 null，P0.5 §五.1）",
+              ev_boff is None
+              or (isinstance(ev_boff, dict)
+                  and (ev_boff_m3 is None or ev_boff_m3 == {}
+                       or ev_boff_m3.get("fired") is not True)
+                  and ev_boff.get("density_hint") is None),
+              str(ev_boff))
         null_contract("B M6 输出", lv_b)
 
         # ---- B2. M4 分支覆盖如实记录：insufficient_valid_domains 分支
@@ -888,6 +942,35 @@ def main():
                    "reasons": lv_c9b.get("rejection_reasons")}))
         null_contract("C9b M6 输出", lv_c9b)
 
+        # C10（P0.5 §五.2）：原 #31 C2 同构反例——仅在负例中以 A1 实际
+        # 产生的 gating 替换 B 的 gating，形成 gate 与顶层集成结构矛盾
+        # （A1：瓶颈区 entry、unavailable/critical_domain_not_valid；B：
+        # corridor、computable）→ M5 对账拒绝、M6 不产生可信当前证据。
+        out_c10 = copy.deepcopy(out_b)
+        out_c10["gating"] = copy.deepcopy(out_a1["gating"])
+        agg_c10 = m5.aggregate_candidate(copy.deepcopy(out_c10))
+        reasons_c10 = agg_c10.get("not_aggregated_reasons") or []
+        check("C10: A1 实际 gating 负例拼接替换 B gating（gate 与顶层结构"
+              "矛盾）→ M5 对账拒绝、不聚合",
+              agg_c10.get("aggregate_state") == "not_aggregated"
+              and len(reasons_c10) > 0
+              and any("mismatch" in r or "insufficient" in r
+                      for r in reasons_c10),
+              str(reasons_c10))
+        tr_c10 = m6.LevelTracker(LV_CFG)
+        lv_c10 = tr_c10.consume(copy.deepcopy(out_c10), agg_c10)
+        check("C10: 矛盾 gating 拼接不得成为可信提示（M6 interrupted、"
+              "existing_evidence=null、human_review_recommended=false、当前"
+              "分值/等级 null）",
+              lv_c10.get("evaluation_state") == "interrupted"
+              and lv_c10.get("existing_evidence") is None
+              and lv_c10.get("human_review_recommended") is False
+              and lv_c10.get("candidate_csi") is None
+              and lv_c10.get("confirmed_level_candidate") is None,
+              str({"state": lv_c10.get("evaluation_state"),
+                   "reasons": lv_c10.get("rejection_reasons")}))
+        null_contract("C10 M6 输出", lv_c10)
+
         # ============================================================
         # D. 多触发与 D3 解释完整性
         # ============================================================
@@ -1107,12 +1190,293 @@ def main():
                    "coverage": win_e2.get("coverage"),
                    "last_valid_frame": lv_e2}))
 
+        # ============================================================
+        # F. M7-P0.5 上游最小留痕补丁专项（两键只读快照，授权书 §三/§四）
+        # ============================================================
+        # ---- F1. 实际出口覆盖 ------------------------------------------
+        snap_b = out_b.get("indicator_states_snapshot")
+        meta_b = out_b.get("adapter_meta")
+        check("F1 B 正常可聚合窗口：adapter 正常完成 → 两键为同次实际快照"
+              "（D1–D7 全键；D1 原始峰值密度=手算 6/49；adapter_meta 窗口"
+              " usable=true/覆盖 1.0 留痕）",
+              isinstance(snap_b, dict)
+              and sorted(snap_b.keys()) == ["D1", "D2", "D3", "D4", "D5",
+                                            "D6", "D7"]
+              and isinstance(meta_b, dict)
+              and _num((snap_b.get("D1") or {}).get("value")) is not None
+              and abs(snap_b["D1"]["value"] - round(PEAK_6, 6)) < 1e-9
+              and (meta_b.get("window") or {}).get("usable") is True
+              and abs((meta_b.get("window") or {}).get(
+                  "valid_frame_coverage") - 1.0) < 1e-9,
+              str({"D1": (snap_b or {}).get("D1"),
+                   "window": (meta_b or {}).get("window")}))
+        check("F1 A1/A2：adapter 已执行、M4 unavailable（关键域缺失）→ 两键"
+              "仍为实际快照（证据留痕不随出口丢失）",
+              isinstance(out_a1.get("indicator_states_snapshot"), dict)
+              and isinstance(out_a1.get("adapter_meta"), dict)
+              and isinstance(out_a2.get("indicator_states_snapshot"), dict)
+              and isinstance(out_a2.get("adapter_meta"), dict))
+        check("F1 A1b：adapter 已执行、M4 fault（前窗增长基线缺失）→ 两键仍为"
+              "实际快照（fault 出口不吞掉已执行证据）",
+              isinstance(out_a1b.get("indicator_states_snapshot"), dict)
+              and isinstance(out_a1b.get("adapter_meta"), dict))
+        check("F1 C7：M2 config_invalid 提前 fault（adapter 未执行）→ 两键"
+              "均为 null（不构造空指标快照）",
+              out_c7.get("indicator_states_snapshot") is None
+              and out_c7.get("adapter_meta") is None)
+        check("F1 C8：身份核验提前拒绝（adapter 未执行）→ 两键均为 null",
+              out_c8.get("integration_state") == "rejected"
+              and out_c8.get("indicator_states_snapshot") is None
+              and out_c8.get("adapter_meta") is None)
+        # 实际区域配置缺失：两区 ROI 仅配置 A → B 域 M2 region_config_missing
+        zones_ab_local = {"camera_id": "cam_01",
+                          "coordinate_system": "image_px_top_left_y_down",
+                          "zones": [{"name": "A", "type": "corridor",
+                                     "x1": 0, "y1": 0, "x2": 49, "y2": 100},
+                                    {"name": "B", "type": "open",
+                                     "x1": 50, "y1": 0, "x2": 100,
+                                     "y2": 100}]}
+        calib_rm = dict(wiring.CALIB, session_id="sess_f_rm")
+        d_rm = wiring.make_dir(td / "f_rm", dets_b, trks_b, n_frames=40,
+                               calib=calib_rm, session="sess_f_rm",
+                               zones_cam=zones_ab_local)
+        loaded_rm, joint_rm = wi.trusted_consume(
+            d_rm, coverage_min=WC["coverage_min"],
+            window_frames=WC["window_frames"],
+            step_frames=WC["step_frames"],
+            zone_cfgs={"A": tw.CFG_A}, min_samples=WC["min_samples"])
+        out_rm = wi.integrate_window(
+            joint=joint_rm, loaded=loaded_rm, zone="B", window_index=1,
+            identity=tw.make_identity(joint_rm, "B", 1, refs_b),
+            references=refs_b,
+            current_scopes={"D4": dict(tw.D4_SCOPE)},
+            domain_context=None, allow_d7_candidate=False,
+            gating_params=gp_m3)
+        check("F1 区域配置缺失：M2 region_config_missing 提前退出（adapter 未"
+              "执行）→ 两键均为 null",
+              (joint_rm.get("meta", {}).get("csi_applicability", {})
+               .get("B", {}).get("region_config_missing") is True
+               and out_rm.get("output_state") == "unavailable"
+               and out_rm.get("indicator_states_snapshot") is None
+               and out_rm.get("adapter_meta") is None),
+              str({"state": out_rm.get("output_state"),
+                   "reason": out_rm.get("reason")}))
+        # D7 默认 pending 与显式候选接线（真实模块接线，非伪造统计）
+        check("F1 D7 默认入口：adapter_meta.d7_online 保守 pending（null）、"
+              "d7_note 标注未开启",
+              (meta_b.get("d7_online") is None
+               and "未开启" in (out_b.get("d7_note") or "")),
+              str({"d7_online": (meta_b or {}).get("d7_online"),
+                   "note": out_b.get("d7_note")}))
+        out_d7 = wi.integrate_window(
+            joint=joint_b, loaded=loaded_b, zone="A", window_index=1,
+            identity=ident_b, references=refs_b,
+            current_scopes={"D4": dict(tw.D4_SCOPE)},
+            domain_context=d6_ctx(joint_b, ident_b),
+            allow_d7_candidate=True, gating_params=gp_m3)
+        check("F1 D7 显式候选接线：integrated/computable、两键为实际快照且 "
+              "adapter_meta.d7_online 为实际统计留痕（与顶层 d7_online 一致，"
+              "D7 指标状态含真实值与样本数）",
+              out_d7.get("integration_state") == "integrated"
+              and out_d7.get("output_state") == "computable"
+              and isinstance(out_d7.get("indicator_states_snapshot"), dict)
+              and isinstance((out_d7.get("adapter_meta") or {})
+                             .get("d7_online"), dict)
+              and (out_d7.get("adapter_meta") or {}).get("d7_online")
+              == out_d7.get("d7_online")
+              and _num((out_d7["indicator_states_snapshot"].get("D7") or {})
+                       .get("value")) is not None,
+              str({"state": out_d7.get("integration_state"),
+                   "d7": (out_d7.get("adapter_meta") or {})
+                   .get("d7_online")}))
+        # D7 提前拒绝（前缀对账/d7_binding/d7_fps）：三处均经 _reject 出口，
+        # 且 D7 统计由同次受信任调用内部生成、绑定恒一致——真实构造无法在
+        # 不伪造内部状态的情况下触发该出口。按授权书 §四.A 明确说明原因并
+        # 以源码覆盖登记（不伪造成功结果）：adapter 执行前的全部返回出口
+        # 均为 _reject（两键 null，C8 实测）或两键显式 null 的 M2 提前返回
+        # （C7 与本 F1 区域配置缺失实测）。
+        src_wi = Path(wi.__file__).read_text(encoding="utf-8")
+        seg_pre = src_wi.split("def integrate_window", 1)[1]
+        seg_pre = seg_pre.split("built = wa.build_indicator_states", 1)[0]
+        check("F1 D7 提前拒绝：源码覆盖——adapter 执行前 6 处返回出口中 D7 "
+              "三处拒绝均经 _reject（两键 null），M2 两处提前返回显式 null",
+              seg_pre.count("return _reject(") == 4
+              and seg_pre.count('return {"integration_state": "integrated"')
+              == 2
+              and seg_pre.count('"indicator_states_snapshot": None') == 2
+              and seg_pre.count('"adapter_meta": None') == 2,
+              str({"reject": seg_pre.count("return _reject("),
+                   "early": seg_pre.count(
+                       'return {"integration_state": "integrated"')}))
+        # D1 degraded / 低覆盖 / 真实零值 / D3 成分状态
+        check("F1 C6 D1 degraded：快照如实留痕（status=degraded、"
+              "scoring_eligible=false），与 M4 剥夺资格一致",
+              (out_c6.get("indicator_states_snapshot") or {}).get(
+                  "D1", {}).get("status") == "degraded"
+              and (out_c6.get("indicator_states_snapshot") or {}).get(
+                  "D1", {}).get("scoring_eligible") is False
+              and "D1" not in (out_c6.get("raw_valid_set") or []),
+              str((out_c6.get("indicator_states_snapshot") or {}).get("D1")))
+        check("F1 C4 低覆盖：adapter_meta.window.usable=false、覆盖 0.7 如实"
+              "留痕（全局质量不达标）",
+              (out_lo4.get("adapter_meta") or {}).get("window", {})
+              .get("usable") is False
+              and abs((out_lo4.get("adapter_meta") or {}).get("window", {})
+                      .get("valid_frame_coverage") - 0.7) < 1e-9,
+              str((out_lo4.get("adapter_meta") or {}).get("window")))
+        check("F1 E2 空有效观测：adapter_meta.window 覆盖 0.0、usable=false "
+              "如实留痕",
+              (out_e2.get("adapter_meta") or {}).get("window", {})
+              .get("usable") is False
+              and (out_e2.get("adapter_meta") or {}).get("window", {})
+              .get("valid_frame_coverage") == 0.0,
+              str((out_e2.get("adapter_meta") or {}).get("window")))
+        check("F1 真实零值与 D3 成分状态：D7 显式接线 n_excluded=0 以真实 0 "
+              "留痕（非 null）；B 快照 D3 两成分原始值（N_stag=2、growth=2.0）"
+              "与 M3 快照一致",
+              (out_d7.get("adapter_meta") or {}).get("d7_online", {})
+              .get("n_excluded") == 0
+              and (snap_b.get("D3") or {}).get("components")
+              == {"N_stag": n_raw, "growth_per_s": g_raw},
+              str({"n_excluded": (out_d7.get("adapter_meta") or {})
+                   .get("d7_online", {}).get("n_excluded"),
+                   "D3": (snap_b or {}).get("D3")}))
+
+        # ---- F2. 深拷贝隔离（观察真实调用，不 mock 成功结果）----------
+        calls = {"n": 0}
+        real_build = wa.build_indicator_states
+        captured = {}
+
+        def spy_build(*args, **kwargs):
+            calls["n"] += 1
+            built = real_build(*args, **kwargs)
+            captured["built"] = built
+            return built
+
+        wi.wa.build_indicator_states = spy_build
+        try:
+            out_spy = integrate(joint_b, loaded_b, 1, references=refs_b,
+                                gating_params=gp_m3, identity=ident_b,
+                                domain_context=d6_ctx(joint_b, ident_b))
+        finally:
+            wi.wa.build_indicator_states = real_build
+        snap_spy = out_spy["indicator_states_snapshot"]
+        meta_spy = out_spy["adapter_meta"]
+        check("F2: adapter 同次实际执行仅一次（对真实调用观察计数=1，不 mock、"
+              "不重跑、不另起调用）",
+              calls["n"] == 1,
+              str(calls))
+        check("F2: 两快照与同次实际 adapter 产物值相等但为独立深拷贝（嵌套对象"
+              "亦不同一，非浅拷贝冒充）",
+              snap_spy == captured["built"]["indicator_states"]
+              and meta_spy == captured["built"]["meta"]
+              and snap_spy is not captured["built"]["indicator_states"]
+              and meta_spy is not captured["built"]["meta"]
+              and snap_spy["D1"] is not captured["built"]
+              ["indicator_states"]["D1"]
+              and meta_spy["window"] is not captured["built"]["meta"]
+              ["window"])
+        # 修改快照嵌套字段 → 不污染 joint/loaded/gating/scores/d7_online
+        joint_digest_before = wi._joint_digest(joint_b)
+        loaded_digest_before = wi.loaded_payload_digest(loaded_b)
+        gating_before = copy.deepcopy(out_spy["gating"])
+        scores_before = copy.deepcopy(out_spy["scores"])
+        d7_before = copy.deepcopy(out_spy["d7_online"])
+        snap_spy["D1"]["value"] = 999.9
+        snap_spy["D3"]["components"]["N_stag"] = 999
+        meta_spy["window"]["usable"] = "forged"
+        check("F2: 修改快照嵌套字段不污染 joint/loaded（可信印记与载荷摘要"
+              "不变）、不污染 gating/scores/d7_online、不回写实际 adapter "
+              "产物",
+              wi._joint_digest(joint_b) == joint_digest_before
+              and wi.loaded_payload_digest(loaded_b) == loaded_digest_before
+              and out_spy["gating"] == gating_before
+              and out_spy["scores"] == scores_before
+              and out_spy["d7_online"] == d7_before
+              and captured["built"]["indicator_states"]["D1"]["value"]
+              != 999.9,
+              str({"joint_digest": wi._joint_digest(joint_b)
+                   == joint_digest_before}))
+        # 不影响下一次真实窗口消费（同 joint 窗 2 真实消费）
+        ident_b_w2 = tw.make_identity(joint_b, "A", 2, refs_b)
+        out_spy_w2 = integrate(joint_b, loaded_b, 2, references=refs_b,
+                               gating_params=gp_m3, identity=ident_b_w2,
+                               domain_context=d6_ctx(joint_b, ident_b_w2))
+        check("F2: 污染快照后同 joint 下一窗口真实消费不受影响（integrated、"
+              "新快照为真实值而非污染值）",
+              out_spy_w2.get("integration_state") == "integrated"
+              and _num((out_spy_w2["indicator_states_snapshot"].get("D1") or {})
+                       .get("value")) is not None
+              and abs(out_spy_w2["indicator_states_snapshot"]["D1"]["value"]
+                      - round(PEAK_6, 6)) < 1e-9,
+              str({"state": out_spy_w2.get("integration_state"),
+                   "D1": (out_spy_w2.get("indicator_states_snapshot") or {})
+                   .get("D1")}))
+        # 反向：修改既有返回/实际来源 → 不污染已返回快照
+        out_spy["gating"]["reason"] = "forged"
+        out_spy["scores"]["V_score"] = []
+        captured["built"]["indicator_states"]["D4"]["value"] = -1.0
+        check("F2: 反向修改既有返回（gating/scores）与实际 adapter 产物来源均"
+              "不污染已返回快照",
+              snap_spy["D1"]["value"] == 999.9
+              and snap_spy["D3"]["components"]["N_stag"] == 999
+              and meta_spy["window"]["usable"] == "forged"
+              and snap_spy["D4"]["value"] != -1.0,
+              str({"D1": snap_spy["D1"], "D4": snap_spy["D4"]}))
+
+        # ---- F3. 原计算行为不变（同输入重跑 + 严格序列化；跨版本基线
+        #      深相等对照证据见 PR 交付评论：独立旧版 worktree 06c078b）--
+        out_b2 = integrate(joint_b, loaded_b, 1, references=refs_b,
+                           gating_params=gp_m3, identity=ident_b,
+                           domain_context=d6_ctx(joint_b, ident_b))
+
+        def _strip_new(d):
+            return {k: v for k, v in d.items()
+                    if k not in ("indicator_states_snapshot", "adapter_meta")}
+
+        check("F3: 同一实际合成输入/配置/窗口重跑，剔除新增两键后 integrate_"
+              "window 输出深度相等（原计算行为不变）",
+              _strip_new(out_b2) == _strip_new(out_b))
+        agg_b3 = m5.aggregate_candidate(copy.deepcopy(out_b2))
+        agg_b4 = m5.aggregate_candidate(copy.deepcopy(out_b2))
+        check("F3: M5 聚合重跑深度一致（base/adjusted/denominator 不变）",
+              agg_b3 == agg_b4
+              and agg_b3.get("csi_base_candidate")
+              == agg_b.get("csi_base_candidate")
+              and agg_b3.get("csi_adjusted_candidate")
+              == agg_b.get("csi_adjusted_candidate"))
+        tr_b3 = m6.LevelTracker(LV_CFG)
+        lv_b3 = tr_b3.consume(copy.deepcopy(out_b2),
+                              m5.aggregate_candidate(copy.deepcopy(out_b2)))
+        check("F3: M6 等级映射与持续确认一致（首窗 evaluated/pending、"
+              "level 由 adjusted 映射）",
+              lv_b3.get("evaluation_state") == "evaluated"
+              and lv_b3.get("level_candidate")
+              == m6.map_level(agg_b.get("csi_adjusted_candidate"), LV_CFG)
+              and lv_b3.get("confirmation", {}).get("counter") == 1)
+        json_ok = True
+        json_err = ""
+        try:
+            json.dumps(out_b2, sort_keys=True, ensure_ascii=False,
+                       allow_nan=False)
+            json.dumps(out_b2["indicator_states_snapshot"], sort_keys=True,
+                       ensure_ascii=False, allow_nan=False)
+            json.dumps(out_b2["adapter_meta"], sort_keys=True,
+                       ensure_ascii=False, allow_nan=False)
+        except (TypeError, ValueError) as e:
+            json_ok, json_err = False, str(e)
+        check("F3: 合法输出及两新增快照通过严格 JSON allow_nan=False 序列化"
+              "（无非有限数值/不可序列化对象）",
+              json_ok, json_err)
+
 
 if __name__ == "__main__":
     main()
     if FAILS:
         print("\nM7-P0 同源证据检查点失败用例：", FAILS)
         raise SystemExit(1)
-    print("\nM7-P0 同源证据检查点全部通过：A1/A2 并发正例、B 即时提示独立 "
-          "+ M4 分支覆盖、C 负向证据（含结构矛盾同构反例）、D 多触发与 D3 "
-          "解释完整性、E last_valid_frame 闭区间纪律")
+    print("\nM7-P0/P0.5 同源证据检查点全部通过：A1/A2 并发正例、B 即时提示独立 "
+          "+ M4 分支覆盖 + 无触发对照（同身份/D6 上下文）、C 负向证据（含 "
+          "C9/C9b 结构矛盾及 C10 gating 拼接反例）、D 多触发与 D3 解释完整性、"
+          "E last_valid_frame 闭区间纪律、F M7-P0.5 两键留痕专项（出口覆盖/深"
+          "拷贝隔离/行为不变）")
