@@ -1,0 +1,35 @@
+
+> crowd-vision-web-prototype@0.1.0 test:browser
+> node scripts/browser-test.mjs
+
+PASS  页面走查 /
+PASS  页面走查 /zone
+PASS  页面走查 /history
+PASS  页面走查 /quality
+PASS  页面走查 /device
+PASS  页面走查 /about
+PASS  区域卡片下钻（fault 卡） — http://127.0.0.1:7964/?mode=fixture#/zone?session=S1&zone=D
+PASS  fault 详情无伪造指标/末次观测
+PASS  下钻 S1/D 后切区域 A（不被旧 query 拉回）
+PASS  下钻后切会话 S2（不被旧路由拉回 S1）
+PASS  no_data 区域 C 可下钻展示 no_data 窗口
+PASS  历史窗口 W034 真实零值
+PASS  历史窗口 W035 缺失不填零
+PASS  历史窗口快速切换后详情一致
+PASS  会话切换 S1→S2 质量不串用
+PASS  会话往返 S2→S1 恢复
+PASS  未核验证据提示被抑制（区域 B）
+PASS  标定无效物理密度缺失
+PASS  D7 pending 无候选分值（INMV 列为 —） — INMV="—"
+PASS  键盘 Tab 可达（导航/控件可聚焦）
+PASS  移动端 375px 无横向溢出 / — scrollWidth 超出 0px
+PASS  移动端 375px 无横向溢出 /zone — scrollWidth 超出 0px
+PASS  移动端 375px 无横向溢出 /history — scrollWidth 超出 0px
+PASS  移动端 375px 无横向溢出 /quality — scrollWidth 超出 0px
+PASS  移动端 390px 无横向溢出 / — scrollWidth 超出 0px
+PASS  移动端 390px 无横向溢出 /zone — scrollWidth 超出 0px
+PASS  移动端 390px 无横向溢出 /history — scrollWidth 超出 0px
+PASS  移动端 390px 无横向溢出 /quality — scrollWidth 超出 0px
+PASS  断网运行：非本地请求拦截计数 — 0 个外部请求
+
+浏览器验收：29/29 通过；外部请求 0 个

@@ -173,7 +173,10 @@ describe('时间因果链：start ≤ last_observed ≤ end ≤ generated', () =
 
 describe('历史快照不回填最新窗口属性', () => {
   it('snapshotByWindow（历史窗口）：真实窗口起止、面积留空、域明细不回放', async () => {
-    const snap = await fixtureProvider.snapshotByWindow('S1', 'A', 'W034')
+    const res = await fixtureProvider.snapshotByWindow('S1', 'A', 'W034')
+    expect(res.kind).toBe('ok')
+    if (res.kind !== 'ok') return
+    const snap = res.snapshot
     expect(snap.windowStart).toBe('2026-12-10T14:20:00+08:00')
     expect(snap.windowEnd).toBe('2026-12-10T14:25:00+08:00')
     expect(snap.windowEnd <= snap.generatedAt).toBe(true)
@@ -184,12 +187,16 @@ describe('历史快照不回填最新窗口属性', () => {
   })
 
   it('历史故障/无数据窗口状态如实回放', async () => {
-    const fault = await fixtureProvider.snapshotByWindow('S1', 'D', 'W038')
-    expect(fault.status).toBe('fault')
-    expect(fault.lastObservedAt).toBeNull()
-    const gap = await fixtureProvider.snapshotByWindow('S1', 'A', 'W035')
-    expect(gap.status).toBe('no_data')
-    expect(gap.counts.headcount).toBeNull()
+    const faultRes = await fixtureProvider.snapshotByWindow('S1', 'D', 'W038')
+    expect(faultRes.kind).toBe('ok')
+    if (faultRes.kind !== 'ok') return
+    expect(faultRes.snapshot.status).toBe('fault')
+    expect(faultRes.snapshot.lastObservedAt).toBeNull()
+    const gapRes = await fixtureProvider.snapshotByWindow('S1', 'A', 'W035')
+    expect(gapRes.kind).toBe('ok')
+    if (gapRes.kind !== 'ok') return
+    expect(gapRes.snapshot.status).toBe('no_data')
+    expect(gapRes.snapshot.counts.headcount).toBeNull()
   })
 })
 

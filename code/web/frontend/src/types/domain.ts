@@ -37,6 +37,7 @@ export type DomainEligibility =
   | 'not_applicable'
   | 'missing'
   | 'pending_config'
+  | 'config_not_ready'
   | 'diagnostic_only'
 
 export interface TripleId {
@@ -77,6 +78,9 @@ export interface DomainRecord {
   rawUnit: string | null
   /** 候选域分值 INMV（0–100）；无候选分值为 null */
   inmv: number | null
+  /** 域级双资格（v0.3 载荷透传）：原始质量门控资格 / 评分资格；D8 独立诊断域无资格字段 */
+  localEligible?: boolean | null
+  scoringEligible?: boolean | null
   /** D3 成分结构（仅 D3 使用）；参考界用于手算复核成分 0–1 分值 */
   d3Components?: {
     n_stag: number | null
@@ -117,8 +121,20 @@ export interface ZoneWindowSnapshot extends TripleId {
   criticalDims: string[]
   /** 历史回放标记：域明细与 V/V_score 评分资格不回放，不得继承最新窗口结果 */
   historicalReplay?: boolean
+  /** M4 原始质量门控（fault/unavailable/partial/computable）；载荷透传 */
+  rawGateState?: string | null
+  /** 最终候选资格（candidate_met/candidate_not_met/not_evaluable）；载荷透传 */
+  finalQualification?: string | null
   /** 人工核查：仅 evidenceChecked=true 才允许展示；独立于 level */
   humanReview: { reason: string; evidenceChecked: boolean } | null
+  /** 人工核查被抑制时的说明（如 evidence_checked=false），展示层据此提示 */
+  humanReviewSuppressed?: string | null
+  /** 数据来源（synthetic/authorized），HTTP 载荷映射；fixture 演示数据可不填 */
+  origin?: DataOrigin
+  /** 运行方式（replay/live），HTTP 载荷映射；fixture 演示数据可不填 */
+  runMode?: RunMode
+  /** 算法用途及许可（debug/candidate），HTTP 载荷映射；fixture 演示数据可不填 */
+  purpose?: AlgoPurpose
   csi: null
   level: null
   formalScoringPermitted: false

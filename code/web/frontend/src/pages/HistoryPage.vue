@@ -25,6 +25,8 @@ const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
 /** 详情局部错误：失败仅作用于详情区，不摧毁趋势列表，允许重新选择恢复 */
 const detailError = ref<string | null>(null)
+/** 200/no_data 合法空结果：第四态独立提示，不进入错误路径 */
+const detailNoData = ref<string | null>(null)
 
 const currentZone = computed(() => state.currentZoneId ?? zones.value[0] ?? '')
 
@@ -32,13 +34,19 @@ async function loadDetail() {
   const gen = guard.begin()
   detail.value = null // 切窗先清空旧快照，避免展示过期选择
   detailError.value = null
+  detailNoData.value = null
   const sid = state.currentSessionId
   const zid = currentZone.value
   if (!sid || !zid || !selectedWindowId.value) return
   try {
-    const snap = await appStore.provider.snapshotByWindow(sid, zid, selectedWindowId.value)
+    const res = await appStore.provider.snapshotByWindow(sid, zid, selectedWindowId.value)
     if (guard.isStale(gen)) return
-    detail.value = snap
+    if (res.kind === 'no_data') {
+      // 合法业务空结果：第四态提示，绝不落入错误处理路径
+      detailNoData.value = `窗口 ${selectedWindowId.value}：当前配置身份（${res.scopeId}）下无结果（no_data 合法空结果，非故障）`
+      return
+    }
+    detail.value = res.snapshot
   } catch (e) {
     if (guard.isStale(gen)) return
     detail.value = null
@@ -52,6 +60,7 @@ async function load() {
   detail.value = null
   loadError.value = null
   detailError.value = null
+  detailNoData.value = null
   loadState.value = 'loading'
   const sid = state.currentSessionId
   if (!sid) {
@@ -92,7 +101,7 @@ async function load() {
 }
 
 /** 单一入口：[会话, 区域] 任一变化（含初始化）只触发一次 load */
-watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+watch(() => [state.currentSessionId, state.currentZoneId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
 /** 路由离开：使未完成的旧请求失效 */
 onBeforeUnmount(() => {
@@ -160,6 +169,9 @@ const detailModel = computed(() => (detail.value ? buildZoneDetail(detail.value)
       <p v-if="detailModel.setViolations.length" class="hint-warn" style="margin: 8px 0 0">
         {{ detailModel.setViolations.join('；') }}
       </p>
+    </div>
+    <div v-else-if="detailNoData" class="empty-state" role="note">
+      {{ detailNoData }}（合法空结果；历史趋势仍可用，可重新选择窗口）
     </div>
     <div v-else-if="detailError" class="empty-state" role="alert">
       窗口详情加载失败：{{ detailError }}（错误仅作用于详情区，历史趋势仍可用；可重新选择窗口恢复）

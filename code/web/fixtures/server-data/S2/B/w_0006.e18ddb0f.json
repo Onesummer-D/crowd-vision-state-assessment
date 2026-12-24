@@ -1,0 +1,92 @@
+{
+ "schema_version": "0.3",
+ "contract_version": "1.2",
+ "config_version": "csi-candidate-0.1",
+ "rules_config_version": "csi-rules-v3.1",
+ "window_config": {
+  "window_frames": 300,
+  "step_frames": 300,
+  "min_samples": 200,
+  "coverage_min": 0.8,
+  "fps": 30.0
+ },
+ "scope_id": "sc-e18ddb0f68574ed1",
+ "candidate": true,
+ "data_origin": "synthetic",
+ "run_mode": "replay",
+ "purpose": "candidate",
+ "formal_scoring_permitted": false,
+ "status": "ok",
+ "zone_id": "B",
+ "session_id": "S2",
+ "window_id": {
+  "index": 6,
+  "revision": 1,
+  "frame_start": 1800,
+  "frame_end": 2099,
+  "start_ts": 60.0,
+  "end_ts": 69.966667,
+  "last_valid_frame": 2099,
+  "last_valid_ts": 69.966667
+ },
+ "time_basis": "video_relative",
+ "generated_at": 1766000091,
+ "csi": null,
+ "csi_null_reason": "formal_scoring_pending_signoff",
+ "level": null,
+ "metrics": [],
+ "diagnostics": [],
+ "human_review": {
+  "evidence_checked": false,
+  "recommended": false,
+  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
+ },
+ "device_fault": null,
+ "counts": {
+  "headcount": 9,
+  "area_m2": 120.0,
+  "frames_valid": 291,
+  "frames_total": 300,
+  "peak_density": 0.1083,
+  "peak_headcount": 13,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
+ },
+ "detail_missing": true,
+ "domain_sets": {
+  "A": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "V": null,
+  "V_score": null,
+  "critical": [
+   "D1",
+   "D3"
+  ]
+ },
+ "coverage": {
+  "valid_over_applicable": "3/6",
+  "scoring_over_valid": "3/3",
+  "min_valid_domains": 4
+ },
+ "raw_gate_state": "partial",
+ "final_qualification": "candidate_not_met",
+ "quality": {
+  "usable": true,
+  "valid_frame_coverage": 0.97,
+  "det_coverage": "N/A",
+  "track_obs_to_det_ratio": 0.802,
+  "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall",
+  "calibration": {
+   "valid": true,
+   "source": "synthetic",
+   "version": "syn-calib-0.1",
+   "reason": null
+  }
+ },
+ "detail_note": "历史评估明细未保存：V/V_score 与域级资格未知（不可用占位），非真实空集合"
+}

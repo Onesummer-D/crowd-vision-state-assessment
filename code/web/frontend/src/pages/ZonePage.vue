@@ -38,6 +38,8 @@ const selectedWindow = ref<string>('')
 const pendingWindow = ref<string | null>(null)
 const loadState = ref<'loading' | 'ready' | 'error' | 'empty'>('loading')
 const loadError = ref<string | null>(null)
+/** 200/no_data 合法空结果：第四态独立提示，不进入错误路径 */
+const noDataNotice = ref<string | null>(null)
 
 /** 下钻意图（一次性消费）：非法会话忽略；区域/窗口有效性在 load 中校验 */
 function applyRouteIntent() {
@@ -55,6 +57,7 @@ async function loadWindow() {
   const gen = guard.begin()
   snapshot.value = null // 切换窗口先清空旧快照，避免展示过期选择
   loadError.value = null
+  noDataNotice.value = null
   const sid = state.currentSessionId
   const zid = state.currentZoneId
   const wid = selectedWindow.value
@@ -64,9 +67,15 @@ async function loadWindow() {
   }
   loadState.value = 'loading'
   try {
-    const snap = await appStore.provider.snapshotByWindow(sid, zid, wid)
+    const res = await appStore.provider.snapshotByWindow(sid, zid, wid)
     if (guard.isStale(gen)) return
-    snapshot.value = snap
+    if (res.kind === 'no_data') {
+      // 合法业务空结果：第四态提示，绝不落入错误处理路径
+      noDataNotice.value = `区域 ${res.sessionId}/${res.zoneId} 在当前配置身份（${res.scopeId}）下无结果窗口：no_data 合法空结果，非故障`
+      loadState.value = 'ready'
+      return
+    }
+    snapshot.value = res.snapshot
     loadState.value = 'ready'
   } catch (e) {
     if (guard.isStale(gen)) return
@@ -81,6 +90,7 @@ async function load() {
   snapshot.value = null
   windows.value = []
   loadError.value = null
+  noDataNotice.value = null
   loadState.value = 'loading'
   const sid = state.currentSessionId
   if (!sid) {
@@ -136,13 +146,20 @@ async function load() {
 watch(() => [route.query.session, route.query.zone, route.query.window] as const, applyRouteIntent, {
   immediate: true,
 })
-watch(() => [state.currentSessionId, state.currentZoneId] as const, () => void load(), { immediate: true })
+watch(() => [state.currentSessionId, state.currentZoneId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
-/** 冷启动深链接：会话初始化完成（loading 结束且会话列表就绪）后补消费一次性路由意图（幂等） */
+/** 冷启动深链接：会话初始化完成（loading 结束且会话列表就绪）后补消费一次性路由意图。
+ * 仅消费一次：旧存活组件不得在后续 loading 波动时重放历史路由意图，
+ * 把用户已切换的会话/区域强行拉回（store 是唯一权威）。 */
+let coldStartIntentConsumed = false
 watch(
   () => state.loading,
   (loading) => {
-    if (!loading && state.sessions.length > 0) applyRouteIntent()
+    if (coldStartIntentConsumed) return
+    if (!loading && state.sessions.length > 0) {
+      coldStartIntentConsumed = true
+      applyRouteIntent()
+    }
   },
 )
 
@@ -185,6 +202,7 @@ function onWindowChange(wid: string) {
   </div>
   <div v-else-if="loadState === 'loading'" class="empty-state">正在加载…</div>
   <div v-else-if="loadState === 'empty'" class="empty-state">该区域暂无可展示窗口</div>
+  <div v-else-if="noDataNotice" class="empty-state" role="note">{{ noDataNotice }}（可切换其他窗口）</div>
 
   <template v-else-if="model">
     <div class="card" style="margin-bottom: 12px">

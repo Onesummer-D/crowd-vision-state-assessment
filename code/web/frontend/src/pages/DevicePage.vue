@@ -22,7 +22,7 @@ const STATUS_LABEL: Record<DeviceInfo['status'], string> = {
 
 <template>
   <h1 class="page-title">设备信息</h1>
-  <p class="page-sub">精简只读视图 · 无设备管理功能 · W1 未接入真实设备</p>
+  <p class="page-sub">精简只读视图 · 无设备管理功能 · v0.3 无设备信息来源，列表为空/未知，不凭服务可连接宣称设备正常</p>
 
   <div class="card">
     <div class="table-wrap">
@@ -37,6 +37,9 @@ const STATUS_LABEL: Record<DeviceInfo['status'], string> = {
           </tr>
         </thead>
         <tbody>
+          <tr v-if="devices.length === 0">
+            <td colspan="5" class="note">无设备信息来源（v0.3 未定义设备端点）：显示为空，不代表设备离线或正常</td>
+          </tr>
           <tr v-for="d in devices" :key="d.deviceId">
             <td class="mono">{{ d.deviceId }}</td>
             <td>{{ d.role }}</td>

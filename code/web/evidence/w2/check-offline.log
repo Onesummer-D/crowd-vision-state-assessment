@@ -1,0 +1,5 @@
+
+> crowd-vision-web-prototype@0.1.0 check:offline
+> node scripts/check-offline.mjs
+
+check:offline OK — 构建产物无外部 URL 引用

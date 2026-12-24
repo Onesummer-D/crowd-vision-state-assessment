@@ -1,0 +1,32 @@
+
+> crowd-vision-web-prototype@0.1.0 test:browser:http
+> node scripts/browser-test-http.mjs
+
+PASS  HTTP 页面走查 /
+PASS  HTTP 页面走查 /zone
+PASS  HTTP 页面走查 /history
+PASS  HTTP 页面走查 /quality
+PASS  HTTP 页面走查 /device
+PASS  HTTP 页面走查 /about
+PASS  服务连接状态：已连接声明可见
+PASS  四态/冲突：S1/A 合法卡可见
+PASS  四态/冲突：S1/B 冲突 fault 卡可见（latest 显式 500 不回退）
+PASS  四态/冲突：同窗汇总 KPI 已置空
+PASS  区域卡片下钻（HTTP：S1/A 三元组） — http://127.0.0.1:18793/#/zone?session=S1&zone=A
+PASS  历史回溯：HTTP 序列窗口可见
+PASS  历史分页：600 窗口跨快照翻页后完整渲染（2 页 × 500/100） — option 数 600，末窗 W000 · （ok） 
+PASS  no_data 空态：已登记无结果区域（ND/B）第四态独立展示（非故障/非错误路径） — 卡片数 2
+PASS  no_data 空态：不进入错误清单、不构成身份异常
+PASS  质量诊断：HTTP 会话质量视图可见
+PASS  设备页：无设备信息来源声明（不凭连接宣称设备正常）
+PASS  深链接冷启动：?session=S2 消费路由意图
+PASS  配置身份：多身份时下拉入口可见
+PASS  配置身份切换：内容随配置 B 重载（冲突视图 → W003，无旧数据残留） — 已重载为配置 B 视图
+PASS  响应式：视口 375px 无横向溢出 — 溢出 0px
+PASS  响应式：视口 390px 无横向溢出 — 溢出 0px
+PASS  响应式：视口 1280px 无横向溢出 — 溢出 0px
+PASS  连接失败：可见连接错误说明
+PASS  连接失败：不回退 fixture 数据（无 W1 演示口径）
+PASS  断网运行：非本地请求拦截计数 — 0 个外部请求
+
+HTTP 浏览器验收：26/26 通过；外部请求 0 个
