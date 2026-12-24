@@ -150,11 +150,9 @@ class Repository:
             return manifest, scopes, session_zones, session_scopes, session_scope_zones
         if os.path.islink(manifest_path):
             raise ApiError(500, "sessions.json 不允许为符号链接")
-        if os.path.getsize(manifest_path) > MAX_MANIFEST_BYTES:
-            raise ApiError(500, "sessions.json 超过大小上限")
+        # 有界读取：不依赖 getsize（防 TOCTOU 换大文件），超限即拒绝
         try:
-            with open(manifest_path, "rb") as f:
-                manifest = strict_loads(f.read())
+            manifest = strict_loads(self._read_bounded(manifest_path, MAX_MANIFEST_BYTES))
         except (OSError, ApiError) as e:
             detail = e.detail if isinstance(e, ApiError) else "sessions.json 读取失败"
             raise ApiError(500, detail) from e
@@ -312,6 +310,10 @@ class Repository:
                     try:
                         if os.path.islink(full):
                             raise ApiError(500, "符号链接被拒绝")
+                        if not os.path.isfile(full):
+                            # FIFO/设备等非正常文件：明确拒绝并隔离，绝不打开
+                            # 读取（open 阻塞会卡死整个扫描）
+                            raise ApiError(500, "非正常文件（FIFO/设备），拒绝阻塞读取")
                         payload = strict_loads(self._read_bounded(full, MAX_FILE_BYTES))
                         reject_non_finite(payload)
                         key, revision = self._identity_of(
@@ -342,7 +344,7 @@ class Repository:
         conflicts: set[WindowKey] = set()
         for key, items in raw.items():
             by_rev: dict[int, dict[str, tuple[str, dict[str, Any], str]]] = {}
-            conflict = False
+            rev_conflicts: set[int] = set()
             observed_rev = max(t[0] for t in items)
             # 明确排序键：绝不比较载荷字典本身
             for revision, chash, payload, rel in sorted(items, key=lambda t: (t[0], t[1])):
@@ -350,15 +352,26 @@ class Repository:
                 if chash in bucket:
                     continue  # 同 revision 同内容：幂等
                 if bucket:
-                    conflict = True  # 同 revision 不同内容
-                    break
+                    # 同 revision 不同内容：记录为该修订内部冲突，继续扫描。
+                    # 旧修订冲突仅作诊断，不得中断更高修订的观察。
+                    rev_conflicts.add(revision)
+                    continue
                 bucket[chash] = (chash, payload, rel)
             prev = self._watermark.get(key)
-            if conflict:
+            top_rev = max(by_rev)
+            # 诊断：非最高观察修订的内部冲突仅保留信息，不得污染更高合法修订
+            for r in sorted(rev_conflicts):
+                if r != top_rev:
+                    report.conflicts.append(
+                        f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
+                        f"（旧修订 {r} 同 revision 不同内容，仅诊断）"
+                    )
+            if top_rev in rev_conflicts:
+                # 当前发布冲突只由最高合法观察修订的内容集合决定
                 conflicts.add(key)
                 report.conflicts.append(
                     f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
-                    "（同 revision 不同内容）"
+                    "（最高观察修订同 revision 不同内容）"
                 )
                 # 关键：冲突同样推进观察水位（指纹 None = 冲突闩锁）。否则冲突后
                 # 直接删除高 revision 文件，低 revision 会重新被接受（旧修订回退
@@ -366,7 +379,7 @@ class Repository:
                 if prev is None or observed_rev >= prev[0]:
                     self._watermark[key] = (observed_rev, None)
                 continue
-            win_rev = max(by_rev)
+            win_rev = top_rev  # 当前发布只取最高合法观察修订
             chash, payload, _rel = by_rev[win_rev][next(iter(by_rev[win_rev]))]
             report.superseded += sum(len(v) for r, v in by_rev.items() if r < win_rev)
             # revision 身份水位：与已观察的 (最高 revision, 内容指纹) 对账

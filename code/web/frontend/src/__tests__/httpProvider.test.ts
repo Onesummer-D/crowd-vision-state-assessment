@@ -96,6 +96,7 @@ function windowBody(index: number, overrides: Record<string, unknown> = {}) {
                  last_valid_frame: index * 300 + 299,
                  last_valid_ts: (index * 300 + 299) / 30 },
     generated_at: 1766000000 + index,
+    time_basis: 'video_relative',
     csi: null, level: null, formal_scoring_permitted: false,
     data_origin: 'synthetic', run_mode: 'replay', purpose: 'candidate',
     counts: { headcount: 5, area_m2: 120, frames_valid: 291, frames_total: 300,
@@ -434,6 +435,92 @@ describe('HttpProvider（W2 mock fetch）', () => {
     const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(snap.humanReview).toBeNull()
     expect(snap.humanReviewSuppressed).toContain('evidence_checked=false')
+  })
+
+  it('人工核查：局部关键域缺失但 D1 可靠、全局质量合格、双布尔已核验 → 允许独立提示', async () => {
+    // 会签 A1/A2 语义：raw_gate_state=unavailable 不等于全局质量失败；
+    // 其他关键域缺失时，只要 D1 可靠 + 全局质量合格 + 双布尔为真即可展示
+    const { impl } = makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(12, {
+            raw_gate_state: 'unavailable',
+            final_qualification: 'candidate_not_met',
+            quality: { usable: true, valid_frame_coverage: 0.88,
+                       calibration: { valid: true, source: 'synthetic', version: 'syn-calib-0.1', reason: null } },
+            human_review: { evidence_checked: true, recommended: true,
+                            note: '上游已核验异常证据（局部关键域缺失）' },
+        }) } : null),
+    ])
+    const provider = new HttpProvider('', impl)
+    await provider.listSessions()
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    expect(snap.humanReview).not.toBeNull()
+    expect(snap.humanReview?.evidenceChecked).toBe(true)
+    expect(snap.humanReview?.reason).toContain('上游已核验')
+  })
+
+  it('人工核查：全局质量不可靠（unavailable/partial）时双布尔为真也抑制', async () => {
+    for (const gate of ['unavailable', 'partial']) {
+      const { impl } = makeFetch([
+        (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+        (p) => (p.startsWith('/result/latest')
+          ? { status: 200, json: windowBody(13, {
+              raw_gate_state: gate,
+              quality: { usable: false, valid_frame_coverage: 0.4 },
+              human_review: { evidence_checked: true, recommended: true, note: 'x' },
+          }) } : null),
+      ])
+      const provider = new HttpProvider('', impl)
+      await provider.listSessions()
+      const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+      expect(snap.humanReview).toBeNull()
+      expect(snap.humanReviewSuppressed).toContain('全局质量不可靠')
+    }
+  })
+
+  it('人工核查：标定无效时双布尔为真也抑制', async () => {
+    const { impl } = makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(14, {
+            raw_gate_state: 'unavailable',
+            quality: { usable: true, valid_frame_coverage: 0.95,
+                       calibration: { valid: false, reason: 'no_calibration' } },
+            human_review: { evidence_checked: true, recommended: true, note: 'x' },
+        }) } : null),
+    ])
+    const provider = new HttpProvider('', impl)
+    await provider.listSessions()
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    expect(snap.humanReview).toBeNull()
+    expect(snap.humanReviewSuppressed).toContain('标定无效')
+  })
+
+  it('人工核查：D1 降级或缺失时双布尔为真也抑制', async () => {
+    for (const d1State of ['degraded', 'missing']) {
+      const { impl } = makeFetch([
+        (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+        (p) => (p.startsWith('/result/latest')
+          ? { status: 200, json: windowBody(15, {
+              raw_gate_state: 'unavailable',
+              quality: { usable: true, valid_frame_coverage: 0.88,
+                         calibration: { valid: true } },
+              metrics: [
+                { dim: 'D1', name: 'peak_density',
+                  raw: { peak_per_m2: 1.85, unit: 'person/m2' },
+                  inmv: null, state: d1State,
+                  local_eligible: true, scoring_eligible: false },
+              ],
+              human_review: { evidence_checked: true, recommended: true, note: 'x' },
+          }) } : null),
+      ])
+      const provider = new HttpProvider('', impl)
+      await provider.listSessions()
+      const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+      expect(snap.humanReview).toBeNull()
+      expect(snap.humanReviewSuppressed).toContain('D1 降级或缺失')
+    }
   })
 
   it('域映射：rawValue 按域显式取值；未知资格状态抛错而非默认 not_applicable', async () => {

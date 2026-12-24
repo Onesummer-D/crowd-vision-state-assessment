@@ -12,6 +12,8 @@ const race = vi.hoisted(() => ({
   writes: [] as string[],
   bySession: new Map<string, string>(),
   delays: {} as Record<string, number>,
+  scopesDelay: {} as Record<string, number>,
+  twoSessions: false,
 }))
 
 vi.mock('../providers', () => ({
@@ -19,12 +21,15 @@ vi.mock('../providers', () => ({
   createProvider: () => ({
     kind: 'http',
     async listSessions() {
-      return [{ sessionId: 'S1', label: 'S1', recordedAt: '—', note: 'mock' }]
+      const base = [{ sessionId: 'S1', label: 'S1', recordedAt: '—', note: 'mock' }]
+      if (!race.twoSessions) return base
+      return [...base, { sessionId: 'S2', label: 'S2', recordedAt: '—', note: 'mock' }]
     },
     async listZones() {
       return ['A']
     },
-    async listScopes() {
+    async listScopes(sessionId: string) {
+      await new Promise((r) => setTimeout(r, race.scopesDelay[sessionId] ?? 0))
       return ['scope-a', 'scope-b']
     },
     async selectScope(sessionId: string, scopeId: string) {
@@ -65,5 +70,46 @@ describe('selectScope 并发切换（终审收口反例）', () => {
     // epoch 在切换前已前移：旧代次必须判 stale（半旧请求不得落地）
     expect(g.isStale(genBefore)).toBe(true)
     expect(race.bySession.get('S1')).toBe('scope-a')
+  })
+
+  it('两次切换在提交阶段交错完成：串行守卫保证最终身份为最新选择', async () => {
+    race.delays = { 'scope-a': 60 }
+    race.scopesDelay = {}
+    await appStore.init()
+    const first = appStore.selectScope('scope-a') // 慢切换先行，进入 provider await
+    await new Promise((r) => setTimeout(r, 10))   // 第一阶段交错点：慢切换仍在途
+    const second = appStore.selectScope('scope-b') // 新切换排队，待慢切换锁释放
+    await Promise.all([first, second])
+    expect(appStore.state.currentScopeId).toBe('scope-b')
+    // provider 最终一次身份写入必须是最新选择，不得停留在交错完成的 scope-a
+    expect(race.writes[race.writes.length - 1]).toBe('scope-b')
+    expect(race.bySession.get('S1')).toBe('scope-b')
+  })
+
+  it('切换期间启动的旧代次请求在落地前即被判 stale（半旧请求不得落地）', async () => {
+    race.delays = { 'scope-a': 40 }
+    await appStore.init()
+    const g = appStore.createRequestGuard()
+    const gen = g.begin() // 切换前启动的“旧 scope 请求”
+    const p = appStore.selectScope('scope-a')
+    await new Promise((r) => setTimeout(r, 10)) // 切换已提交 epoch，provider 仍在 await
+    expect(g.isStale(gen)).toBe(true)
+    await p
+    expect(appStore.state.currentScopeId).toBe('scope-a')
+  })
+
+  it('S1→S2→S1 快速往返：S2 的迟到 scope 解析不得倒写回 S1', async () => {
+    race.delays = {}
+    race.scopesDelay = { S2: 60 } // S2 的 listScopes 慢解析
+    race.twoSessions = true
+    race.bySession.set('S1', 'scope-b')
+    race.bySession.set('S2', 'scope-a')
+    await appStore.init()
+    await appStore.selectSession('S2') // resolveScope(S2) 在途（60ms）
+    await appStore.selectSession('S1') // 立刻返回 S1，其解析即时完成
+    await new Promise((r) => setTimeout(r, 100)) // 等待 S2 迟到解析落地
+    expect(appStore.state.currentSessionId).toBe('S1')
+    // S2 的迟到解析必须被会话守卫拒绝，不得把 S1 的身份倒写为 S2 的 scope-a
+    expect(appStore.state.currentScopeId).toBe('scope-b')
   })
 })

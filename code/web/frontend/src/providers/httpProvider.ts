@@ -272,7 +272,12 @@ export class HttpProvider implements DataProvider {
   }
 
   async listZones(sessionId: string): Promise<string[]> {
-    const scope = this.scopeOf(sessionId)
+    return this.fetchZones(sessionId, this.scopeOf(sessionId))
+  }
+
+  /** 区域发现：scope 由调用方显式固定（qualityReport 必须钉住循环外解析的身份，
+   *  防止多次异步写入之间配置身份被切换导致区域清单与统计身份不一致） */
+  private async fetchZones(sessionId: string, scope: string): Promise<string[]> {
     const body = await this.getJson(
       `/zones?session_id=${encodeURIComponent(sessionId)}&scope=${encodeURIComponent(scope)}`,
     )
@@ -314,16 +319,52 @@ export class HttpProvider implements DataProvider {
     if (!Number.isFinite(st) || !Number.isFinite(et) || et < st) {
       throw new Error(`窗口时间边界非法：start_ts=${String(st)} end_ts=${String(et)}，已拒绝`)
     }
+    // 时间基必须显式声明为视频相对（frame/fps 口径），缺失/其他口径即拒
+    if (body.time_basis !== 'video_relative') {
+      throw new Error(
+        `窗口 time_basis=${String(body.time_basis)}（必须为 video_relative），已拒绝`,
+      )
+    }
+    // 已登记 W/S/fps 对账：帧边界与序号、窗口长度及 frame/fps 时间戳必须自洽
+    const meta = this.metaOf(scope)
+    const wc = meta.windowConfig as {
+      window_frames?: unknown; step_frames?: unknown; fps?: unknown
+    }
+    const wf = wc.window_frames
+    const sf = wc.step_frames
+    const fps = wc.fps
+    if (!Number.isInteger(wf) || (wf as number) <= 0 ||
+        !Number.isInteger(sf) || (sf as number) <= 0 ||
+        !Number.isFinite(fps) || (fps as number) <= 0) {
+      throw new Error(
+        `已登记 window_config 非法（window_frames=${String(wf)} step_frames=${String(sf)}` +
+        ` fps=${String(fps)}），无法核验窗口边界身份，已拒绝`,
+      )
+    }
+    if (fs !== idx * (sf as number)) {
+      throw new Error(
+        `frame_start=${fs} 与已登记 step_frames=${String(sf)} 不符（应为 index×step=${idx * (sf as number)}），已拒绝`,
+      )
+    }
+    if (fe - fs + 1 !== wf) {
+      throw new Error(
+        `窗口帧数 ${fe - fs + 1} 与已登记 window_frames=${String(wf)} 不符，已拒绝`,
+      )
+    }
+    if (Math.abs(st - fs / (fps as number)) > 1e-3 ||
+        Math.abs(et - fe / (fps as number)) > 1e-3) {
+      throw new Error('start_ts/end_ts 与 frame/fps 时间基不一致（边界时间身份错绑），已拒绝')
+    }
     const lvf = wid.last_valid_frame
     const lvt = wid.last_valid_ts
     if ((lvf === null || lvf === undefined) !== (lvt === null || lvt === undefined)) {
       throw new Error('last_valid_frame / last_valid_ts 必须成对出现（单侧缺失即拒），已拒绝')
     }
     if (lvf !== null && lvf !== undefined) {
-      const meta = this.metaOf(scope)
-      const fps = (meta.windowConfig as { fps?: unknown }).fps
-      if (!Number.isFinite(fps) || (fps as number) <= 0) {
-        throw new Error('已登记 window_config.fps 非法，无法核验末次观测时间身份，已拒绝')
+      if (!Number.isInteger(lvf) || (lvf as number) < fs || (lvf as number) > fe) {
+        throw new Error(
+          `last_valid_frame=${String(lvf)} 越出窗口闭区间 [${fs}, ${fe}]，已拒绝`,
+        )
       }
       if (Math.abs((lvt as number) - (lvf as number) / (fps as number)) > 1e-3) {
         throw new Error('last_valid_ts 与 last_valid_frame/fps 不一致（末次观测时间身份错绑），已拒绝')
@@ -411,6 +452,10 @@ export class HttpProvider implements DataProvider {
     let lastIndex = Number.POSITIVE_INFINITY
     const seen = new Set<number>()
     const all: Record<string, unknown>[] = []
+    // 历史 series 与 fetchWindow 共用同一窗口 revision 水位：
+    // 本次分页观察到的各窗口最高 revision 先汇入 pending，整次合法分页
+    // 完成后统一提交；任何失败路径都丢弃 pending，不得污染水位
+    const pendingWm = new Map<string, number>()
     let offset = 0
     let retried = false
     for (;;) {
@@ -427,6 +472,7 @@ export class HttpProvider implements DataProvider {
           lastIndex = Number.POSITIVE_INFINITY
           seen.clear()
           all.length = 0
+          pendingWm.clear()
           offset = 0
           continue
         }
@@ -440,7 +486,10 @@ export class HttpProvider implements DataProvider {
           ident.scope !== effScope) {
         throw new Error('series 响应身份与请求不符，已拒绝')
       }
-      // 筛选条件属于快照身份：metric/from/to 回显必须与本请求一致
+      // 筛选条件属于快照身份：metric/from/to 必须显式回显且与本请求一致
+      if (!('from' in ident) || !('to' in ident)) {
+        throw new Error('series identity 缺少 from/to 显式回显，已拒绝')
+      }
       if (ident.metric !== 'headcount' || ident.from != null || ident.to != null) {
         throw new Error('series 筛选条件回显与请求不符（metric/from/to），已拒绝')
       }
@@ -489,6 +538,18 @@ export class HttpProvider implements DataProvider {
         if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
           throw new Error(`series 点 index=${idx} 的 revision 非法（须为正整数），已拒绝`)
         }
+        // revision 水位对账（与 fetchWindow 同一水位）：陈旧点（低于已观察
+        // 最高 revision）一律拒绝；本页观察汇入 pending，统一提交
+        const wmKey = `${sessionId}/${zoneId}/${effScope}/${String(idx)}`
+        const prevRev = this.windowRevWatermark.get(wmKey)
+        if (prevRev !== undefined && rev < prevRev) {
+          throw new Error(
+            `series 点 revision 回退：index=${String(idx)} 已观察 revision=${prevRev}，` +
+            `收到 revision=${rev}（陈旧响应，已拒绝）`,
+          )
+        }
+        const pendRev = pendingWm.get(wmKey)
+        if (pendRev === undefined || rev > pendRev) pendingWm.set(wmKey, rev)
         if (seen.has(idx)) throw new Error(`series 出现重复 index=${idx}，已拒绝`)
         if (idx > lastIndex) {
           throw new Error(`series index 非降序：${idx} 出现于 ${lastIndex} 之后，已拒绝`)
@@ -508,6 +569,11 @@ export class HttpProvider implements DataProvider {
     if (all.length !== total) {
       throw new Error(`series 点数 ${all.length} 与 total=${total} 不符（缺页），已拒绝`)
     }
+    // 整次合法分页完成：统一提交 revision 水位（仅推进，不回退）
+    for (const [k, r] of pendingWm) {
+      const prev = this.windowRevWatermark.get(k)
+      if (prev === undefined || r > prev) this.windowRevWatermark.set(k, r)
+    }
     return { scope: effScope, points: all }
   }
 
@@ -525,7 +591,7 @@ export class HttpProvider implements DataProvider {
   async qualityReport(sessionId: string, zoneId?: string): Promise<QualityReport> {
     await this.listScopes(sessionId)  // 确保会话 scope 已解析（首调也能固定身份）
     const pinnedScope = this.scopeOf(sessionId)
-    const zones = zoneId ? [zoneId] : await this.listZones(sessionId)
+    const zones = zoneId ? [zoneId] : await this.fetchZones(sessionId, pinnedScope)
     const issues: QualityIssue[] = []
     let okWindowCount = 0
     let otherWindowCount = 0

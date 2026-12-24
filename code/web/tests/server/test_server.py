@@ -1568,6 +1568,106 @@ class ServerCase(unittest.TestCase):
             "&index=1")
         self.assertEqual(code, 200)
 
+    # ---------- 定点收尾：旧修订冲突不得污染更高合法修订 ----------
+
+    def test_old_revision_conflict_partial_delete_no_recovery(self) -> None:
+        # 反例1：rev2 双份冲突被观察（闩锁）后仅删除其中一份，rev2 剩余唯一
+        # 内容仍不得自动恢复；rev1 更不得复活冒充当前结果
+        rev1 = self._write_revision_file("S1", "A", 97, 1)
+        rev2a = self._write_revision_file("S1", "A", 97, 2, tag=".a")
+        rev2b = self._write_revision_file("S1", "A", 97, 2, tag=".b")
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, 97, 2,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"]["headcount"] = 999  # 同 revision 不同内容
+        with open(rev2b, "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        self.reload_repo()  # rev2 以冲突被观察 → 闩锁
+        try:
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=97")
+            self.assertEqual(code, 500)
+            os.remove(rev2a)  # 仅删除冲突双份之一：rev2 剩唯一内容
+            self.reload_repo()
+            code, body = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=97")
+            self.assertEqual(code, 500, "同 revision 已观察冲突保留闩锁，不得恢复 rev2")
+            self.assertIn("冲突", body["detail"])
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 500, "latest 不得退回 rev1 或恢复 rev2 冒充当前结果")
+        finally:
+            os.remove(rev1)
+            os.remove(rev2b)
+            self.reload_repo()
+
+    def test_old_revision_conflict_with_newer_legal_revision_recovers(self) -> None:
+        # 反例2：保留旧 rev2 冲突文件，直接新增唯一合法 rev3 →
+        # window/latest/series 正常恢复 revision 3，rev3 不被旧冲突误闩锁
+        rev1 = self._write_revision_file("S1", "A", 98, 1)
+        rev2a = self._write_revision_file("S1", "A", 98, 2, tag=".a")
+        rev2b = self._write_revision_file("S1", "A", 98, 2, tag=".b")
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, 98, 2,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"]["headcount"] = 999  # 同 revision 不同内容
+        with open(rev2b, "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        rev3 = self._write_revision_file("S1", "A", 98, 3, tag=".r3")
+        self.reload_repo()  # rev2 冲突文件仍在，但不得污染更高合法修订 rev3
+        try:
+            code, body = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=98")
+            self.assertEqual(code, 200, "旧修订冲突仅诊断，不得阻断更高合法修订发布")
+            self.assertEqual(body["window_id"]["revision"], 3)
+            code, body = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["window_id"]["revision"], 3)
+            code, body = self.get(
+                f"/series?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&metric=headcount")
+            self.assertEqual(code, 200, "series 在旧修订冲突存在下仍正常恢复")
+            # rev3 未被误闩锁：再次刷新发布依然稳定
+            self.reload_repo()
+            code, body = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=98")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["window_id"]["revision"], 3)
+        finally:
+            os.remove(rev1)
+            os.remove(rev2a)
+            os.remove(rev2b)
+            os.remove(rev3)
+            self.reload_repo()
+
+    def test_fifo_window_file_rejected_without_blocking_scan(self) -> None:
+        # 刷新边界：普通窗口结果文件中的 FIFO/设备文件必须明确拒绝并隔离，
+        # 绝不能 open 阻塞整个目录扫描
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("平台不支持 mkfifo")
+        d = os.path.join(self.data_dir, "S1", "A")
+        fifo = os.path.join(d, "w_0099.fifo.json")
+        os.mkfifo(fifo)
+        try:
+            self.reload_repo()  # 不得阻塞
+            _, body = self.get("/health")
+            self.assertGreaterEqual(body["corrupted_files"], 1,
+                "FIFO 窗口文件必须被明确拒绝并登记")
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=1")
+            self.assertEqual(code, 200, "扫描未被 FIFO 阻塞，正常窗口仍可查询")
+        finally:
+            os.remove(fifo)
+            self.reload_repo()
+
     def test_fifo_manifest_rejected(self) -> None:
         # 刷新边界：sessions.json 存在但不是普通文件（FIFO/设备）→ 拒绝阻塞读取
         from unittest import mock

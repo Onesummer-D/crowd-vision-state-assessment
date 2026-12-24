@@ -139,6 +139,11 @@ function mapMetric(m: MetricPayload): DomainRecord | null {
       }
     }
   }
+  // 越界 INMV 不得静默接受：数值型 INMV 必须落在 0–100 候选分值尺度
+  if (typeof m.inmv === 'number' &&
+      (!Number.isFinite(m.inmv) || m.inmv < 0 || m.inmv > 100)) {
+    throw new Error(`域 ${dim} 的 INMV=${String(m.inmv)} 越出 0–100 尺度，已拒绝`)
+  }
   const rec: DomainRecord = {
     dimId: dim,
     label: m.name ?? dim,
@@ -208,8 +213,10 @@ export function mapWindow(
 
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null
-  // 集合成员严格字符串：非字符串成员一律拒绝（与服务端 SET_DIMS 词表口径一致），
+  // 集合成员严格校验：非字符串成员、词表外域（D1–D7 之外，含诊断域 D8
+  // 混入评分集合）、重复成员一律拒绝（与服务端 SET_DIMS 词表口径一致），
   // 不得静默过滤后继续映射
+  const SET_DIMS = new Set(['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'])
   const strs = (v: unknown): string[] => {
     if (v === null || v === undefined) return []
     if (!Array.isArray(v)) throw new Error('domain_sets 必须是数组，已拒绝')
@@ -217,8 +224,15 @@ export function mapWindow(
       if (typeof x !== 'string') {
         throw new Error(`domain_sets 含非字符串成员：${String(x)}，已拒绝`)
       }
+      if (!SET_DIMS.has(x)) {
+        throw new Error(`domain_sets 含词表外集合域：${String(x)}（仅允许 D1–D7），已拒绝`)
+      }
     }
-    return v as string[]
+    const out = v as string[]
+    if (new Set(out).size !== out.length) {
+      throw new Error('domain_sets 含重复成员，已拒绝')
+    }
+    return out
   }
   // detail_missing 严格布尔：字符串 "false" 不得经 Boolean() 转换为 true
   const dmRaw = p.detail_missing
@@ -242,6 +256,26 @@ export function mapWindow(
   const framesValid = num(counts.frames_valid)
   const framesTotal = num(counts.frames_total)
 
+  // 集合包含关系（V ⊆ A、V_score ⊆ V、critical ⊆ A）与 V/V_score 成员
+  // 资格一致：错绑集合不得被静默接受（detail_missing 窗口 V/V_score 为
+  // 未知占位，跳过包含关系但 applicable/critical 仍须合法）
+  const applicableDims = strs(sets.A)
+  const validDims = detailMissing ? [] : strictSets(sets.V, 'V')
+  const scoredDims = detailMissing ? [] : strictSets(sets.V_score, 'V_score')
+  const criticalDims = strs(sets.critical)
+  const appSet = new Set(applicableDims)
+  for (const d of [...validDims, ...criticalDims]) {
+    if (!appSet.has(d)) {
+      throw new Error(`集合错绑：域 ${d} 属于 V/critical 但不属于适用域 A，已拒绝`)
+    }
+  }
+  const validSet = new Set(validDims)
+  for (const d of scoredDims) {
+    if (!validSet.has(d)) {
+      throw new Error(`集合错绑：域 ${d} 属于 V_score 但不属于有效域 V，已拒绝`)
+    }
+  }
+
   return {
     sessionId,
     zoneId,
@@ -262,13 +296,13 @@ export function mapWindow(
     domains: [...metrics, ...diags]
       .map(mapMetric)
       .filter((d): d is DomainRecord => d !== null),
-    applicableDims: strs(sets.A),
+    applicableDims,
     // detail_missing：V/V_score 未知（null → 未知占位 + historicalReplay），
     // 不得误读为真实空集合；非 detail_missing 窗口 V/V_score 为 null 一律拒绝
     // （未知占位仅限历史明细缺失窗口，不得用来绕过集合语义校验）
-    validDims: detailMissing ? [] : strictSets(sets.V, 'V'),
-    scoredDims: detailMissing ? [] : strictSets(sets.V_score, 'V_score'),
-    criticalDims: strs(sets.critical),
+    validDims,
+    scoredDims,
+    criticalDims,
     historicalReplay: detailMissing || undefined,
     rawGateState: typeof p.raw_gate_state === 'string' ? p.raw_gate_state : null,
     finalQualification: typeof p.final_qualification === 'string' ? p.final_qualification : null,
@@ -329,11 +363,39 @@ function mapHumanReview(
       humanReviewSuppressed: '设备故障期间证据不可靠，人工核查提示按纪律抑制展示',
     }
   }
-  // 原始门控不可用（全局质量不可靠）：即使双布尔为真也不得提升为人工核查提示
-  if (p.raw_gate_state === 'fault' || p.raw_gate_state === 'unavailable') {
+  // 原始门控 fault：全局质量故障期间证据不可靠，抑制
+  if (p.raw_gate_state === 'fault') {
     return {
       humanReview: null,
-      humanReviewSuppressed: '全局质量不可靠（原始门控不可用），人工核查提示按纪律抑制展示',
+      humanReviewSuppressed: '全局质量故障（原始门控 fault），人工核查提示按纪律抑制展示',
+    }
+  }
+  // 全局质量不可靠（quality.usable=false）：即使 raw_gate_state 为
+  // partial/computable 且双布尔为真也不得显示提示——全局不可用 ≠ 局部关键域缺失
+  const quality = (p.quality ?? null) as Record<string, unknown> | null
+  if (quality?.usable === false) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed: '全局质量不可靠（quality.usable=false），人工核查提示按纪律抑制展示',
+    }
+  }
+  // 标定无效：绝对量测不可信，即使双布尔为真也不得显示提示
+  const calib = (quality?.calibration ?? null) as Record<string, unknown> | null
+  if (calib && calib.valid === false) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed: '标定无效（calibration.valid=false），人工核查提示按纪律抑制展示',
+    }
+  }
+  // 关键域 D1 可靠性：D1 降级或缺失时提示证据基础不足（会签 A1/A2 语义：
+  // 仅“其他关键域缺失但 D1 可靠、全局质量合格、双布尔已核验”才允许独立提示）
+  const metrics = Array.isArray(p.metrics) ? (p.metrics as Record<string, unknown>[]) : []
+  const d1 = metrics.find((m) => m && m.dim === 'D1')
+  if (!d1 || d1.state !== 'valid') {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        '关键域 D1 降级或缺失（提示证据基础不足），人工核查提示按纪律抑制展示',
     }
   }
   if (hr.recommended === true && hr.evidence_checked === true) {

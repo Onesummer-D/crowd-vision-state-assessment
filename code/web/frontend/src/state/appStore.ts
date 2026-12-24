@@ -90,36 +90,39 @@ async function resolveScope(sessionId: string): Promise<void> {
   }
 }
 
-/** 配置身份选择序号：迟到完成的选择不得覆盖更新的选择 */
+/** 配置身份选择序号：迟到/排队的选择不得覆盖更新的选择 */
 let scopeSelectSeq = 0
+/** 切换串行链：并发切换按发起序排队，串行执行“重断言→失效→唯一提交”，
+ *  杜绝多段异步写入交错与补偿写层次（验证失败不产生任何副作用） */
+let scopeSwitchChain: Promise<void> = Promise.resolve()
 
 /** 显式切换配置身份：请求代次随之失效，由各页面的守卫自行丢弃迟到响应。
- *  并发切换安全：迟到完成的写入不得覆盖较新选择——提交时重断言生效身份，
- *  迟到分支恢复已提交身份，杜绝乱序完成把 provider 写回旧 scope。 */
+ *  并发切换安全（串行守卫 + 调用即失效）：
+ *  - epoch 在调用瞬间同步前移（P0.3 已验收合同：切换发起即在途请求失效，
+ *    不存在等待 provider 的落地窗口）；
+ *  - provider 写入经串行链按发起序排队，每次提交前重断言自己仍是当前选择
+ *    （序号 + 会话一致），迟到切换在锁内直接作废，杜绝多段异步写入交错
+ *    与补偿写层次，不可能把 provider 或全局状态写回旧 scope。 */
 async function selectScope(scopeId: string): Promise<void> {
   const sid = state.currentSessionId
   if (!sid) throw new Error('尚未选择会话，无法切换配置身份')
   const seq = ++scopeSelectSeq
-  // epoch 前移：await 之前即在途请求失效，杜绝旧请求在守卫推进前落地的窗口
   epoch += 1
-  await provider.selectScope(sid, scopeId)
-  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) {
-    // 迟到完成：本次 provider 写入不得成为最终生效身份，恢复已提交身份
-    const committed = state.currentScopeId
-    if (committed && state.currentSessionId === sid) {
-      try {
-        await provider.selectScope(sid, committed)
-      } catch {
-        /* 保留 provider 现状：恢复失败不掩盖原始选择结果 */
-      }
-    }
-    return
-  }
-  // 提交时重断言：切换窗口内启动的请求可能仍使用旧 scope，
-  // 再次固定生效身份并推进 epoch，使这些半旧请求一并失效
-  await provider.selectScope(sid, scopeId)
+  const run = scopeSwitchChain.then(() => selectScopeSerial(sid, scopeId, seq))
+  // 链本身绝不因单次失败断裂：后续切换仍按序执行
+  scopeSwitchChain = run.then(() => undefined, () => undefined)
+  return run
+}
+
+async function selectScopeSerial(
+  sid: string, scopeId: string, seq: number,
+): Promise<void> {
+  // 锁内重断言：排队期间已有更新选择或会话已切换 → 本切换作废（无副作用）
   if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
-  epoch += 1
+  // 唯一提交（provider.selectScope 内部含成员资格校验）
+  await provider.selectScope(sid, scopeId)
+  // 提交后重断言：await 期间会话/选择再变化时，不得倒写旧状态
+  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
   if (state.currentScopeId === scopeId) return
   state.currentScopeId = scopeId
   state.currentZoneId = null
