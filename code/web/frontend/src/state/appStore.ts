@@ -68,25 +68,31 @@ async function init(): Promise<void> {
   }
 }
 
-/** 选择会话：清空区域选择，避免跨会话残留 */
+/** 选择会话：清空区域选择，避免跨会话残留；同时使在途/排队的 scope 选择作废 */
 async function selectSession(sessionId: string): Promise<void> {
   if (state.currentSessionId === sessionId) return
   state.currentSessionId = sessionId
   state.currentZoneId = null
   state.currentScopeId = null
+  scopeSelectSeq += 1
   epoch += 1
   await resolveScope(sessionId)
 }
 
 /** 解析并固定会话的默认配置身份（失败保留 null，页面照常展示错误）。
- *  迟到完成时若会话已再次切换，不得倒写旧会话的身份。 */
+ *  代次守卫：解析发起时记录 epoch，落地（成功或失败）时仅当代次未推进且
+ *  会话仍是当前会话才允许写入——往返切换期间迟到的解析成功不得倒写旧身份、
+ *  失败也不得把已解析身份清空。 */
 async function resolveScope(sessionId: string): Promise<void> {
+  const gen = epoch
   try {
     const scopes = await provider.listScopes(sessionId)
-    if (state.currentSessionId !== sessionId) return
+    if (state.currentSessionId !== sessionId || gen !== epoch) return
     state.currentScopeId = provider.currentScope?.(sessionId) ?? scopes[0] ?? null
   } catch {
-    if (state.currentSessionId === sessionId) state.currentScopeId = null
+    if (state.currentSessionId === sessionId && gen === epoch) {
+      state.currentScopeId = null
+    }
   }
 }
 
@@ -119,10 +125,27 @@ async function selectScopeSerial(
 ): Promise<void> {
   // 锁内重断言：排队期间已有更新选择或会话已切换 → 本切换作废（无副作用）
   if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
+  // 无副作用验证：记录提交前身份，供作废判定后单次恢复（唯一恢复路径，
+  // 非分层补偿）
+  const before = provider.currentScope?.(sid) ?? null
   // 唯一提交（provider.selectScope 内部含成员资格校验）
   await provider.selectScope(sid, scopeId)
-  // 提交后重断言：await 期间会话/选择再变化时，不得倒写旧状态
-  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
+  // 提交后重断言：await 期间会话/选择再变化时，本次写入已作废——
+  // provider 侧身份必须单次恢复为提交前身份（后续排队切换将再覆盖），
+  // 否则迟到写入会污染该会话的持久选择；状态侧不倒写
+  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) {
+    if (before !== null) {
+      try {
+        await provider.selectScope(sid, before)
+      } catch {
+        /* 恢复失败不掩盖原始结果：保留 provider 现状 */
+      }
+    }
+    return
+  }
+  // 提交时再次失效：切换窗口内启动的半旧请求（新代次但 provider 仍是旧
+  // scope）在提交完成后一并作废，不得携带旧身份落地
+  epoch += 1
   if (state.currentScopeId === scopeId) return
   state.currentScopeId = scopeId
   state.currentZoneId = null

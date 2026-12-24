@@ -101,7 +101,9 @@ function windowBody(index: number, overrides: Record<string, unknown> = {}) {
     data_origin: 'synthetic', run_mode: 'replay', purpose: 'candidate',
     counts: { headcount: 5, area_m2: 120, frames_valid: 291, frames_total: 300,
               peak_density: 0.0417 },
-    quality: { usable: true, valid_frame_coverage: 0.97 },
+    quality: { usable: true, valid_frame_coverage: 0.97,
+               calibration: { valid: true, source: 'synthetic',
+                              version: 'syn-calib-0.1', reason: null } },
     metrics: [
       { dim: 'D1', name: 'peak_density', raw: { peak_per_m2: 1.85, unit: 'person/m2' },
         inmv: 91.666667, state: 'valid', local_eligible: true, scoring_eligible: true },
@@ -520,6 +522,36 @@ describe('HttpProvider（W2 mock fetch）', () => {
       const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
       expect(snap.humanReview).toBeNull()
       expect(snap.humanReviewSuppressed).toContain('D1 降级或缺失')
+    }
+  })
+
+  it('人工核查：正向资格核验——质量/标定缺失或非法布尔、覆盖率不足、D1 原始证据不足均抑制', async () => {
+    const doublesTrue = { human_review: { evidence_checked: true, recommended: true, note: 'x' } }
+    const cases: Array<[string, Record<string, unknown>, string]> = [
+      ['质量整体缺失', { quality: null }, '全局质量未确认合格'],
+      ['usable 字符串 "true"（非法布尔）', { quality: { usable: 'true', valid_frame_coverage: 0.97, calibration: { valid: true } } }, '全局质量未确认合格'],
+      ['标定缺失', { quality: { usable: true, valid_frame_coverage: 0.97 } }, '标定状态未确认有效'],
+      ['calibration.valid 字符串 "true"', { quality: { usable: true, valid_frame_coverage: 0.97, calibration: { valid: 'true' } } }, '标定状态未确认有效'],
+      ['覆盖率低于 coverage_min=0.8', { quality: { usable: true, valid_frame_coverage: 0.4, calibration: { valid: true } } }, 'coverage_min'],
+      ['D1 原始峰值缺失（raw=null）', {
+        quality: { usable: true, valid_frame_coverage: 0.97, calibration: { valid: true } },
+        metrics: [
+          { dim: 'D1', name: 'peak_density', raw: null,
+            inmv: null, state: 'valid', local_eligible: true, scoring_eligible: false },
+        ],
+      }, '可靠原始证据不足'],
+    ]
+    for (const [label, overrides, msg] of cases) {
+      const { impl } = makeFetch([
+        (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+        (p) => (p.startsWith('/result/latest')
+          ? { status: 200, json: windowBody(16, { ...doublesTrue, ...overrides }) } : null),
+      ])
+      const provider = new HttpProvider('', impl)
+      await provider.listSessions()
+      const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+      expect(snap.humanReview).toBeNull()
+      expect(snap.humanReviewSuppressed, label).toContain(msg)
     }
   })
 
@@ -1071,6 +1103,56 @@ describe('HttpProvider（W2 mock fetch）', () => {
     await expect(provider.latestSnapshot('S1', 'A')).rejects.toThrow(/revision 回退/)
     const third = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(third.generatedAt).toBe(new Date((1766000000 + 11) * 1000).toISOString())
+  })
+
+  it('series 分页最终水位对账：分页期间详情提交更高 revision，整次序列拒绝、水位保持、可恢复', async () => {
+    const mk = (i: number, rev: number) => ({
+      index: i, revision: rev, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', value: 5, headcount: 5,
+      peak_density: 0.04,
+    })
+    let releaseSecond!: () => void
+    const secondPageGate = new Promise<void>((r) => { releaseSecond = r })
+    let firstPageCalls = 0
+    let latestCalls = 0
+    const resp = (json: Record<string, unknown>, status = 200) =>
+      ({ ok: status >= 200 && status < 300, status,
+         json: async () => json }) as unknown as Response
+    const fetchImpl = async (input: unknown): Promise<Response> => {
+      const path = String(input).replace(/^https?:\/\/[^/]+/, '')
+      if (path === '/sessions') return resp(sessionsBody())
+      if (path.startsWith('/result/latest')) {
+        // 分页期间窗口详情返回 W011 revision 2 → 提交共享水位；
+        // 再次请求返回 rev1：陈旧响应必须被拒（水位保持 revision 2）
+        latestCalls += 1
+        return resp(windowBody(11, { window_id: fullWid(11, latestCalls === 2 ? 1 : 2) }))
+      }
+      if (path.startsWith('/series')) {
+        if (!path.includes('snapshot=')) {
+          firstPageCalls += 1
+          // 首次首屏为旧冻结视图（W011 rev1）；重查后服务端已推进到 rev2
+          const rev = firstPageCalls === 1 ? 1 : 2
+          return resp(seriesBody([mk(11, rev)], 'tok-x', 'A', 0, 2))
+        }
+        await secondPageGate // 第二页受控延迟：期间并发详情请求落地
+        return resp(seriesBody([mk(10, 1)], 'tok-x', 'A', 1, 2))
+      }
+      return resp({ status: 'fault', detail: 'not found' }, 404)
+    }
+    const provider = new HttpProvider('', fetchImpl as unknown as typeof fetch)
+    await provider.listSessions()
+
+    const histPromise = provider.history('S1', 'A')
+    await new Promise((r) => setTimeout(r, 20)) // 首屏已返回，第二页在等待门
+    await unwrapOk(provider.latestSnapshot('S1', 'A')) // 提交 revision 2 水位
+    releaseSecond()
+    // 整次序列含 revision 1（低于已提交水位 2）：必须整体拒绝，不部分提交
+    await expect(histPromise).rejects.toThrow(/已推进/)
+    // 水位保持 revision 2：陈旧 latest 被拒，同 revision 详情仍合法
+    await expect(provider.latestSnapshot('S1', 'A')).rejects.toThrow(/revision 回退/)
+    // 合法后续查询可恢复：服务端已推进的首屏（rev2）+ 续页正常返回
+    const hist = await provider.history('S1', 'A')
+    expect(hist).toHaveLength(2)
   })
 
   it('窗口边界时间身份缺失即拒：缺 start_ts / last_valid 不成对', async () => {

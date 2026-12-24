@@ -203,6 +203,7 @@ export function mapWindow(
   sessionId: string,
   zoneId: string,
   p: Record<string, unknown>,
+  opts?: { coverageMin?: number },
 ): ZoneWindowSnapshot {
   const wid = (p.window_id ?? {}) as { index?: number; last_valid_ts?: number }
   const counts = (p.counts ?? {}) as Record<string, unknown>
@@ -307,7 +308,7 @@ export function mapWindow(
     rawGateState: typeof p.raw_gate_state === 'string' ? p.raw_gate_state : null,
     finalQualification: typeof p.final_qualification === 'string' ? p.final_qualification : null,
     ...mapTripleDim(p),
-    ...mapHumanReview(p),
+    ...mapHumanReview(p, opts?.coverageMin),
     ...assertFormalSnapshot(p),
   }
 }
@@ -341,9 +342,20 @@ function mapTripleDim(p: Record<string, unknown>): Pick<ZoneWindowSnapshot, 'ori
 /**
  * 人工核查：必须 evidence_checked=true 且 recommended=true 才展示；
  * 否则抑制展示并说明原因，绝不因候选分数自行产生提示。
+ *
+ * 正向资格核验（质量未知不得视为质量合格，无法核验时保守抑制）：
+ * - quality.usable 必须明确为 true（缺失/非布尔/为 false 一律抑制）；
+ * - calibration.valid 必须明确为 true；
+ * - 有效帧覆盖率必须达到已登记 coverage_min；
+ * - D1 必须具备实际有效原始峰值（peak_per_m2 有限数值）与可靠原始资格
+ *   （state=valid 且 local_eligible=true；不要求最终 INMV，避免混淆
+ *   原始 V 与最终 V_score）。
+ * 满足以上全部正向资格且双布尔已核验，才允许独立提示（会签 A1/A2：
+ * 其他关键域缺失但 D1 可靠、全局质量合格的路径）。
  */
 function mapHumanReview(
   p: Record<string, unknown>,
+  coverageMin: number | undefined,
 ): Pick<ZoneWindowSnapshot, 'humanReview' | 'humanReviewSuppressed'> {
   const hr = p.human_review as
     | { recommended?: boolean; evidence_checked?: boolean; note?: string }
@@ -370,8 +382,8 @@ function mapHumanReview(
       humanReviewSuppressed: '全局质量故障（原始门控 fault），人工核查提示按纪律抑制展示',
     }
   }
-  // 全局质量不可靠（quality.usable=false）：即使 raw_gate_state 为
-  // partial/computable 且双布尔为真也不得显示提示——全局不可用 ≠ 局部关键域缺失
+  // 正向资格 1：全局质量必须明确合格（质量未知不得视为合格）。
+  // usable=false 为“全局质量不可靠”；缺失/非布尔为“未确认合格”，均抑制
   const quality = (p.quality ?? null) as Record<string, unknown> | null
   if (quality?.usable === false) {
     return {
@@ -379,23 +391,64 @@ function mapHumanReview(
       humanReviewSuppressed: '全局质量不可靠（quality.usable=false），人工核查提示按纪律抑制展示',
     }
   }
-  // 标定无效：绝对量测不可信，即使双布尔为真也不得显示提示
-  const calib = (quality?.calibration ?? null) as Record<string, unknown> | null
+  if (!quality || quality.usable !== true) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        '全局质量未确认合格（quality.usable 缺失或非 true），人工核查提示保守抑制',
+    }
+  }
+  // 正向资格 2：标定必须明确有效（calibration 缺失/非对象/valid 非 true 均抑制）
+  const calib = (quality.calibration ?? null) as Record<string, unknown> | null
   if (calib && calib.valid === false) {
     return {
       humanReview: null,
       humanReviewSuppressed: '标定无效（calibration.valid=false），人工核查提示按纪律抑制展示',
     }
   }
-  // 关键域 D1 可靠性：D1 降级或缺失时提示证据基础不足（会签 A1/A2 语义：
-  // 仅“其他关键域缺失但 D1 可靠、全局质量合格、双布尔已核验”才允许独立提示）
+  if (!calib || calib.valid !== true) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        '标定状态未确认有效（calibration.valid 缺失或非 true），人工核查提示保守抑制',
+    }
+  }
+  // 正向资格 3：有效帧覆盖率必须达到已登记 coverage_min（无法核验即抑制）
+  const cov = quality.valid_frame_coverage
+  if (typeof coverageMin !== 'number' || !Number.isFinite(coverageMin)) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        '已登记 coverage_min 缺失，覆盖率资格无法核验，人工核查提示保守抑制',
+    }
+  }
+  if (typeof cov !== 'number' || !Number.isFinite(cov) || cov < coverageMin) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        `有效帧覆盖率未达已登记 coverage_min=${coverageMin}（实际 ${String(cov)}），` +
+        '人工核查提示按纪律抑制展示',
+    }
+  }
+  // 正向资格 4：D1 必须具备实际有效原始峰值与可靠原始资格
+  // （state=valid 且 local_eligible=true 且 peak_per_m2 为有限数值；
+  //  不要求最终 INMV，避免混淆原始 V 与最终 V_score）
   const metrics = Array.isArray(p.metrics) ? (p.metrics as Record<string, unknown>[]) : []
   const d1 = metrics.find((m) => m && m.dim === 'D1')
-  if (!d1 || d1.state !== 'valid') {
+  if (!d1 || d1.state !== 'valid' || d1.local_eligible !== true) {
     return {
       humanReview: null,
       humanReviewSuppressed:
         '关键域 D1 降级或缺失（提示证据基础不足），人工核查提示按纪律抑制展示',
+    }
+  }
+  const d1raw = (d1.raw ?? null) as Record<string, unknown> | null
+  const d1peak = d1raw?.peak_per_m2
+  if (typeof d1peak !== 'number' || !Number.isFinite(d1peak)) {
+    return {
+      humanReview: null,
+      humanReviewSuppressed:
+        '关键域 D1 可靠原始证据不足（peak_per_m2 缺失或非数值），人工核查提示保守抑制',
     }
   }
   if (hr.recommended === true && hr.evidence_checked === true) {

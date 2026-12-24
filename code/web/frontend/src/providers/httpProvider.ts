@@ -415,7 +415,12 @@ export class HttpProvider implements DataProvider {
         `收到 revision=${rev}（陈旧响应，已拒绝）`,
       )
     }
-    const snapshot = mapWindow(sessionId, zoneId, body)
+    const metaCov = (this.metaOf(scope).windowConfig as { coverage_min?: unknown })
+      .coverage_min
+    const snapshot = mapWindow(sessionId, zoneId, body, {
+      coverageMin: typeof metaCov === 'number' && Number.isFinite(metaCov)
+        ? metaCov : undefined,
+    })
     if (prevRev === undefined || rev > prevRev) {
       this.windowRevWatermark.set(wmKey, rev)
     }
@@ -569,7 +574,18 @@ export class HttpProvider implements DataProvider {
     if (all.length !== total) {
       throw new Error(`series 点数 ${all.length} 与 total=${total} 不符（缺页），已拒绝`)
     }
-    // 整次合法分页完成：统一提交 revision 水位（仅推进，不回退）
+    // 整次合法分页完成：先与共享水位最终对账（分页期间其他请求可能已提交
+    // 更高 revision——如窗口详情返回 revision 2），存在较低 revision 即拒绝
+    // 整次结果，不部分提交、不污染水位；对账通过才统一提交（仅推进，不回退）
+    for (const [k, r] of pendingWm) {
+      const cur = this.windowRevWatermark.get(k)
+      if (cur !== undefined && r < cur) {
+        throw new Error(
+          `series 分页期间窗口 revision 已推进（${k} 已观察 revision=${cur}，` +
+          `本次序列含 revision=${r}）：整次结果拒绝，不部分提交`,
+        )
+      }
+    }
     for (const [k, r] of pendingWm) {
       const prev = this.windowRevWatermark.get(k)
       if (prev === undefined || r > prev) this.windowRevWatermark.set(k, r)
