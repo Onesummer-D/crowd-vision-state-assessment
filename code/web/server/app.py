@@ -150,10 +150,19 @@ class Handler(BaseHTTPRequestHandler):
     # ---------- API 路由 ----------
 
     def _check_no_data_snapshot(self, params: dict[str, str], sid: str, zid: str, scope: str) -> None:
-        """no_data 路径同样核验所提供 token 的实际适用范围（session/zone/scope 绑定）。"""
+        """no_data 路径同样核验所提供 token 的实际适用范围（session/zone/scope 绑定）。
+
+        原非空冻结视图当前变为无数据 → 409（结果不可用，不得表达为合法空）；
+        合法空快照（冻结时即为空）仍可表达 no_data。
+        """
         token = optional_str(params, "snapshot")
         if token is not None:
-            self.snaps.get_applicable(token, sid, zid, scope)
+            snap = self.snaps.get_applicable(token, sid, zid, scope)
+            if snap.points:
+                raise ApiError(
+                    409,
+                    "snapshot 冻结视图非空，但当前窗口已无数据（结果不可用，不得静默 no_data）",
+                )
 
     def _route_api(self, path: str) -> None:
         params = self._params()
@@ -318,8 +327,9 @@ class Handler(BaseHTTPRequestHandler):
         token = optional_str(params, "snapshot")
         identity = SeriesIdentity(sid, zid, scope, metric, from_ts, to_ts)
 
-        # 序列级冲突/修订删除不得静默缺点：显式 5xx/409
-        problems = self.repo.sequence_problems(sid, zid, scope)
+        # 序列级冲突/修订删除不得静默缺点：显式 5xx/409。
+        # 异常检查与快照创建必须基于同一发布视图（一次加锁取回）。
+        problems, recs = self.repo.series_view(sid, zid, scope)
         if problems["conflicted"]:
             raise ApiError(
                 500,
@@ -333,32 +343,33 @@ class Handler(BaseHTTPRequestHandler):
                 "不静默缺点",
             )
 
-        snap = self.snaps.resolve(token, identity)
-        if snap is None:
-            recs = self.repo.series(sid, zid, scope)
-            frozen = [
-                FrozenPoint(
-                    index=r.key.index,
-                    revision=r.revision,
-                    content_hash=r.content_hash,
-                    point=_series_point(r, metric),
-                )
-                for r in recs
-            ]
-            snap = self.snaps.create(identity, frozen)
-
-        def _in_range(p: FrozenPoint) -> bool:
+        def _point_in_range(point: dict[str, Any]) -> bool:
             # start_ts=0 是合法边界值，不得被 `or -1` 排除；
             # 带筛选时 start_ts 缺失的点不满足条件（保持 null 语义）
-            st = p.point.get("start_ts")
+            st = point.get("start_ts")
             if from_ts is not None and (st is None or st < from_ts):
                 return False
             if to_ts is not None and (st is None or st > to_ts):
                 return False
             return True
 
-        # 冻结点为完整序列；from/to 属于快照身份（不可变），筛选在冻结视图上进行
-        pts = [p.point for p in snap.points if _in_range(p)]
+        snap = self.snaps.resolve(token, identity)
+        if snap is None:
+            # 过滤后冻结：冻结成员资格即筛选范围，token 不得越界查询
+            # 被 from/to 排除的窗口（等效严格适用范围校验）
+            frozen = [
+                FrozenPoint(
+                    index=r.key.index,
+                    revision=r.revision,
+                    content_hash=r.content_hash,
+                    point=point,
+                )
+                for r in recs
+                if _point_in_range(point := _series_point(r, metric))
+            ]
+            snap = self.snaps.create(identity, frozen)
+
+        pts = [p.point for p in snap.points]
         page = pts[offset:offset + limit]
         self._send_json(200, {
             "status": "ok",

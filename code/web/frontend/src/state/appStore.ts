@@ -98,12 +98,13 @@ async function selectScope(scopeId: string): Promise<void> {
   const sid = state.currentSessionId
   if (!sid) throw new Error('尚未选择会话，无法切换配置身份')
   const seq = ++scopeSelectSeq
+  // epoch 前移：await 之前即在途请求失效，杜绝旧请求在守卫推进前落地的窗口
+  epoch += 1
   await provider.selectScope(sid, scopeId)
   if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
   if (state.currentScopeId === scopeId) return
   state.currentScopeId = scopeId
   state.currentZoneId = null
-  epoch += 1
 }
 
 /** 选择区域：及时失效旧代次，防止区域页迟到响应跨区域残留 */

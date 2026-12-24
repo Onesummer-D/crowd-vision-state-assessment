@@ -16,9 +16,8 @@ import type {
   QualityIssue,
   QualityReport,
   SessionMeta,
-  ZoneWindowSnapshot,
 } from '../types/domain'
-import type { DataProvider } from './types'
+import type { DataProvider, WindowFetchResult } from './types'
 import {
   indexOfWindowId,
   isEmptyPayload,
@@ -27,6 +26,26 @@ import {
 } from './httpMapping'
 
 const PAGE_SIZE = 500
+
+/** 配置身份三元组（scope → 已登记 config_version / rules_config_version / window_config） */
+interface ScopeMeta {
+  configVersion: string
+  rulesConfigVersion: string
+  windowConfig: Record<string, unknown>
+}
+
+/** 规范化深比较（键排序后 JSON 相等），用于 window_config 内容身份对账 */
+function canonicalEqual(a: unknown, b: unknown): boolean {
+  const canon = (v: unknown): string => {
+    if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`
+    if (v !== null && typeof v === 'object') {
+      const o = v as Record<string, unknown>
+      return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canon(o[k])}`).join(',')}}`
+    }
+    return JSON.stringify(v) ?? 'null'
+  }
+  return canon(a) === canon(b)
+}
 
 /** 非 2xx 服务错误（连接/HTTP 层）：调用方可据此与业务故障区分 */
 export class ServiceError extends Error {
@@ -44,7 +63,12 @@ interface SessionPayload {
   label?: string
   recorded_at?: string
   note?: string
-  scopes?: { scope_id?: string }[]
+  scopes?: {
+    scope_id?: string
+    config_version?: string
+    rules_config_version?: string
+    window_config?: Record<string, unknown>
+  }[]
 }
 
 export class HttpProvider implements DataProvider {
@@ -52,6 +76,8 @@ export class HttpProvider implements DataProvider {
 
   /** 会话 → 可用 scope 列表（来自 /sessions） */
   private scopesBySession = new Map<string, string[]>()
+  /** scope → 已登记配置身份三元组（v0.3 /sessions 必须携带；缺失视为不合规服务端） */
+  private scopeMetaById = new Map<string, ScopeMeta | null>()
   /** 按会话记忆的配置身份选择：S1/scope B → S2 → S1 往返不丢失各自身份 */
   private scopeBySession = new Map<string, string>()
 
@@ -150,10 +176,61 @@ export class HttpProvider implements DataProvider {
     }
   }
 
+  /** 已登记配置身份三元组：缺失（服务端不合规）即拒绝，不做默认推断 */
+  private metaOf(scope: string): ScopeMeta {
+    const meta = this.scopeMetaById.get(scope)
+    if (meta === undefined) {
+      throw new Error(`配置身份 ${scope} 元数据缺失：/sessions 未登记三元组，已拒绝`)
+    }
+    if (meta === null) {
+      throw new Error(`配置身份 ${scope} 元数据不完整（缺 config/rules/window_config），已拒绝`)
+    }
+    return meta
+  }
+
+  /** 窗口载荷顶层三配置字段必须与已登记身份逐字一致（内容身份对账） */
+  private verifyPayloadConfig(p: Record<string, unknown>, scope: string): void {
+    const meta = this.metaOf(scope)
+    if (p.config_version !== meta.configVersion ||
+        p.rules_config_version !== meta.rulesConfigVersion ||
+        !canonicalEqual(p.window_config ?? null, meta.windowConfig)) {
+      throw new Error(
+        `配置身份不符：请求 scope=${scope}（登记 ${meta.configVersion}/` +
+        `${meta.rulesConfigVersion}），载荷返回 ${String(p.config_version)}/` +
+        `${String(p.rules_config_version)}，已拒绝`,
+      )
+    }
+  }
+
+  /** 端点 scope_identity 回显核验（zones/series/quality）：四元组（scope_id + 三元组）一致 */
+  private verifyScopeIdentityEcho(
+    body: Record<string, unknown>,
+    scope: string,
+    endpoint: string,
+  ): void {
+    const echo = body.scope_identity
+    const e = (echo ?? null) as {
+      scope_id?: unknown
+      config_version?: unknown
+      rules_config_version?: unknown
+      window_config?: unknown
+    } | null
+    if (!e || e.scope_id !== scope) {
+      throw new Error(`${endpoint} 响应缺少 scope_identity 或与请求不符，已拒绝`)
+    }
+    const meta = this.metaOf(scope)
+    if (e.config_version !== meta.configVersion ||
+        e.rules_config_version !== meta.rulesConfigVersion ||
+        !canonicalEqual(e.window_config ?? null, meta.windowConfig)) {
+      throw new Error(`${endpoint} 响应 scope_identity 配置身份回显与登记不符，已拒绝`)
+    }
+  }
+
   async listSessions(): Promise<SessionMeta[]> {
     const body = await this.getJson('/sessions')
     const list = (body.sessions as SessionPayload[] | undefined) ?? []
     this.scopesBySession.clear()
+    this.scopeMetaById.clear()
     const out: SessionMeta[] = []
     for (const s of list) {
       if (!s.session_id) continue
@@ -161,6 +238,24 @@ export class HttpProvider implements DataProvider {
         .map((sc) => sc.scope_id)
         .filter((x): x is string => typeof x === 'string' && x.length > 0)
       this.scopesBySession.set(s.session_id, scopes)
+      // 配置身份三元组逐 scope 登记（v0.3 合同）：缺任一字段记 null（fail-closed）
+      for (const sc of s.scopes ?? []) {
+        if (!sc.scope_id) continue
+        const complete =
+          typeof sc.config_version === 'string' &&
+          typeof sc.rules_config_version === 'string' &&
+          sc.window_config !== null && typeof sc.window_config === 'object'
+        this.scopeMetaById.set(
+          sc.scope_id,
+          complete
+            ? {
+                configVersion: sc.config_version as string,
+                rulesConfigVersion: sc.rules_config_version as string,
+                windowConfig: sc.window_config as Record<string, unknown>,
+              }
+            : null,
+        )
+      }
       out.push({
         sessionId: s.session_id,
         label: s.label ?? s.session_id,
@@ -181,6 +276,7 @@ export class HttpProvider implements DataProvider {
     if (ident.session_id !== sessionId || ident.scope !== scope) {
       throw new Error('zones 响应身份与请求不符，已拒绝')
     }
+    this.verifyScopeIdentityEcho(body, scope, 'zones')
     return ((body.zones as string[] | undefined) ?? []).filter(
       (z): z is string => typeof z === 'string',
     )
@@ -188,22 +284,25 @@ export class HttpProvider implements DataProvider {
 
   private async fetchWindow(
     sessionId: string, zoneId: string, index: number | null,
-  ): Promise<ZoneWindowSnapshot> {
+  ): Promise<WindowFetchResult> {
     const scope = this.scopeOf(sessionId)
     const q = `session_id=${encodeURIComponent(sessionId)}` +
       `&zone_id=${encodeURIComponent(zoneId)}&scope=${encodeURIComponent(scope)}` +
       (index === null ? '' : `&index=${index}`)
     const body = await this.getJson(`/result/${index === null ? 'latest' : 'window'}?${q}`)
     if (isEmptyPayload(body)) {
-      // 200/no_data 是合法业务空结果：先核验其回显身份，再按“无结果窗口”处理
+      // 200/no_data 是合法业务空结果：核验回显身份后以联合结果的 no_data 分支返回，
+      // 绝不抛普通 Error（合法无数据区域不得进入错误处理路径，四态分离）
       const ndIdent = (body.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
       if (ndIdent.session_id !== sessionId || ndIdent.zone_id !== zoneId ||
           ndIdent.scope !== scope) {
         throw new Error('no_data 响应身份与请求不符，已拒绝')
       }
-      throw new Error(`区域 ${sessionId}/${zoneId} 当前作用域无结果窗口`)
+      return { kind: 'no_data', sessionId, zoneId, scopeId: scope }
     }
     this.verifyIdentity(body, sessionId, zoneId, scope)
+    // 三配置身份内容对账：载荷顶层 config 三元组必须与已登记 scope 一致
+    this.verifyPayloadConfig(body, scope)
     // 指定窗口请求：回显序号必须与请求一致（防 A/B 响应互换类错配）
     if (index !== null) {
       const echo = (body.window_id ?? {}) as { index?: unknown }
@@ -213,16 +312,16 @@ export class HttpProvider implements DataProvider {
         )
       }
     }
-    return mapWindow(sessionId, zoneId, body)
+    return { kind: 'ok', snapshot: mapWindow(sessionId, zoneId, body) }
   }
 
-  async latestSnapshot(sessionId: string, zoneId: string): Promise<ZoneWindowSnapshot> {
+  async latestSnapshot(sessionId: string, zoneId: string): Promise<WindowFetchResult> {
     return this.fetchWindow(sessionId, zoneId, null)
   }
 
   async snapshotByWindow(
     sessionId: string, zoneId: string, windowId: string,
-  ): Promise<ZoneWindowSnapshot> {
+  ): Promise<WindowFetchResult> {
     return this.fetchWindow(sessionId, zoneId, indexOfWindowId(windowId))
   }
 
@@ -279,9 +378,18 @@ export class HttpProvider implements DataProvider {
       if (ident.metric !== 'headcount' || ident.from != null || ident.to != null) {
         throw new Error('series 筛选条件回显与请求不符（metric/from/to），已拒绝')
       }
-      const echo = typeof body.offset === 'number' ? body.offset : null
-      if (echo !== null && echo !== offset) {
-        throw new Error(`series offset 回声不符：请求 ${offset}，返回 ${echo}`)
+      // 配置身份回显对账（scope_identity 四元组与已登记三元组一致）
+      this.verifyScopeIdentityEcho(body, effScope, 'series')
+      // 分页回显严格合同：offset/limit 必须逐项回显且与请求一致，缺失即拒绝
+      if (body.offset !== offset) {
+        throw new Error(
+          `series offset 回声缺失或不符：请求 ${offset}，返回 ${String(body.offset)}，已拒绝`,
+        )
+      }
+      if (body.limit !== PAGE_SIZE) {
+        throw new Error(
+          `series limit 回声缺失或不符：请求 ${PAGE_SIZE}，返回 ${String(body.limit)}，已拒绝`,
+        )
       }
       const pageToken = typeof body.snapshot === 'string' ? body.snapshot : ''
       if (!pageToken) throw new Error('series 响应缺少快照 token，已拒绝')
@@ -289,8 +397,12 @@ export class HttpProvider implements DataProvider {
         throw new Error('series 续页快照 token 变更，冻结视图被破坏，已拒绝')
       }
       token = pageToken
-      const bodyTotal = typeof body.total === 'number' ? body.total : null
-      if (bodyTotal === null) throw new Error('series 响应缺少 total，已拒绝')
+      // total 必须为非负整数（布尔/浮点/负数/缺失一律拒绝，不静默猜测）
+      const bt = body.total
+      if (typeof bt !== 'number' || !Number.isInteger(bt) || bt < 0) {
+        throw new Error(`series total 非法：${String(bt)}（必须为非负整数），已拒绝`)
+      }
+      const bodyTotal: number = bt
       if (total >= 0 && bodyTotal !== total) {
         throw new Error(`series total 不一致：首屏 ${total}，续页 ${bodyTotal}，已拒绝`)
       }
@@ -377,6 +489,7 @@ export class HttpProvider implements DataProvider {
             qIdent.scope !== pinnedScope) {
           throw new Error('quality/latest 响应身份与请求不符，已拒绝')
         }
+        this.verifyScopeIdentityEcho(qBody, pinnedScope, 'quality/latest')
         const q = (qBody.quality ?? null) as Record<string, unknown> | null
         if (q && q.usable === false) {
           const cov = typeof q.valid_frame_coverage === 'number'

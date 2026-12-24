@@ -95,10 +95,13 @@ class Repository:
         self._session_scopes: dict[str, set[str]] = {}
         # scope 级区域清单（可选）：(session, scope) → 该配置身份下实际有结果的区域
         self._session_scope_zones: dict[tuple[str, str], list[str]] = {}
-        # revision 水位：进程内已知各窗口键的最高 revision。
-        # 删除高 revision 文件后，低 revision 不得重新成为当前结果（显式不可用）。
-        self._watermark: dict[WindowKey, int] = {}
+        # revision 水位：进程内已观察窗口身份 → (最高 revision, 对应该 revision 的
+        # 内容指纹)。删除/损坏已知最高 revision 后，低 revision 不得重新成为当前
+        # 结果（显式不可用）；同 revision 两次刷新间内容被替换 → 冲突（显式不可用）。
+        self._watermark: dict[WindowKey, tuple[int, str]] = {}
         self._unavailable: set[WindowKey] = set()
+        # 刷新串行化：水位/冲突/发布视图统一提交，禁止并发 reload 交错
+        self._reload_lock = threading.Lock()
         # 数据目录健康（区别于服务进程健康）
         self._data_dir_ok = True
         # 刷新状态：失败保留旧视图并在此显式表达
@@ -239,13 +242,18 @@ class Repository:
         return b"".join(chunks)
 
     def reload(self) -> ScanReport:
-        """全量扫描数据目录并原子发布新索引。
+        """全量扫描数据目录并原子发布新索引（串行化，统一提交）。
 
-        任何整体失败（目录不可用、sessions.json 非法）抛 ApiError，
-        旧发布视图保持不变；单文件越界/损坏隔离并在报告中列出。
-        revision 水位跨刷新保留：删除高 revision 文件后低 revision 不得
-        重新成为当前结果（显式 409 不可用，见 _require）。
+        任何整体失败（目录不可用、sessions.json 非法、目录遍历错误）抛
+        ApiError，旧发布视图保持不变并显式标记刷新失败；单文件越界/损坏
+        隔离并在报告中列出。revision 水位跨刷新保留：删除/损坏已知最高
+        revision 后低 revision 不得重新成为当前结果；同 revision 两次刷新
+        间内容被替换视为冲突（显式不可用，见 _require）。
         """
+        with self._reload_lock:
+            return self._reload_locked()
+
+    def _reload_locked(self) -> ScanReport:
         self._data_dir_ok = os.path.isdir(self._data_dir)
         if not self._data_dir_ok:
             self._last_reload_ok = False
@@ -266,7 +274,11 @@ class Repository:
                 )
             raise
 
-        for root, _dirs, names in os.walk(self.data_dir):
+        def _walk_error(e: OSError) -> None:
+            # 目录遍历错误不得静默遗漏：显式失败，旧视图保留
+            raise ApiError(500, f"数据目录遍历失败: {e.strerror or type(e).__name__}")
+
+        for root, _dirs, names in os.walk(self.data_dir, onerror=_walk_error):
             # 子目录真实路径校验：符号链接目录不得逃逸数据根（walk 默认不跟随，
             # 此处再作显式防护，防平台差异）
             if os.path.realpath(root) != self._data_dir_real and not os.path.realpath(
@@ -293,6 +305,7 @@ class Repository:
                     key, revision = self._identity_of(
                         payload, scopes=scopes,
                         session_zones=session_zones, session_scopes=session_scopes,
+                        session_scope_zones=session_scope_zones,
                     )
                 except (OSError, ApiError, KeyError, TypeError, ValueError) as e:
                     detail = e.detail if isinstance(e, ApiError) else str(e) or "identity 字段缺失或类型非法"
@@ -320,23 +333,43 @@ class Repository:
                 conflicts.add(key)
                 report.conflicts.append(
                     f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
+                    "（同 revision 不同内容）"
                 )
                 continue
             win_rev = max(by_rev)
             chash, payload, _rel = by_rev[win_rev][next(iter(by_rev[win_rev]))]
             report.superseded += sum(len(v) for r, v in by_rev.items() if r < win_rev)
-            # revision 水位：低 revision 不得在高 revision 删除后重新成为当前结果
-            watermark = self._watermark.get(key, 0)
-            self._watermark[key] = max(watermark, win_rev)
-            if win_rev < watermark:
-                unavailable.add(key)  # 显式不可用：旧视图与故障状态区分表达
-                report.superseded += 1
-                continue
+            # revision 身份水位：与已观察的 (最高 revision, 内容指纹) 对账
+            prev = self._watermark.get(key)
+            if prev is not None:
+                prev_rev, prev_hash = prev
+                if win_rev < prev_rev:
+                    # 已知最高 revision 文件全部删除/损坏，仅剩低 revision：
+                    # 低 revision 不得重新成为当前结果（禁止 latest 静默回退）
+                    unavailable.add(key)
+                    report.superseded += 1
+                    continue
+                if win_rev == prev_rev and chash != prev_hash:
+                    # 同一 revision 两次刷新之间被替换为不同内容：按冲突显式不可用
+                    conflicts.add(key)
+                    report.conflicts.append(
+                        f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
+                        "（同 revision 跨刷新内容替换）"
+                    )
+                    continue
+            self._watermark[key] = (win_rev, chash)
             detail_missing = bool(payload.get("detail_missing", False))
             windows[key] = WindowRecord(
                 key=key, revision=win_rev, content_hash=chash,
                 payload=payload, detail_missing=detail_missing,
             )
+
+        # 已从成功解析集合整体消失的已知窗口（全部文件删除/损坏）：
+        # 不得静默当作无数据，显式不可用（latest/series 409，不静默回退）
+        for key in self._watermark:
+            if key not in raw and key not in conflicts and key not in unavailable:
+                unavailable.add(key)
+                report.superseded += 1
 
         with self._lock:
             self._windows = windows
@@ -359,6 +392,7 @@ class Repository:
         scopes: dict[str, dict[str, Any]],
         session_zones: dict[str, list[str]],
         session_scopes: dict[str, set[str]],
+        session_scope_zones: dict[tuple[str, str], list[str]] | None = None,
     ) -> tuple[WindowKey, int]:
         """载荷身份与边界核验（身份一律取自内容，不信任路径）。
 
@@ -366,6 +400,9 @@ class Repository:
         - 未登记会话、未登记区域 → 非法载荷（隔离）；
         - scope 未在该会话登记（如仅在 S1 登记的 scope B 被 S2 使用）
           → 错绑（隔离）；
+        - scope 登记了身份级区域清单（如配置 B 仅登记 A）时，该 scope 下
+          出现未登记区域的结果文件 → 越界载荷（隔离），不得悄悄载入后
+          在发现视图中隐藏；
         - 三配置实际内容必须可重算复原为 scope_id（同 scope 不同内容 → 隔离）。
         """
         for f in WINDOW_FIELDS:
@@ -388,6 +425,14 @@ class Repository:
             raise ValueError(f"未登记配置身份 {scope}")
         if scope not in session_scopes.get(sess, set()):
             raise ValueError(f"配置身份 {scope} 未在会话 {sess} 登记（禁止跨会话借用）")
+        # scope 身份级区域清单：仅登记 A 的配置身份下出现 B 的结果文件 → 越界拒绝
+        if session_scope_zones is not None:
+            scoped = session_scope_zones.get((sess, scope))
+            if scoped is not None and zone not in scoped:
+                raise ValueError(
+                    f"越界载荷：区域 {zone} 不在配置身份 {scope} 的登记区域清单内"
+                    "（该身份仅登记：{'/'.join(scoped)}）"
+                )
         # 三配置实际内容重新核验：scope 不信任载荷自报，必须可重算复原
         try:
             expect = compute_scope_id(
@@ -435,6 +480,15 @@ class Repository:
     def scan_report(self) -> ScanReport:
         with self._lock:
             return self._report
+
+    def reset_watermark(self) -> None:
+        """清空进程内修订水位（用例隔离/维护操作）：不改动已发布视图。
+
+        水位是进程内观察状态，测试间写删文件产生的已观察身份不得跨用例
+        污染；生产进程正常使用无需调用。
+        """
+        with self._reload_lock:
+            self._watermark.clear()
 
     def session_known(self, session_id: str) -> bool:
         with self._lock:
@@ -560,3 +614,29 @@ class Repository:
                 if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
             ]
         return sorted(recs, key=lambda r: r.key.index, reverse=True)  # index 降序
+
+    def series_view(
+        self, session_id: str, zone_id: str, scope: str
+    ) -> tuple[dict[str, list[int]], list[WindowRecord]]:
+        """同一发布视图下的序列异常检查 + 序列内容（一次加锁，禁止二者间 reload 穿插）。"""
+        with self._lock:
+            problems = {
+                "conflicted": sorted(
+                    k.index for k in self._conflicts
+                    if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
+                ),
+                "unavailable": sorted(
+                    k.index for k in self._unavailable
+                    if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
+                ),
+            }
+            recs = sorted(
+                (
+                    rec
+                    for k, rec in self._windows.items()
+                    if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
+                ),
+                key=lambda r: r.key.index,
+                reverse=True,
+            )
+        return problems, recs

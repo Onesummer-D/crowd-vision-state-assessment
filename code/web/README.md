@@ -108,6 +108,19 @@ node scripts/browser-test-http.mjs
 工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 126/126；服务端 unittest 57/57（Windows 1 项 symlink skip，Linux WSL 57/57 全执行）；HTTP 浏览器验收 24/24；W1 浏览器回归 29/29；断网零外部请求。
 注意：服务必须从 `code/web` 目录内以 `python -m server.app` 启动；仓库根 `code/` 目录会被 Python 标准库 `code` 模块遮蔽。
 
+## W2 终审整改记录（2026-12-24，P0.1/P0.2/P0.3 封闭）
+
+终审裁定 ADJUST WITH PARTIAL ACCEPTANCE 三组缺口的对照与验证结果：
+
+| 组别 | 封闭要点 | 验证 |
+| --- | --- | --- |
+| P0.1 资格合同 | `check_qualification` 语义对账：域状态词表（D8 禁入任何集合）、degraded 获得评分资格即拒、D2/D5 config_not_ready 与 D7 missing 产生候选分值（inmv 数值）即拒、unavailable/fault 门控与 candidate_met 矛盾即拒、`min_valid_domains` 严格整数且 ≥4、集合↔明细一致性（V∪V_score 的域必须存在于 metrics 且 scoring_eligible=true）、`detail_missing` 严格布尔（字符串 "false" 不得经 bool() 绕过）、`canonical_window_config` step_frames≤window_frames、`window_id.revision` 必须显式；scope 级区域绑定（scope 登记 [A] 下出现 B 的载荷越界隔离） | 服务端 57→68（新增 11 项：8 组非法资格结构、配置/revision 身份、越界载荷、损坏高 revision 不回退、同 revision 跨刷新内容替换冲突、冲突后仅剩低 revision 不可用、合法高 revision 恢复、消失窗口 409、并发刷新串行化、冻结成员资格=筛选范围、非空快照变无数据 409） |
+| P0.2 修订水位与冻结快照 | 水位升级为 `(revision, 内容指纹)` 二元组：低 revision 回退/同 revision 内容替换/已观察键整体消失分别显式冲突或不可用（latest/series 409、window 409/500），禁止静默回退 no_data；`reload()` 经 `_reload_lock` 串行化（`series_view` 同一锁内取 problems+recs）；os.walk `onerror` 显式失败；`/series` 先按 from/to 过滤再冻结（token 成员资格=筛选范围，被排除窗口不得经 token 点查） | 同上 11 项反例 + Windows 68/68（1 symlink skip）、Linux WSL 68/68 无 skip |
+| P0.3 四态与身份核验 | `WindowFetchResult` 联合（ok/no_data）：200/no_data 为合法空结果，区域/历史/总览页第四态独立展示，绝不落入错误路径；前端三配置身份对账（/sessions 登记三元组，窗口载荷顶层三字段逐项核验；zones/series/quality 的 `scope_identity` 回显核验；元数据缺失 fail-closed）；分页严格合同（offset/limit 必须逐项回显、total 非负整数）；域级双资格 `local/scoringEligible` 映射（非布尔即拒）；`selectScope` epoch 前移（await 前在途请求即失效） | Vitest 126→134（新增 8 项：no_data 联合、配置身份篡改、元数据缺失、scope_identity 回显、分页回显三组、双资格映射、epoch 门控、zone 级乱序）；HTTP 浏览器 24/24、W1 回归 29/29 |
+
+工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 134/134；服务端 unittest 68/68（Windows 1 项 symlink skip，Linux WSL 68/68 全执行无 skip）；HTTP 浏览器验收 24/24；W1 浏览器回归 29/29；断网零外部请求。
+资源复测（720 窗 × 4 区，Windows 开发机，非 RK3588 实测）：启动含全量扫描 2754.4 ms（新增校验与水位的确定性开销，较上轮 1549.7 ms 增加）、series 首查 16.2 ms、latest p50 5.3 ms / max 27.6 ms、工作集 86.2 MB（详见 evidence/w2/resource-measurement.log 修正口径）。
+
 ## 字段映射与 PENDING 清单（W2）
 
 | 项 | 状态 |

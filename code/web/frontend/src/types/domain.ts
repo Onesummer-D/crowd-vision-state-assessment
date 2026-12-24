@@ -78,6 +78,9 @@ export interface DomainRecord {
   rawUnit: string | null
   /** 候选域分值 INMV（0–100）；无候选分值为 null */
   inmv: number | null
+  /** 域级双资格（v0.3 载荷透传）：原始质量门控资格 / 评分资格；D8 独立诊断域无资格字段 */
+  localEligible?: boolean | null
+  scoringEligible?: boolean | null
   /** D3 成分结构（仅 D3 使用）；参考界用于手算复核成分 0–1 分值 */
   d3Components?: {
     n_stag: number | null

@@ -8,7 +8,7 @@ PASS  页面走查 /history
 PASS  页面走查 /quality
 PASS  页面走查 /device
 PASS  页面走查 /about
-PASS  区域卡片下钻（fault 卡） — http://127.0.0.1:4224/?mode=fixture#/zone?session=S1&zone=D
+PASS  区域卡片下钻（fault 卡） — http://127.0.0.1:13315/?mode=fixture#/zone?session=S1&zone=D
 PASS  fault 详情无伪造指标/末次观测
 PASS  下钻 S1/D 后切区域 A（不被旧 query 拉回）
 PASS  下钻后切会话 S2（不被旧路由拉回 S1）

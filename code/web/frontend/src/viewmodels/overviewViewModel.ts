@@ -158,12 +158,19 @@ export interface UnavailableZone {
   reason: string
 }
 
+/** 合法无数据区域（200/no_data 联合结果）：合法业务空结果，非故障、非身份异常 */
+export interface NoDataZone {
+  zoneId: string
+  scopeId?: string
+}
+
 export function buildOverview(
   sessionId: string,
   snapshots: ZoneWindowSnapshot[],
   legalZones?: string[],
   requestZones?: string[],
   unavailableZones: UnavailableZone[] = [],
+  noDataZones: NoDataZone[] = [],
 ): OverviewModel {
   // 数据身份校验：fail-closed，异常时汇总置空，防止污染（含互换/输入顺序交换反例）
   const verdict = verifyIdentity(sessionId, snapshots, legalZones, requestZones)
@@ -181,11 +188,26 @@ export function buildOverview(
       humanReview: null, csi: null, level: null, formalScoringPermitted: false,
     }),
   )
-  const zoneCards = [...snapshots.map(buildZoneCard), ...unavailableCards]
+  // no_data 合法空结果：独立第四态展示（不进入错误清单、不构成身份异常、不阻断同步）；
+  // 全部指标留空 + 明确原因说明，不伪造任何数值
+  const noDataCards = noDataZones.map((n) =>
+    buildZoneCard({
+      sessionId, zoneId: n.zoneId, windowId: '—',
+      status: 'no_data',
+      statusReason: `当前配置身份${n.scopeId ? `（${n.scopeId}）` : ''}下无结果窗口（合法空结果，非故障）`,
+      windowStart: '—', windowEnd: '—', generatedAt: '—', lastObservedAt: null,
+      counts: { headcount: null, areaM2: null, framesValid: null, framesTotal: null },
+      peakDensity: null, frameCoverage: null,
+      domains: [], applicableDims: [], validDims: [], scoredDims: [], criticalDims: [],
+      humanReview: null, csi: null, level: null, formalScoringPermitted: false,
+    }),
+  )
+  const zoneCards = [...snapshots.map(buildZoneCard), ...unavailableCards, ...noDataCards]
   const observed = snapshots.filter((s) => s.counts.headcount !== null)
   const uncovered = [
     ...snapshots.filter((s) => s.counts.headcount === null).map((s) => s.zoneId),
     ...unavailableZones.map((u) => u.zoneId),
+    ...noDataZones.map((n) => n.zoneId),
   ]
   // 保守聚合合同：存在身份异常或区域结果不可用时强制置空
   const synced =
@@ -217,7 +239,7 @@ export function buildOverview(
       ? `区域结果不可用（服务显式拒绝）：${unavailableZones.map((u) => `${u.zoneId}（${u.reason}）`).join('、')}。同窗汇总 KPI 已置空`
       : null
   const base = `会话 ${sessionId}${windowId ? ` · 窗口 ${windowId}（${snapshots[0].windowStart.slice(11, 19)}–${snapshots[0].windowEnd.slice(11, 19)}）` : ' · 各区域窗口不同步'}`
-  const total = snapshots.length + unavailableZones.length
+  const total = snapshots.length + unavailableZones.length + noDataZones.length
   return {
     sessionId,
     windowId,

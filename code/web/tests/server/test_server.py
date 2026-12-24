@@ -95,6 +95,12 @@ class ServerCase(unittest.TestCase):
     def reload_repo(self) -> None:
         self.httpd.repo.reload()  # type: ignore[attr-defined]
 
+    def setUp(self) -> None:
+        # 用例间隔离：写删文件产生的进程内修订水位状态不得跨用例污染
+        # （水位设计为进程内持久；每个用例从干净水位重新开始）
+        self.httpd.repo.reset_watermark()  # type: ignore[attr-defined]
+        self.reload_repo()
+
     # ---------- 场景 1：health ----------
 
     def test_health(self) -> None:
@@ -983,6 +989,330 @@ class ServerCase(unittest.TestCase):
         finally:
             os.remove(a)
             os.remove(b)
+            self.reload_repo()
+
+    # ---------- PR #30 终审反例：资格合同语义（P0.1） ----------
+
+    def _candidate_met_payload(self, index: int, **over) -> dict:
+        """4 个评分域齐备的 candidate_met 基线载荷（各反例在其上局部破坏）。"""
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, index, 1,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["metrics"] = [
+            gen_synthetic.metric_ok("D1", "peak_density",
+                {"peak_per_m2": 0.075, "unit": "person/m2"}, 0.3, "forward"),
+            gen_synthetic.metric_ok("D3", "stagnation",
+                {"N_stag": 3, "unit": "person"}, 0.1, "forward"),
+            gen_synthetic.metric_ok("D4", "speed",
+                {"person_median_mps": 0.8, "unit": "m/s"}, 0.2, "reverse"),
+            gen_synthetic.metric_ok("D6", "resultant_R",
+                {"R": 0.6, "unit": "1"}, 0.5, "forward"),
+        ]
+        p["domain_sets"] = {"A": ["D1", "D3", "D4", "D6"],
+                            "V": ["D1", "D3", "D4", "D6"],
+                            "V_score": ["D1", "D3", "D4", "D6"],
+                            "critical": ["D1"]}
+        p["coverage"] = {"valid_over_applicable": "4/6",
+                         "scoring_over_valid": "4/4", "min_valid_domains": 4}
+        p["raw_gate_state"] = "partial"
+        p["final_qualification"] = "candidate_met"
+        p.update(over)
+        return p
+
+    def test_qualification_semantics_rejected(self) -> None:
+        # 8 组非法资格结构必须全部在仓储入口被拒绝（隔离 + corrupted 计数）
+        scope = gen_synthetic.SCOPE_A_ID
+        payloads: list[tuple[int, dict]] = []
+        # 70: scoring_eligible=false 的域进入 V_score
+        m70 = gen_synthetic.metric_ok("D1", "peak_density",
+            {"peak_per_m2": 0.075, "unit": "person/m2"}, 0.3, "forward")
+        m70["scoring_eligible"] = False
+        p70 = self._candidate_met_payload(70)
+        p70["metrics"] = [m70]
+        p70["domain_sets"] = {"A": ["D1"], "V": ["D1"], "V_score": ["D1"], "critical": ["D1"]}
+        payloads.append((70, p70))
+        # 71: D8（独立诊断域）进入 A/V
+        p71 = self._candidate_met_payload(71)
+        p71["metrics"] = [gen_synthetic.d8_diag()]
+        p71["domain_sets"] = {"A": ["D8"], "V": ["D8"], "V_score": [], "critical": []}
+        payloads.append((71, p71))
+        # 72: degraded 域获得评分资格
+        m72 = gen_synthetic.d1_metric(0.075, 0.05, state="degraded",
+                                      inmv=0.3, degraded=True)
+        m72["scoring_eligible"] = True
+        p72 = self._candidate_met_payload(72)
+        p72["metrics"] = [m72]
+        p72["domain_sets"] = {"A": ["D1"], "V": ["D1"], "V_score": ["D1"], "critical": ["D1"]}
+        payloads.append((72, p72))
+        # 73: D2 config_not_ready 却产生候选分值
+        m73 = gen_synthetic.d_pending("D2", "flow_ratio")
+        m73["inmv"] = 5.0
+        p73 = self._candidate_met_payload(73)
+        p73["metrics"] = [m73]
+        payloads.append((73, p73))
+        # 74: D7（pending/missing）产生候选分值
+        m74 = gen_synthetic.d7_pending()
+        m74["inmv"] = 5.0
+        p74 = self._candidate_met_payload(74)
+        p74["metrics"] = [m74]
+        payloads.append((74, p74))
+        # 75: raw_gate=unavailable 与 candidate_met 矛盾（降级可展示，无评分资格）
+        p75 = self._candidate_met_payload(75, raw_gate_state="unavailable")
+        payloads.append((75, p75))
+        # 76: candidate_met 但门槛 min_valid_domains=1（低于签认值 4）
+        p76 = self._candidate_met_payload(76)
+        p76["coverage"] = {"valid_over_applicable": "4/6",
+                           "scoring_over_valid": "4/4", "min_valid_domains": 1}
+        payloads.append((76, p76))
+        # 77: detail_missing 字符串 "false" 不得经 bool() 转换为 true 绕过集合校验
+        p77 = self._candidate_met_payload(77, detail_missing="false")
+        payloads.append((77, p77))
+
+        paths = [self.write_window(self.data_dir, "S1", "A", i, scope, p)
+                 for i, p in payloads]
+        self.reload_repo()
+        try:
+            _, health = self.get("/health")
+            self.assertGreaterEqual(health["corrupted_files"], 8,
+                "8 组非法资格结构必须全部被入口拒绝")
+            for i, _p in payloads:
+                code, _ = self.get(
+                    f"/result/window?session_id=S1&zone_id=A&scope={scope}&index={i}")
+                self.assertEqual(code, 404, f"非法资格窗口 index={i} 不得发布")
+        finally:
+            for p in paths:
+                os.remove(p)
+            self.reload_repo()
+
+    def test_window_config_and_revision_identity(self) -> None:
+        # 配置规范化：step_frames 不得大于 window_frames
+        from server.identity import canonical_window_config, check_window_bounds
+        bad_cfg = dict(gen_synthetic.CONFIG_A)
+        bad_cfg["step_frames"] = bad_cfg["window_frames"] + 1
+        with self.assertRaises(ValueError):
+            canonical_window_config(bad_cfg)
+        # window_id.revision 必须显式给出，不得自动补 1
+        wid = gen_synthetic.window_id(5, 1, gen_synthetic.CONFIG_A)
+        del wid["revision"]
+        with self.assertRaises(ValueError):
+            check_window_bounds(wid, gen_synthetic.CONFIG_A)
+        # 经 HTTP 入口：缺 revision 的载荷被隔离
+        scope = gen_synthetic.SCOPE_A_ID
+        p = self._candidate_met_payload(78)
+        del p["window_id"]["revision"]
+        path = self.write_window(self.data_dir, "S1", "A", 78, scope, p)
+        self.reload_repo()
+        try:
+            _, health = self.get("/health")
+            self.assertGreaterEqual(health["corrupted_files"], 1)
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={scope}&index=78")
+            self.assertEqual(code, 404)
+        finally:
+            os.remove(path)
+            self.reload_repo()
+
+    def test_scope_zone_binding_rejects_out_of_scope_payload(self) -> None:
+        # scope B 在会话 S1 下仅登记区域 ["A"]：S1/B 的 scope B 载荷属越界身份
+        p = gen_synthetic.base_window(
+            "S1", "B", gen_synthetic.SCOPE_B_ID, 20, 1,
+            gen_synthetic.CONFIG_B, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"].update({"headcount": 7, "area_m2": 120.0, "frames_valid": 231,
+                            "peak_headcount": 9, "peak_density": 0.075})
+        path = self.write_window(self.data_dir, "S1", "B", 20,
+                                 gen_synthetic.SCOPE_B_ID, p)
+        self.reload_repo()
+        try:
+            _, health = self.get("/health")
+            self.assertGreaterEqual(health["corrupted_files"], 1)
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=B&scope={gen_synthetic.SCOPE_B_ID}"
+                "&index=20")
+            self.assertEqual(code, 404, "越界载荷不得发布为合法窗口")
+            code, body = self.get(
+                f"/zones?session_id=S1&scope={gen_synthetic.SCOPE_B_ID}")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["zones"], ["A"],
+                "越界载荷不得扩张 scope B 的区域登记")
+        finally:
+            os.remove(path)
+            self.reload_repo()
+
+    # ---------- PR #30 终审反例：修订水位 / 冻结快照（P0.2） ----------
+
+    def test_revision_corrupted_high_revision_unavailable(self) -> None:
+        # 已发布最高 revision 文件损坏（仅剩低 revision）：显式不可用，不得回退
+        rev1 = self._write_revision_file("S1", "A", 80, 1)
+        rev2 = self._write_revision_file("S1", "A", 80, 2, tag=".r2")
+        self.reload_repo()
+        with open(rev2, "w", encoding="utf-8") as f:
+            f.write("{ not valid json")
+        self.reload_repo()
+        try:
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=80")
+            self.assertEqual(code, 409)
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 409, "最高 revision 损坏后 latest 不得回退到低 revision")
+        finally:
+            os.remove(rev1)
+            os.remove(rev2)
+            self.reload_repo()
+
+    def test_same_revision_content_swap_between_reloads_conflict(self) -> None:
+        # 同 revision 两次刷新间被替换为不同内容：按冲突显式失败（内容指纹对账）
+        path = self._write_revision_file("S1", "A", 81, 1)
+        self.reload_repo()
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, 81, 1,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"]["headcount"] = 999  # 同 revision 不同内容
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        self.reload_repo()
+        try:
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=81")
+            self.assertEqual(code, 500)
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 500)
+            code, body = self.get(
+                f"/series?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&metric=headcount")
+            self.assertEqual(code, 500)
+            _, health = self.get("/health")
+            self.assertGreaterEqual(health["conflicted_windows"], 2,
+                "本反例 + 数据集 S1/B#10 共至少 2 处冲突")
+        finally:
+            os.remove(path)
+            self.reload_repo()
+
+    def test_conflict_then_low_revision_only_is_unavailable(self) -> None:
+        # 冲突后仅剩低 revision：先冲突（水位停在已观察高 revision），再删除高
+        # revision 文件 → 低 revision 不得重新成为当前结果（409，不回退）
+        rev1 = self._write_revision_file("S1", "A", 82, 1)
+        self.reload_repo()
+        rev2 = self._write_revision_file("S1", "A", 82, 2, tag=".r2")
+        self.reload_repo()
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, 82, 2,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"]["headcount"] = 999
+        with open(rev2, "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        self.reload_repo()  # 同 revision 内容替换 → 冲突
+        os.remove(rev2)
+        self.reload_repo()  # 仅剩 rev1 < 水位 (2, h) → 不可用
+        try:
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=82")
+            self.assertEqual(code, 409)
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 409)
+            code, _ = self.get(
+                f"/series?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&metric=headcount")
+            self.assertEqual(code, 409)
+        finally:
+            os.remove(rev1)
+            self.reload_repo()
+
+    def test_legitimate_higher_revision_recovers(self) -> None:
+        # 显式不可用时，合法的高 revision 新文件可以恢复该窗口
+        rev2 = self._write_revision_file("S1", "A", 83, 2)
+        self.reload_repo()
+        os.remove(rev2)
+        self.reload_repo()  # 409：rev1 不存在（本用例未写 rev1），整体消失
+        rev3 = self._write_revision_file("S1", "A", 83, 3, tag=".r3")
+        self.reload_repo()
+        try:
+            code, body = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=83")
+            self.assertEqual(code, 200)
+            self.assertEqual(body["window_id"]["revision"], 3)
+        finally:
+            os.remove(rev3)
+            self.reload_repo()
+
+    def test_vanished_window_is_unavailable_not_no_data(self) -> None:
+        # 已观察窗口整体消失（删除）：显式 409，不得表达为 no_data/404
+        rev1 = self._write_revision_file("S1", "A", 84, 1)
+        self.reload_repo()
+        os.remove(rev1)
+        self.reload_repo()
+        code, _ = self.get(
+            f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+            "&index=84")
+        self.assertEqual(code, 409, "消失窗口不得 404/200 no_data（含用例间水位隔离语义）")
+        code, _ = self.get(
+            f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+        self.assertEqual(code, 409)
+
+    def test_concurrent_reload_serialized(self) -> None:
+        # 并发刷新必须串行化：无异常、最终发布视图一致
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            list(pool.map(lambda _i: self.reload_repo(), range(16)))
+        _, health = self.get("/health")
+        self.assertTrue(health["last_reload_ok"])
+        code, _ = self.get(
+            f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+            "&index=1")
+        self.assertEqual(code, 200)
+
+    def test_filtered_snapshot_membership_bounded(self) -> None:
+        # 冻结快照成员资格 = 筛选后的窗口集合：范围内可点查，范围外 409
+        code, body = self._series("&from=20&to=40")
+        self.assertEqual(code, 200)
+        self.assertEqual(body["total"], 3, "10s 步长下 [20,40] 命中 index 2/3/4")
+        token = body["snapshot"]
+        code, _ = self.get(
+            f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+            f"&index=3&snapshot={token}")
+        self.assertEqual(code, 200)
+        for out_of_range in (0, 11):
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                f"&index={out_of_range}&snapshot={token}")
+            self.assertEqual(code, 409,
+                f"筛选排除的 index={out_of_range} 不得经该 token 点查")
+
+    def test_nonempty_snapshot_turned_no_data_returns_409(self) -> None:
+        # 非空冻结视图整体变为无数据：带 token 与不带 token 均为 409（结果不可用）
+        _, first = self._series("")
+        token = first["snapshot"]
+        self.assertGreater(first["total"], 0)
+        zone_dir = os.path.join(self.data_dir, "S1", "A")
+        backed_up: dict[str, bytes] = {}
+        for name in os.listdir(zone_dir):
+            if name.endswith(".json"):
+                with open(os.path.join(zone_dir, name), "rb") as f:
+                    backed_up[name] = f.read()
+                os.remove(os.path.join(zone_dir, name))
+        self.reload_repo()
+        try:
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                f"&snapshot={token}")
+            self.assertEqual(code, 409,
+                "原非空冻结视图当前无数据：不得表达为合法 no_data")
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 409)
+        finally:
+            for name, blob in backed_up.items():
+                with open(os.path.join(zone_dir, name), "wb") as f:
+                    f.write(blob)
             self.reload_repo()
 
     # ---------- 限定收尾反例：snapshot / HTTP 合同 ----------

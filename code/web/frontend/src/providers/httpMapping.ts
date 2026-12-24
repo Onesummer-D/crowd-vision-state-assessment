@@ -125,6 +125,14 @@ function mapMetric(m: MetricPayload): DomainRecord | null {
     key && raw && typeof raw[key] === 'number' && Number.isFinite(raw[key] as number)
       ? (raw[key] as number)
       : null
+  // 域级双资格（local_eligible / scoring_eligible）：出现则必须是严格布尔，
+  // 缺失仅允许于 D8（独立诊断域不参与资格判定）；绝不以猜测式默认值掩盖
+  for (const key of ['local_eligible', 'scoring_eligible'] as const) {
+    const v = m[key]
+    if (v !== undefined && typeof v !== 'boolean') {
+      throw new Error(`域 ${dim} 的 ${key} 非法：${String(v)}（必须是布尔），已拒绝`)
+    }
+  }
   const rec: DomainRecord = {
     dimId: dim,
     label: m.name ?? dim,
@@ -132,6 +140,8 @@ function mapMetric(m: MetricPayload): DomainRecord | null {
     rawValue,
     rawUnit: (raw?.unit as string | undefined) ?? null,
     inmv: typeof m.inmv === 'number' && Number.isFinite(m.inmv) ? m.inmv : null,
+    localEligible: m.local_eligible ?? null,
+    scoringEligible: m.scoring_eligible ?? null,
   }
   if (dim === 'D3' && Array.isArray(m.components)) {
     const comp = (name: string) => m.components!.find((c) => c.component === name)

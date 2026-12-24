@@ -12,6 +12,28 @@ import { describe, expect, it } from 'vitest'
 import { HttpProvider } from '../providers/httpProvider'
 
 const SCOPE = 'sc-testscope00001'
+const CONFIG_VERSION = 'csi-candidate-0.1'
+const RULES_VERSION = 'csi-rules-v3.1'
+const WINDOW_CONFIG = {
+  window_frames: 300, step_frames: 300, min_samples: 200, coverage_min: 0.8, fps: 30,
+}
+/** v0.3 配置身份四元组（scope_id + 已登记三元组） */
+function scopeIdentity(scopeId: string) {
+  return {
+    scope_id: scopeId,
+    config_version: CONFIG_VERSION,
+    rules_config_version: RULES_VERSION,
+    window_config: WINDOW_CONFIG,
+  }
+}
+const SCOPE_IDENTITY = scopeIdentity(SCOPE)
+
+/** 解包联合结果：测试断言业务载荷时必须是 ok 分支（no_data 由专项用例断言） */
+async function unwrapOk(p: Promise<import('../providers/types').WindowFetchResult>) {
+  const res = await p
+  if (res.kind !== 'ok') throw new Error(`预期 ok 结果，实际 ${res.kind}`)
+  return res.snapshot
+}
 
 interface FakeResp {
   status: number
@@ -48,19 +70,25 @@ function sessionsBody() {
     sessions: [{
       session_id: 'S1', label: 'S1', recorded_at: '2026-12-18T10:00:00+08:00',
       note: 'synthetic',
-      scopes: [{ scope_id: SCOPE }],
+      scopes: [SCOPE_IDENTITY],
     }],
   }
 }
 
 function zonesBody() {
-  return { status: 'ok', identity: { session_id: 'S1', scope: SCOPE }, zones: ['A', 'B'] }
+  return {
+    status: 'ok', identity: { session_id: 'S1', scope: SCOPE },
+    scope_identity: SCOPE_IDENTITY, zones: ['A', 'B'],
+  }
 }
 
 function windowBody(index: number, overrides: Record<string, unknown> = {}) {
   return {
     schema_version: '0.3', status: 'ok',
     session_id: 'S1', zone_id: 'A', scope_id: SCOPE,
+    config_version: CONFIG_VERSION,
+    rules_config_version: RULES_VERSION,
+    window_config: WINDOW_CONFIG,
     window_id: { index, revision: 1, start_ts: index * 10, end_ts: index * 10 + 9.9,
                  last_valid_ts: index * 10 + 9.9 },
     generated_at: 1766000000 + index,
@@ -86,6 +114,7 @@ function seriesBody(points: Array<Record<string, unknown>>, snapshot: string,
     status: 'ok',
     identity: { session_id: 'S1', zone_id: zoneId, scope: SCOPE,
                 metric: 'headcount', from: null, to: null },
+    scope_identity: SCOPE_IDENTITY,
     snapshot,
     metric_origin: 'synthetic_extension',
     total: total ?? points.length,
@@ -99,6 +128,7 @@ function qualityLatestBody(zoneId: string, usable = true) {
   return {
     status: 'ok',
     identity: { session_id: 'S1', zone_id: zoneId, scope: SCOPE },
+    scope_identity: SCOPE_IDENTITY,
     quality: usable
       ? { usable: true, valid_frame_coverage: 0.97 }
       : { usable: false, valid_frame_coverage: 0.31 },
@@ -143,7 +173,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
     ])
     const provider = new HttpProvider('', impl)
     await provider.listSessions()
-    const snap = await provider.latestSnapshot('S1', 'A')
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(snap.csi).toBeNull()
     expect(snap.level).toBeNull()
     expect(snap.formalScoringPermitted).toBe(false)
@@ -165,7 +195,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
     ])
     const provider = new HttpProvider('', impl)
     await provider.listSessions()
-    const snap = await provider.snapshotByWindow('S1', 'A', 'W006')
+    const snap = await unwrapOk(provider.snapshotByWindow('S1', 'A', 'W006'))
     expect(snap.historicalReplay).toBe(true)
     expect(snap.validDims).toEqual([])
     expect(snap.statusReason).toContain('未保存')
@@ -397,7 +427,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
     ])
     const provider = new HttpProvider('', impl)
     await provider.listSessions()
-    const snap = await provider.latestSnapshot('S1', 'A')
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(snap.humanReview).toBeNull()
     expect(snap.humanReviewSuppressed).toContain('evidence_checked=false')
   })
@@ -419,7 +449,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
     ])
     const provider = new HttpProvider('', impl)
     await provider.listSessions()
-    const snap = await provider.latestSnapshot('S1', 'A')
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     const d1 = snap.domains.find((d) => d.dimId === 'D1')
     const d4 = snap.domains.find((d) => d.dimId === 'D4')
     expect(d1?.rawValue).toBe(1.85) // peak_per_m2，非任取首数字
@@ -473,12 +503,13 @@ describe('HttpProvider（W2 mock fetch）', () => {
         status: 'ok',
         sessions: [{
           session_id: 'S1', label: 'S1',
-          scopes: [{ scope_id: 'sc-aaa' }, { scope_id: 'sc-bbb' }],
+          scopes: [scopeIdentity('sc-aaa'), scopeIdentity('sc-bbb')],
         }],
       } } : null),
       (p) => (p.startsWith('/zones') ? { status: 200, json: {
         status: 'ok',
         identity: { session_id: 'S1', scope: 'sc-bbb' },
+        scope_identity: scopeIdentity('sc-bbb'),
         zones: ['A', 'B'],
       } } : null),
       (p) => {
@@ -487,6 +518,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
         return { status: 200, json: {
           ...qualityLatestBody(zone),
           identity: { session_id: 'S1', zone_id: zone, scope: 'sc-bbb' },
+          scope_identity: scopeIdentity('sc-bbb'),
         } }
       },
       (p) => {
@@ -496,6 +528,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
           ...seriesBody([mk(1), mk(0)], 'tok-pin', zone),
           identity: { session_id: 'S1', zone_id: zone, scope: 'sc-bbb',
                       metric: 'headcount', from: null, to: null },
+          scope_identity: scopeIdentity('sc-bbb'),
         } }
       },
     ])
@@ -627,7 +660,7 @@ describe('HttpProvider（W2 mock fetch）', () => {
         }) } : null),
     ]).impl)
     await provider.listSessions()
-    const snap = await provider.latestSnapshot('S1', 'A')
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(snap.humanReview).toBeNull()
     expect(snap.humanReviewSuppressed).toContain('设备故障')
   })
@@ -642,10 +675,179 @@ describe('HttpProvider（W2 mock fetch）', () => {
         }) } : null),
     ]).impl)
     await provider.listSessions()
-    const snap = await provider.latestSnapshot('S1', 'A')
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
     expect(snap.rawGateState).toBe('partial')
     expect(snap.finalQualification).toBe('candidate_not_met')
     expect(snap.csi).toBeNull()
     expect(snap.level).toBeNull()
+  })
+
+  // ---------- 终审 P0.3：四态联合 / 三配置身份 / 分页严格 / 双资格映射 ----------
+
+  it('200/no_data 返回联合结果 no_data 分支（合法空结果，绝不抛普通 Error）', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: { status: 'no_data',
+                                  identity: { session_id: 'S1', zone_id: 'B', scope: SCOPE } } }
+        : null),
+    ]).impl)
+    await provider.listSessions()
+    const res = await provider.latestSnapshot('S1', 'B')
+    expect(res.kind).toBe('no_data')
+    if (res.kind !== 'no_data') return
+    expect(res.sessionId).toBe('S1')
+    expect(res.zoneId).toBe('B')
+    expect(res.scopeId).toBe(SCOPE)
+  })
+
+  it('载荷三配置身份与登记不符即拒绝（config_version / window_config 篡改反例）', async () => {
+    const badCfg = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { config_version: 'csi-OTHER-9.9' }) } : null),
+    ]).impl)
+    await badCfg.listSessions()
+    await expect(badCfg.latestSnapshot('S1', 'A')).rejects.toThrow(/配置身份不符/)
+
+    const badWin = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            window_config: { ...WINDOW_CONFIG, window_frames: 999 },
+        }) } : null),
+    ]).impl)
+    await badWin.listSessions()
+    await expect(badWin.latestSnapshot('S1', 'A')).rejects.toThrow(/配置身份不符/)
+  })
+
+  it('/sessions 未登记配置身份三元组：fail-closed 拒绝（不做默认推断）', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: {
+        status: 'ok',
+        sessions: [{ session_id: 'S1', label: 'S1', scopes: [{ scope_id: SCOPE }] }],
+      } } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11) } : null),
+    ]).impl)
+    await provider.listSessions()
+    await expect(provider.latestSnapshot('S1', 'A')).rejects.toThrow(/元数据/)
+  })
+
+  it('zones/series/quality 的 scope_identity 回显与登记不符即拒绝', async () => {
+    const badZones = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/zones') ? { status: 200, json: {
+        status: 'ok',
+        identity: { session_id: 'S1', scope: SCOPE },
+        scope_identity: scopeIdentity('sc-OTHER'),
+        zones: ['A'],
+      } } : null),
+    ]).impl)
+    await badZones.listSessions()
+    await expect(badZones.listZones('S1')).rejects.toThrow(/scope_identity/)
+
+    const badSeries = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series') ? { status: 200, json: {
+        ...seriesBody([], 'tok-x', 'A', 0, 0),
+        scope_identity: { ...SCOPE_IDENTITY, rules_config_version: 'csi-rules-OTHER' },
+      } } : null),
+    ]).impl)
+    await badSeries.listSessions()
+    await expect(badSeries.history('S1', 'A')).rejects.toThrow(/scope_identity/)
+  })
+
+  it('分页回显严格合同：offset/limit 缺失或 total 非法一律拒绝', async () => {
+    const mk = (i: number) => ({
+      index: i, revision: 1, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', value: 5, headcount: 5,
+      peak_density: 0.04,
+    })
+    // offset 缺失（此前可漏过）
+    const noOffset = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series') ? { status: 200, json: {
+        ...seriesBody([mk(1), mk(0)], 'tok-no-off', 'A', 0, 2), offset: undefined,
+      } } : null),
+    ]).impl)
+    await noOffset.listSessions()
+    await expect(noOffset.history('S1', 'A')).rejects.toThrow(/offset 回声/)
+
+    // limit 与请求不符
+    const badLimit = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series') ? { status: 200, json: {
+        ...seriesBody([mk(1), mk(0)], 'tok-lim', 'A', 0, 2), limit: 250,
+      } } : null),
+    ]).impl)
+    await badLimit.listSessions()
+    await expect(badLimit.history('S1', 'A')).rejects.toThrow(/limit 回声/)
+
+    // total 负数
+    const negTotal = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series') ? { status: 200, json: {
+        ...seriesBody([mk(1), mk(0)], 'tok-neg', 'A', 0), total: -1,
+      } } : null),
+    ]).impl)
+    await negTotal.listSessions()
+    await expect(negTotal.history('S1', 'A')).rejects.toThrow(/total 非法/)
+
+    // total 浮点
+    const floatTotal = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series') ? { status: 200, json: {
+        ...seriesBody([mk(1), mk(0)], 'tok-flt', 'A', 0), total: 2.5,
+      } } : null),
+    ]).impl)
+    await floatTotal.listSessions()
+    await expect(floatTotal.history('S1', 'A')).rejects.toThrow(/total 非法/)
+  })
+
+  it('域级双资格映射：local/scoring 布尔透传，非布尔即拒绝', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            metrics: [
+              { dim: 'D1', name: 'peak_density',
+                raw: { peak_per_m2: 1.85, unit: 'person/m2' },
+                inmv: 91.666667, state: 'valid',
+                local_eligible: true, scoring_eligible: true },
+              { dim: 'D7', name: 'dwell_online_lower_bound',
+                raw: { median_lower_bound_s: 8.4, unit: 's' },
+                inmv: null, state: 'missing',
+                local_eligible: true, scoring_eligible: false },
+              { dim: 'D8', name: 'trend',
+                raw: { slope_per_min: 0.4, unit: 'person/min' },
+                state: 'diagnostic_only' },
+            ],
+        }) } : null),
+    ]).impl)
+    await provider.listSessions()
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    const d1 = snap.domains.find((d) => d.dimId === 'D1')
+    const d7 = snap.domains.find((d) => d.dimId === 'D7')
+    const d8 = snap.domains.find((d) => d.dimId === 'D8')
+    expect(d1?.localEligible).toBe(true)
+    expect(d1?.scoringEligible).toBe(true)
+    expect(d7?.localEligible).toBe(true)
+    expect(d7?.scoringEligible).toBe(false)
+    expect(d8?.localEligible ?? null).toBeNull() // D8 无资格字段，不猜测
+
+    const badBool = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            metrics: [
+              { dim: 'D1', name: 'peak_density',
+                raw: { peak_per_m2: 1.85, unit: 'person/m2' },
+                inmv: 91.666667, state: 'valid', scoring_eligible: 'false' },
+            ],
+        }) } : null),
+    ]).impl)
+    await badBool.listSessions()
+    await expect(badBool.latestSnapshot('S1', 'A')).rejects.toThrow(/scoring_eligible/)
   })
 })
