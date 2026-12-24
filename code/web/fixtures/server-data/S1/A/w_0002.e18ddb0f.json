@@ -1,0 +1,149 @@
+{
+ "schema_version": "0.3",
+ "contract_version": "1.2",
+ "config_version": "csi-candidate-0.1",
+ "rules_config_version": "csi-rules-v3.1",
+ "window_config": {
+  "window_frames": 300,
+  "step_frames": 300,
+  "min_samples": 200,
+  "coverage_min": 0.8,
+  "fps": 30.0
+ },
+ "scope_id": "sc-e18ddb0f68574ed1",
+ "candidate": true,
+ "data_origin": "synthetic",
+ "run_mode": "replay",
+ "purpose": "candidate",
+ "formal_scoring_permitted": false,
+ "status": "not_evaluable",
+ "zone_id": "A",
+ "session_id": "S1",
+ "window_id": {
+  "index": 2,
+  "revision": 1,
+  "frame_start": 600,
+  "frame_end": 899,
+  "start_ts": 20.0,
+  "end_ts": 29.966667,
+  "last_valid_frame": 899,
+  "last_valid_ts": 29.966667
+ },
+ "time_basis": "video_relative",
+ "generated_at": 1766000031,
+ "csi": null,
+ "csi_null_reason": "formal_scoring_pending_signoff",
+ "level": null,
+ "metrics": [
+  {
+   "dim": "D1",
+   "name": "peak_density",
+   "source": "dets",
+   "raw": {
+    "peak_per_m2": null,
+    "mean_per_m2": null,
+    "unit": "person/m2"
+   },
+   "inmv": null,
+   "direction": "forward",
+   "state": "missing",
+   "local_eligible": false,
+   "scoring_eligible": false,
+   "missing_reason": {
+    "layer": "quality",
+    "detail": "calibration_invalid: no_calibration"
+   }
+  },
+  {
+   "dim": "D4",
+   "name": "speed",
+   "source": "tracks",
+   "raw": {
+    "person_median_mps": null,
+    "unit": "m/s"
+   },
+   "inmv": null,
+   "direction": "reverse",
+   "state": "missing",
+   "local_eligible": false,
+   "scoring_eligible": false,
+   "missing_reason": {
+    "layer": "quality",
+    "detail": "absolute_speed_unavailable"
+   }
+  }
+ ],
+ "diagnostics": [
+  {
+   "dim": "D8",
+   "name": "trend",
+   "state": "diagnostic_only",
+   "raw": {
+    "slope_per_min": 0.4,
+    "unit": "person/min"
+   },
+   "note": "D8 恒诊断域，不入 A/V/V_score，不参与任何聚合"
+  }
+ ],
+ "human_review": {
+  "evidence_checked": false,
+  "recommended": false,
+  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
+ },
+ "device_fault": null,
+ "counts": {
+  "headcount": 9,
+  "area_m2": 120.0,
+  "frames_valid": 285,
+  "frames_total": 300,
+  "peak_density": null,
+  "peak_headcount": null,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
+ },
+ "raw_gate_state": "unavailable",
+ "final_qualification": "not_evaluable",
+ "not_evaluable_reason": {
+  "layer": "quality",
+  "detail": "calibration_invalid: no_calibration"
+ },
+ "domain_sets": {
+  "A": [
+   "D1",
+   "D2",
+   "D3",
+   "D4",
+   "D5",
+   "D7"
+  ],
+  "V": [],
+  "V_score": [],
+  "critical": [
+   "D1",
+   "D3"
+  ]
+ },
+ "coverage": {
+  "valid_over_applicable": "3/6",
+  "scoring_over_valid": "3/3",
+  "min_valid_domains": 4
+ },
+ "quality": {
+  "usable": false,
+  "valid_frame_coverage": 0.95,
+  "det_coverage": "N/A",
+  "track_obs_to_det_ratio": 0.79,
+  "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall",
+  "calibration": {
+   "valid": false,
+   "source": null,
+   "version": null,
+   "reason": "no_calibration"
+  }
+ },
+ "trend": {
+  "slope_per_min": 0.3,
+  "unit": "person/min",
+  "coverage": 0.95,
+  "coverage_gated": true
+ }
+}

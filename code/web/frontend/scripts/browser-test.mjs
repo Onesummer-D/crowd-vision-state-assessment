@@ -76,13 +76,13 @@ try {
   /* 1. 六页面桌面走查 */
   const routes = ['/', '/zone', '/history', '/quality', '/device', '/about']
   for (const r of routes) {
-    await page.goto(`${BASE}/#${r}`, { waitUntil: 'networkidle0' })
+    await page.goto(`${BASE}/?mode=fixture#${r}`, { waitUntil: 'networkidle0' })
     const banner = await page.$('.prototype-banner')
     report(`页面走查 ${r}`, !!banner)
   }
 
   /* 2. 区域下钻三元组：点击总览区域 D 卡 → /zone?zone=D 且三元组含 D */
-  await page.goto(`${BASE}/#/`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('.zone-card')
   const cards = await page.$$('.zone-card')
   let clicked = false
@@ -124,7 +124,7 @@ try {
   )
 
   /* 3c. no_data 区域 C 下钻：展示 no_data 窗口而非空态 */
-  await page.goto(`${BASE}/#/`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('#global-session')
   await page.select('#global-session', 'S1') // 3b 末尾会话为 S2，切回 S1
   await new Promise((r) => setTimeout(r, 500))
@@ -147,7 +147,7 @@ try {
   )
 
   /* 4. 历史窗口选择：切 W034（真实 0）与 W035（缺失） */
-  await page.goto(`${BASE}/#/history`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/history`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('#hist-window-select')
   // 3b 末尾会话为 S2：先切回 S1，再显式选择区域 A
   await page.select('#global-session', 'S1')
@@ -174,7 +174,7 @@ try {
   )
 
   /* 5. 会话往返切换：S1→S2→S1，质量问题不串会话（按消息文本判定，code 仅存在于展开行） */
-  await page.goto(`${BASE}/#/quality`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/quality`, { waitUntil: 'networkidle0' })
   await page.waitForSelector('#global-session')
   await new Promise((r) => setTimeout(r, 400))
   const s1Text = await page.evaluate(() => document.body.textContent ?? '')
@@ -192,7 +192,7 @@ try {
   report('会话往返 S2→S1 恢复', backText.includes('边缘节点心跳丢失'))
 
   /* 6. 证据抑制与 D7 pending：区域 B 详情 */
-  await page.goto(`${BASE}/#/zone?session=S1&zone=B`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/zone?session=S1&zone=B`, { waitUntil: 'networkidle0' })
   await new Promise((r) => setTimeout(r, 300))
   const zoneBText = await page.evaluate(() => document.body.textContent ?? '')
   report(
@@ -201,7 +201,7 @@ try {
   )
   report('标定无效物理密度缺失', zoneBText.includes('峰值密度（D1 原始量）') && !/0\.48/.test(zoneBText))
 
-  await page.goto(`${BASE}/#/zone?session=S1&zone=A`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/zone?session=S1&zone=A`, { waitUntil: 'networkidle0' })
   await new Promise((r) => setTimeout(r, 300))
   const zoneAText = await page.evaluate(() => document.body.textContent ?? '')
   const d7InmvCell = await page.evaluate(() => {
@@ -212,7 +212,7 @@ try {
   report('D7 pending 无候选分值（INMV 列为 —）', d7InmvCell === '—', `INMV="${d7InmvCell}"`)
 
   /* 7. 键盘可达：Tab 聚焦导航链接与选择器 */
-  await page.goto(`${BASE}/#/`, { waitUntil: 'networkidle0' })
+  await page.goto(`${BASE}/?mode=fixture#/`, { waitUntil: 'networkidle0' })
   await page.keyboard.press('Tab')
   const focused = await page.evaluate(() => document.activeElement?.textContent ?? document.activeElement?.id ?? '')
   report('键盘 Tab 可达（导航/控件可聚焦）', focused.length > 0)
@@ -221,7 +221,7 @@ try {
   for (const width of [375, 390]) {
     await page.setViewport({ width, height: 844 })
     for (const r of ['/', '/zone', '/history', '/quality']) {
-      await page.goto(`${BASE}/#${r}`, { waitUntil: 'networkidle0' })
+      await page.goto(`${BASE}/?mode=fixture#${r}`, { waitUntil: 'networkidle0' })
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
       report(`移动端 ${width}px 无横向溢出 ${r}`, overflow <= 0, `scrollWidth 超出 ${overflow}px`)
     }

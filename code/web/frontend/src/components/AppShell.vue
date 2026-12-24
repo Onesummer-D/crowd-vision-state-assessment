@@ -1,15 +1,18 @@
 <script setup lang="ts">
 /**
- * 应用骨架：顶栏（系统名 + 全局会话切换 + 上下文）+ 左侧导航 + 原型横幅。
+ * 应用骨架：顶栏（系统名 + 全局会话切换 + 配置身份切换 + 上下文）+ 左侧导航 + 原型横幅。
  * - 会话切换入口全局可用（P0.3）；
+ * - 配置身份（scope）在多身份可用时展示下拉，切换后全局限迟到请求失效；
  * - 导航选中态使用 router-link-active；
  * - 每页重复的说明收敛到横幅与来源行。
  */
-import { onMounted } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import SourceTag from './SourceTag.vue'
 import { appStore } from '../state/appStore'
 
 const state = appStore.state
+const scopes = ref<string[]>([])
+const scopeError = ref<string | null>(null)
 const navItems = [
   { to: '/', label: '监测总览' },
   { to: '/zone', label: '区域详情' },
@@ -18,6 +21,19 @@ const navItems = [
   { to: '/device', label: '设备信息' },
   { to: '/about', label: '关于' },
 ]
+
+async function refreshScopes(sessionId: string | null) {
+  scopeError.value = null
+  scopes.value = []
+  if (!sessionId) return
+  try {
+    scopes.value = await appStore.provider.listScopes(sessionId)
+  } catch (e) {
+    scopeError.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+watch(() => state.currentSessionId, refreshScopes, { immediate: true })
 
 onMounted(() => {
   void appStore.init()
@@ -46,9 +62,22 @@ onMounted(() => {
               {{ s.sessionId }} · {{ s.label }}
             </option>
           </select>
+          <template v-if="scopes.length > 1">
+            <label class="sr-only" for="global-scope">配置身份</label>
+            <select
+              id="global-scope"
+              :value="state.currentScopeId ?? ''"
+              @change="appStore.selectScope(($event.target as HTMLSelectElement).value)"
+            >
+              <option v-for="sc in scopes" :key="sc" :value="sc">
+                {{ sc }}
+              </option>
+            </select>
+          </template>
           <span class="topbar-meta">
             <template v-if="state.loading">加载中…</template>
             <template v-else-if="state.error">上下文错误：{{ state.error }}</template>
+            <template v-else-if="scopeError">配置身份错误：{{ scopeError }}</template>
             <template v-else>回放演示 · 无实时设备</template>
           </span>
         </div>

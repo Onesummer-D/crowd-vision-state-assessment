@@ -37,7 +37,7 @@ async function load() {
   }
 }
 
-watch(() => state.currentSessionId, load, { immediate: true })
+watch(() => [state.currentSessionId, state.currentScopeId] as const, () => void load(), { immediate: true })
 
 /** 路由离开：使未完成的旧请求失效 */
 onBeforeUnmount(() => {

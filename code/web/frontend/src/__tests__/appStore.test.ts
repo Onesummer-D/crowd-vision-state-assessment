@@ -60,3 +60,37 @@ describe('freshnessOf 时间新鲜度（离线语义）', () => {
     expect(appStore.freshnessOf('not-a-time')).toBe('historical')
   })
 })
+
+describe('配置身份切换 epoch 前移（P0.3 终审）', () => {
+  it('selectScope 在 provider 解析完成前即在途请求失效（无旧请求落地窗口）', async () => {
+    await appStore.init()
+    const real = appStore.provider
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    ;(appStore as unknown as { provider: typeof real }).provider = {
+      ...real,
+      async selectScope(sessionId: string, scopeId: string) {
+        await gate // 配置切换卡在门后（provider 尚未完成）
+        return real.selectScope(sessionId, scopeId)
+      },
+    }
+    try {
+      const g = appStore.createRequestGuard()
+      const genBefore = g.begin() // 切换前在途请求的代次
+      const switching = appStore.selectScope('fixture-synthetic-debug')
+      // 门控期间（provider.selectScope 未完成）：旧代次必须已失效（epoch 已前移）
+      expect(g.isStale(genBefore)).toBe(true)
+      const genDuring = g.begin() // 切换发起后的新代次不受影响
+      expect(g.isStale(genDuring)).toBe(false)
+      release()
+      await switching
+    } finally {
+      ;(appStore as unknown as { provider: typeof real }).provider = real
+    }
+  })
+})
+
+// 注：selectScope 乱序完成的端到端反例需要可编程 provider 延迟，
+// 见 appStoreScopeRace.test.ts（vi.mock 注入，不影响本文件的 fixture 模式测试）。

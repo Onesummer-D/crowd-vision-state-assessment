@@ -10,7 +10,6 @@ import App from '../App.vue'
 import { fixtureProvider } from '../providers/fixtureProvider'
 import type { DataProvider } from '../providers/types'
 import { appStore } from '../state/appStore'
-import type { ZoneWindowSnapshot } from '../types/domain'
 
 const routes = [
   { path: '/', name: 'overview', component: () => import('../pages/OverviewPage.vue') },
@@ -48,7 +47,7 @@ function swapProvider(p: DataProvider) {
 function delayedSnapshotProvider(ms: number): DataProvider {
   return {
     ...fixtureProvider,
-    async snapshotByWindow(sessionId: string, zoneId: string, windowId: string): Promise<ZoneWindowSnapshot> {
+    async snapshotByWindow(sessionId: string, zoneId: string, windowId: string) {
       await sleep(ms)
       return fixtureProvider.snapshotByWindow(sessionId, zoneId, windowId)
     },
@@ -124,6 +123,30 @@ describe('区域详情：异步竞争反例', { timeout: 20000 }, () => {
     const alert = wrapper.find('[role="alert"]')
     expect(alert.exists()).toBe(true)
     expect(alert.text()).toContain('network down')
+    expect(wrapper.text()).not.toContain('三元组：S1 / A /')
+  })
+
+  it('旧区域快照请求晚返回不得覆盖当前区域（zone 级 epoch 守卫）', async () => {
+    let releaseA!: () => void
+    const gateA = new Promise<void>((r) => {
+      releaseA = r
+    })
+    swapProvider({
+      ...fixtureProvider,
+      async snapshotByWindow(sessionId: string, zoneId: string, windowId: string) {
+        if (zoneId === 'A') await gateA // A 的首个快照请求卡在门后
+        return fixtureProvider.snapshotByWindow(sessionId, zoneId, windowId)
+      },
+    })
+    const { wrapper } = await mountAt('/zone?session=S1&zone=A')
+    // A 请求在门后；切换到 B（store 触发 load + epoch 前移）
+    await wrapper.find('#zone-select').setValue('B')
+    await flushPromises()
+    expect(wrapper.text()).toContain('三元组：S1 / B /')
+    releaseA() // A 的迟到响应随后到达，必须被代次守卫丢弃
+    await sleep(60)
+    await flushPromises()
+    expect(wrapper.text()).toContain('三元组：S1 / B /')
     expect(wrapper.text()).not.toContain('三元组：S1 / A /')
   })
 })
@@ -284,8 +307,9 @@ describe('总览：返回数据身份校验（fail-closed，W1 技术债务整�
       async latestSnapshot(sessionId: string, zoneId: string) {
         if (zoneId === 'A') {
           const base = await fixtureProvider.latestSnapshot(sessionId, 'A')
+          if (base.kind !== 'ok') return base
           // 请求 A 但返回标签错位的 X 记录（同会话错误区域混入）
-          return { ...base, zoneId: 'X', counts: { ...base.counts, headcount: 999 } }
+          return { kind: 'ok' as const, snapshot: { ...base.snapshot, zoneId: 'X', counts: { ...base.snapshot.counts, headcount: 999 } } }
         }
         return fixtureProvider.latestSnapshot(sessionId, zoneId)
       },

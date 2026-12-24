@@ -1,0 +1,74 @@
+{
+ "sessions": [
+  {
+   "session_id": "S1",
+   "label": "合成会话 S1（W2 服务联调）",
+   "recorded_at": "2026-12-18T10:00:00+08:00",
+   "note": "两区域 × 12 窗口：真实零值/四态/degraded/明细未知/revision 更新/冲突对（synthetic/debug）",
+   "time_basis": "video_relative",
+   "run_mode": "replay",
+   "zones": [
+    "A",
+    "B"
+   ],
+   "scopes": [
+    {
+     "scope_id": "sc-e18ddb0f68574ed1",
+     "label": "候选配置 A（10s 窗）",
+     "config_version": "csi-candidate-0.1",
+     "rules_config_version": "csi-rules-v3.1",
+     "window_config": {
+      "window_frames": 300,
+      "step_frames": 300,
+      "min_samples": 200,
+      "coverage_min": 0.8,
+      "fps": 30.0
+     }
+    },
+    {
+     "scope_id": "sc-76206603ad7b7de0",
+     "label": "候选配置 B（8s 窗，同序号不同配置身份）",
+     "config_version": "csi-candidate-0.2",
+     "rules_config_version": "csi-rules-v3.2",
+     "window_config": {
+      "window_frames": 240,
+      "step_frames": 240,
+      "min_samples": 160,
+      "coverage_min": 0.8,
+      "fps": 30.0
+     },
+     "zones": [
+      "A"
+     ]
+    }
+   ]
+  },
+  {
+   "session_id": "S2",
+   "label": "合成会话 S2（走廊 + 开放区）",
+   "recorded_at": "2026-12-18T11:00:00+08:00",
+   "note": "corridor 区域含 D6；8 窗口（synthetic/debug）",
+   "time_basis": "video_relative",
+   "run_mode": "replay",
+   "zones": [
+    "A",
+    "B"
+   ],
+   "scopes": [
+    {
+     "scope_id": "sc-e18ddb0f68574ed1",
+     "label": "候选配置 A（10s 窗）",
+     "config_version": "csi-candidate-0.1",
+     "rules_config_version": "csi-rules-v3.1",
+     "window_config": {
+      "window_frames": 300,
+      "step_frames": 300,
+      "min_samples": 200,
+      "coverage_min": 0.8,
+      "fps": 30.0
+     }
+    }
+   ]
+  }
+ ]
+}
