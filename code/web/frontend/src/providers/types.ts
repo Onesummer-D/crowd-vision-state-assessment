@@ -32,4 +32,6 @@ export interface DataProvider {
   listScopes(sessionId: string): Promise<string[]>
   /** 显式选择配置身份；未知身份必须抛错 */
   selectScope(sessionId: string, scopeId: string): Promise<void>
+  /** 该会话当前生效的配置身份（W2 HTTP 按会话记忆；未实现可返回 null） */
+  currentScope?(sessionId: string): string | null
 }

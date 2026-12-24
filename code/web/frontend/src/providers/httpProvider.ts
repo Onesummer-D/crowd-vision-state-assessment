@@ -50,24 +50,35 @@ interface SessionPayload {
 export class HttpProvider implements DataProvider {
   readonly kind = 'http' as const
 
-  /** 会话 → 可用 scope 列表（来自 /sessions），首次按会话固定第一个 scope */
+  /** 会话 → 可用 scope 列表（来自 /sessions） */
   private scopesBySession = new Map<string, string[]>()
-  private scopeSticky: string | null = null
+  /** 按会话记忆的配置身份选择：S1/scope B → S2 → S1 往返不丢失各自身份 */
+  private scopeBySession = new Map<string, string>()
 
   constructor(
     private baseUrl: string = '',
     private fetchImpl: typeof fetch = (...args) => fetch(...args),
   ) {}
 
-  /** 当前 scope：sticky 优先（同配置身份跨会话延续），否则取该会话第一个 */
+  /** 当前 scope：该会话已选身份优先，否则取该会话第一个并记忆 */
   private scopeOf(sessionId: string): string {
     const scopes = this.scopesBySession.get(sessionId) ?? []
-    if (this.scopeSticky && scopes.includes(this.scopeSticky)) return this.scopeSticky
+    const chosen = this.scopeBySession.get(sessionId)
+    if (chosen && scopes.includes(chosen)) return chosen
     if (scopes.length > 0) {
-      this.scopeSticky = scopes[0]
+      this.scopeBySession.set(sessionId, scopes[0])
       return scopes[0]
     }
     throw new Error(`会话 ${sessionId} 无可用配置身份（scope）`)
+  }
+
+  /** 会话当前生效的配置身份（供全局状态同步，避免 UI 与 provider 不一致） */
+  currentScope(sessionId: string): string | null {
+    try {
+      return this.scopeOf(sessionId)
+    } catch {
+      return null
+    }
   }
 
   /** 会话的可用配置身份列表（供顶栏切换） */
@@ -86,7 +97,7 @@ export class HttpProvider implements DataProvider {
         `配置身份 ${scopeId} 不属于会话 ${sessionId}（可用：${scopes.join(' / ')}）`,
       )
     }
-    this.scopeSticky = scopeId
+    this.scopeBySession.set(sessionId, scopeId)
   }
 
   private async getJson(path: string): Promise<Record<string, unknown>> {
@@ -108,9 +119,10 @@ export class HttpProvider implements DataProvider {
       const detail = typeof body.detail === 'string' ? body.detail : `HTTP ${resp.status}`
       throw new ServiceError(`服务错误（HTTP ${resp.status}）：${detail}`, resp.status)
     }
-    // 200 + status=fault：业务故障（如修订冲突 409、序列冲突 500），
-    // 与传输层错误分类，但同样禁止回退/静默
-    if (body.status === 'fault') {
+    // 200 + status=fault：服务端错误包为 {status, detail, at}（无窗口身份字段）；
+    // 窗口载荷的第四态 fault 自带 session_id/window_id，是合法业务结果，不得混淆
+    if (body.status === 'fault' && body.session_id === undefined &&
+        body.window_id === undefined) {
       const detail = typeof body.detail === 'string' ? body.detail : '业务故障'
       throw new Error(`服务业务故障（HTTP ${resp.status}）：${detail}`)
     }
@@ -183,9 +195,24 @@ export class HttpProvider implements DataProvider {
       (index === null ? '' : `&index=${index}`)
     const body = await this.getJson(`/result/${index === null ? 'latest' : 'window'}?${q}`)
     if (isEmptyPayload(body)) {
+      // 200/no_data 是合法业务空结果：先核验其回显身份，再按“无结果窗口”处理
+      const ndIdent = (body.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
+      if (ndIdent.session_id !== sessionId || ndIdent.zone_id !== zoneId ||
+          ndIdent.scope !== scope) {
+        throw new Error('no_data 响应身份与请求不符，已拒绝')
+      }
       throw new Error(`区域 ${sessionId}/${zoneId} 当前作用域无结果窗口`)
     }
     this.verifyIdentity(body, sessionId, zoneId, scope)
+    // 指定窗口请求：回显序号必须与请求一致（防 A/B 响应互换类错配）
+    if (index !== null) {
+      const echo = (body.window_id ?? {}) as { index?: unknown }
+      if (echo.index !== index) {
+        throw new Error(
+          `窗口序号回显不符：请求 index=${index}，返回 ${String(echo.index)}，已拒绝`,
+        )
+      }
+    }
     return mapWindow(sessionId, zoneId, body)
   }
 
@@ -208,11 +235,11 @@ export class HttpProvider implements DataProvider {
    * 累计、offset=0 重取首屏），仍冲突则抛错。
    */
   private async seriesPoints(
-    sessionId: string, zoneId: string,
+    sessionId: string, zoneId: string, scope?: string,
   ): Promise<{ scope: string; points: Record<string, unknown>[] }> {
-    const scope = this.scopeOf(sessionId)
+    const effScope = scope ?? this.scopeOf(sessionId)
     const base = `/series?session_id=${encodeURIComponent(sessionId)}` +
-      `&zone_id=${encodeURIComponent(zoneId)}&scope=${encodeURIComponent(scope)}` +
+      `&zone_id=${encodeURIComponent(zoneId)}&scope=${encodeURIComponent(effScope)}` +
       `&metric=headcount`
     let token = ''
     let total = -1
@@ -240,10 +267,17 @@ export class HttpProvider implements DataProvider {
         }
         throw e
       }
-      const ident = (body.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
+      const ident = (body.identity ?? {}) as {
+        session_id?: string; zone_id?: string; scope?: string
+        metric?: string; from?: number | null; to?: number | null
+      }
       if (ident.session_id !== sessionId || ident.zone_id !== zoneId ||
-          ident.scope !== scope) {
+          ident.scope !== effScope) {
         throw new Error('series 响应身份与请求不符，已拒绝')
+      }
+      // 筛选条件属于快照身份：metric/from/to 回显必须与本请求一致
+      if (ident.metric !== 'headcount' || ident.from != null || ident.to != null) {
+        throw new Error('series 筛选条件回显与请求不符（metric/from/to），已拒绝')
       }
       const echo = typeof body.offset === 'number' ? body.offset : null
       if (echo !== null && echo !== offset) {
@@ -262,9 +296,18 @@ export class HttpProvider implements DataProvider {
       }
       total = bodyTotal
       const page = (body.points as Record<string, unknown>[] | undefined) ?? []
+      if (page.length > PAGE_SIZE) {
+        throw new Error(`series 页长度 ${page.length} 超出 limit=${PAGE_SIZE}，已拒绝`)
+      }
       for (const pt of page) {
-        const idx = typeof pt.index === 'number' ? pt.index : null
-        if (idx === null) throw new Error('series 点缺少 index，已拒绝')
+        const idx = pt.index
+        if (typeof idx !== 'number' || !Number.isInteger(idx)) {
+          throw new Error('series 点缺少严格整数 index，已拒绝')
+        }
+        const rev = pt.revision
+        if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
+          throw new Error(`series 点 index=${idx} 的 revision 非法（须为正整数），已拒绝`)
+        }
         if (seen.has(idx)) throw new Error(`series 出现重复 index=${idx}，已拒绝`)
         if (idx > lastIndex) {
           throw new Error(`series index 非降序：${idx} 出现于 ${lastIndex} 之后，已拒绝`)
@@ -274,9 +317,17 @@ export class HttpProvider implements DataProvider {
       }
       all.push(...page)
       offset += page.length
-      if (offset >= total || page.length === 0) break
+      if (page.length === 0 && offset < total) {
+        throw new Error(
+          `series 缺页：offset=${offset} 处提前返回空页（total=${total}），已拒绝`,
+        )
+      }
+      if (offset >= total) break
     }
-    return { scope, points: all }
+    if (all.length !== total) {
+      throw new Error(`series 点数 ${all.length} 与 total=${total} 不符（缺页），已拒绝`)
+    }
+    return { scope: effScope, points: all }
   }
 
   async listWindows(sessionId: string, zoneId: string): Promise<HistoryPoint[]> {
@@ -288,8 +339,11 @@ export class HttpProvider implements DataProvider {
     return this.listWindows(sessionId, zoneId)
   }
 
-  /** 区域级质量 → 会话视图合并：逐区域窗口状态统计，不虚构跨区域统计 */
+  /** 区域级质量 → 会话视图合并：逐区域窗口状态统计，不虚构跨区域统计。
+   *  整个合并固定同一配置身份（scope 在循环外解析一次），逐区域容错。 */
   async qualityReport(sessionId: string, zoneId?: string): Promise<QualityReport> {
+    await this.listScopes(sessionId)  // 确保会话 scope 已解析（首调也能固定身份）
+    const pinnedScope = this.scopeOf(sessionId)
     const zones = zoneId ? [zoneId] : await this.listZones(sessionId)
     const issues: QualityIssue[] = []
     let okWindowCount = 0
@@ -299,12 +353,11 @@ export class HttpProvider implements DataProvider {
       // 当前窗口质量（/quality/latest，区域级合同来源）与历史窗口状态
       // 统计（series）分离消费，身份逐项核验。
       // 单区域当前质量服务显式拒绝（如序列冲突 500）→ 该问题可见，报告不崩溃。
-      const scope = this.scopeOf(sessionId)
       let qBody: Record<string, unknown>
       try {
         qBody = await this.getJson(
           `/quality/latest?session_id=${encodeURIComponent(sessionId)}` +
-          `&zone_id=${encodeURIComponent(z)}&scope=${encodeURIComponent(scope)}`,
+          `&zone_id=${encodeURIComponent(z)}&scope=${encodeURIComponent(pinnedScope)}`,
         )
       } catch (e) {
         issues.push({
@@ -316,12 +369,12 @@ export class HttpProvider implements DataProvider {
           exclusionReason: 'quality/latest 服务显式拒绝',
         })
         qBody = { status: 'no_data',
-                  identity: { session_id: sessionId, zone_id: z, scope } }
+                  identity: { session_id: sessionId, zone_id: z, scope: pinnedScope } }
       }
       if (!isEmptyPayload(qBody)) {
         const qIdent = (qBody.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
         if (qIdent.session_id !== sessionId || qIdent.zone_id !== z ||
-            qIdent.scope !== scope) {
+            qIdent.scope !== pinnedScope) {
           throw new Error('quality/latest 响应身份与请求不符，已拒绝')
         }
         const q = (qBody.quality ?? null) as Record<string, unknown> | null
@@ -338,7 +391,22 @@ export class HttpProvider implements DataProvider {
           })
         }
       }
-      const points = await this.seriesPoints(sessionId, z)
+      // 历史窗口状态统计同样逐区域容错：序列冲突（500）/修订删除（409）等
+      // 显式服务拒绝仅作用于该区域，报告继续合并其余区域，不整体崩溃
+      let points: { points: Record<string, unknown>[] }
+      try {
+        points = await this.seriesPoints(sessionId, z, pinnedScope)
+      } catch (e) {
+        issues.push({
+          zoneId: z,
+          severity: 'critical',
+          code: 'history_series_unavailable',
+          message: `区域 ${z} 历史窗口统计不可用：${e instanceof Error ? e.message : String(e)}`,
+          impact: '该窗口不进入有效域集合，候选评分资格按门控表达',
+          exclusionReason: 'series 服务显式拒绝（如序列冲突/修订删除），不静默缺点',
+        })
+        continue
+      }
       for (const pt of points.points) {
         const status = pt.status as string
         if (status === 'ok') {

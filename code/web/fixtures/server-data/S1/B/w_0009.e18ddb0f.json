@@ -34,21 +34,6 @@
  "csi": null,
  "csi_null_reason": "formal_scoring_pending_signoff",
  "level": null,
- "human_review": {
-  "evidence_checked": false,
-  "recommended": false,
-  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
- },
- "device_fault": null,
- "counts": {
-  "headcount": 12,
-  "area_m2": 120.0,
-  "frames_valid": 291,
-  "frames_total": 300,
-  "peak_density": 0.1333,
-  "peak_headcount": 16,
-  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
- },
  "metrics": [
   {
    "dim": "D1",
@@ -196,6 +181,21 @@
    "note": "D8 恒诊断域，不入 A/V/V_score，不参与任何聚合"
   }
  ],
+ "human_review": {
+  "evidence_checked": false,
+  "recommended": false,
+  "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"
+ },
+ "device_fault": null,
+ "counts": {
+  "headcount": 12,
+  "area_m2": 120.0,
+  "frames_valid": 291,
+  "frames_total": 300,
+  "peak_density": 0.1333,
+  "peak_headcount": 16,
+  "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
+ },
  "domain_sets": {
   "A": [
    "D1",

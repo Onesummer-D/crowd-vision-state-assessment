@@ -108,7 +108,10 @@ class Handler(BaseHTTPRequestHandler):
         if len(self.path) > MAX_URL:
             raise ApiError(400, "请求 URL 过长")
         pairs = parse_qs(raw.query, keep_blank_values=True)
-        return {k: v[0] for k, v in pairs.items() if len(v) == 1}
+        dup = [k for k, v in pairs.items() if len(v) > 1]
+        if dup:
+            raise ApiError(400, f"重复查询参数：{'/'.join(sorted(dup))}")
+        return {k: v[0] for k, v in pairs.items()}
 
     def _scope_of(self, params: dict[str, str]) -> str:
         return require_str(params, "scope", pattern=r"[A-Za-z0-9_.\-]{1,64}")
@@ -118,18 +121,9 @@ class Handler(BaseHTTPRequestHandler):
         return rec.payload
 
     def do_GET(self) -> None:  # noqa: N802
-        # 有限请求并发：超限等待 5 秒后 503，避免慢客户端拖垮线程
-        sem: threading.BoundedSemaphore = self.server.request_semaphore  # type: ignore[attr-defined]
-        if not sem.acquire(timeout=5):
-            try:
-                self._send_json(503, fault_body("服务繁忙：请求并发超过上限", time.time()))
-            except Exception:
-                pass
-            return
-        try:
-            self._do_GET_inner()
-        finally:
-            sem.release()
+        # 并发上限由 _BoundedThreadingHTTPServer.process_request 在创建线程前
+        # 有界接入（超限即 503）；这里不再二次获取信号量，避免双重占用额度。
+        self._do_GET_inner()
 
     def _do_GET_inner(self) -> None:
         try:
@@ -155,6 +149,12 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------- API 路由 ----------
 
+    def _check_no_data_snapshot(self, params: dict[str, str], sid: str, zid: str, scope: str) -> None:
+        """no_data 路径同样核验所提供 token 的实际适用范围（session/zone/scope 绑定）。"""
+        token = optional_str(params, "snapshot")
+        if token is not None:
+            self.snaps.get_applicable(token, sid, zid, scope)
+
     def _route_api(self, path: str) -> None:
         params = self._params()
         if path in ("/health", "/api/health"):
@@ -171,12 +171,16 @@ class Handler(BaseHTTPRequestHandler):
             scope = optional_str(params, "scope")
             if not self.repo.session_known(sid):
                 raise ApiError(404, "未知会话")
-            if scope is not None and not self.repo.scope_known(scope):
-                raise ApiError(404, "未知配置身份（scope）")
+            if scope is not None:
+                if not self.repo.scope_known(scope):
+                    raise ApiError(404, "未知配置身份（scope）")
+                if not self.repo.scope_bound(sid, scope):
+                    raise ApiError(404, "配置身份未在该会话登记（禁止跨会话借用）")
             zones = self.repo.zones(sid, scope)
             return self._send_json(200, {
                 "status": "ok",
                 "identity": {"session_id": sid, "scope": scope},
+                "scope_identity": self.repo.scope_identity(scope) if scope else None,
                 "zones": zones,
             })
         if path in ("/result/latest", "/api/result/latest"):
@@ -184,9 +188,11 @@ class Handler(BaseHTTPRequestHandler):
             self._require_target(sid, zid, scope)
             rec = self.repo.latest(sid, zid, scope)
             if rec is None:
+                self._check_no_data_snapshot(params, sid, zid, scope)
                 return self._send_json(200, {
                     "status": "no_data",
                     "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
+                    "scope_identity": self.repo.scope_identity(scope),
                     "detail": "该区域当前作用域无结果窗口",
                 })
             self._check_snapshot_applicability(params, sid, zid, scope, rec=rec)
@@ -195,6 +201,15 @@ class Handler(BaseHTTPRequestHandler):
             sid, zid, scope = self._triple(params)
             self._require_target(sid, zid, scope)
             index = parse_index(params)
+            # 携带 snapshot 的请求：先核验 token 适用范围与冻结视图成员资格，
+            # 再查现行结果（空视图/不在冻结视图 → 结构化 409，而非 404/500）
+            token = optional_str(params, "snapshot")
+            if token is not None:
+                snap = self.snaps.get_applicable(token, sid, zid, scope)
+                if not snap.points:
+                    raise ApiError(409, "snapshot 冻结视图为空，无法定位窗口")
+                if not any(p.index == index for p in snap.points):
+                    raise ApiError(409, "指定窗口不在该 snapshot 冻结视图内")
             rec = self.repo.window(sid, zid, scope, index)
             self._check_snapshot_applicability(params, sid, zid, scope, rec=rec, index=index)
             return self._send_json(200, self._window_view(rec))
@@ -205,29 +220,41 @@ class Handler(BaseHTTPRequestHandler):
             self._require_target(sid, zid, scope)
             rec = self.repo.latest(sid, zid, scope)
             if rec is None:
+                self._check_no_data_snapshot(params, sid, zid, scope)
                 return self._send_json(200, {
                     "status": "no_data",
                     "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
+                    "scope_identity": self.repo.scope_identity(scope),
                     "detail": "该区域当前作用域无结果窗口",
                 })
             self._check_snapshot_applicability(params, sid, zid, scope, rec=rec)
+            quality = rec.payload.get("quality")
+            calib = quality.get("calibration") if isinstance(quality, dict) else None
             return self._send_json(200, {
                 "status": "ok",
                 "identity": {"session_id": sid, "zone_id": zid, "scope": scope},
-                "quality": rec.payload.get("quality"),
+                "scope_identity": self.repo.scope_identity(scope),
                 "window_id": rec.payload.get("window_id"),
+                "window_status": rec.payload.get("status"),
+                "quality": quality,
+                "quality_reason": calib.get("reason") if isinstance(calib, dict) else None,
             })
         raise ApiError(404, "未知端点")
 
     def _require_target(self, sid: str, zid: str, scope: str) -> None:
-        """资源存在性合同：未知 session/zone/scope → 404（区别于已知区域
-        无结果的 200/no_data）。"""
+        """资源存在性合同（全部以 manifest 登记为准，不由现存文件推断）：
+        - 未知 session / 未登记区域 / 未登记或跨会话借用的 scope → 404；
+        - 已知区域在合法配置下无结果 → 200/no_data（由各端点表达）；
+        - 已知窗口损坏 / 冲突 / 修订删除 → 服务异常（5xx/409），不静默回退。
+        """
         if not self.repo.session_known(sid):
             raise ApiError(404, "未知会话")
         if not self.repo.scope_known(scope):
             raise ApiError(404, "未知配置身份（scope）")
-        if zid not in self.repo.zones(sid):
-            raise ApiError(404, "未知区域")
+        if not self.repo.scope_bound(sid, scope):
+            raise ApiError(404, "配置身份未在该会话登记（禁止跨会话借用）")
+        if not self.repo.zone_known(sid, zid):
+            raise ApiError(404, "未知区域（会话未登记该区域身份）")
 
     def _triple(self, params: dict[str, str]) -> tuple[str, str, str]:
         sid = require_str(params, "session_id", pattern=r"[A-Za-z0-9_.\-]{1,64}")
@@ -254,6 +281,8 @@ class Handler(BaseHTTPRequestHandler):
         if token is None:
             return
         snap = self.snaps.get_applicable(token, sid, zid, scope)
+        if not snap.points:
+            raise ApiError(409, "snapshot 冻结视图为空，无法定位窗口")
         if index is None:
             pt = max(snap.points, key=lambda p: p.index)
         else:
@@ -289,6 +318,21 @@ class Handler(BaseHTTPRequestHandler):
         token = optional_str(params, "snapshot")
         identity = SeriesIdentity(sid, zid, scope, metric, from_ts, to_ts)
 
+        # 序列级冲突/修订删除不得静默缺点：显式 5xx/409
+        problems = self.repo.sequence_problems(sid, zid, scope)
+        if problems["conflicted"]:
+            raise ApiError(
+                500,
+                f"series 序列存在冲突窗口（index={max(problems['conflicted'])}）："
+                "同 revision 不同内容，不静默缺点",
+            )
+        if problems["unavailable"]:
+            raise ApiError(
+                409,
+                f"series 序列存在修订已删除窗口（index={max(problems['unavailable'])}）："
+                "不静默缺点",
+            )
+
         snap = self.snaps.resolve(token, identity)
         if snap is None:
             recs = self.repo.series(sid, zid, scope)
@@ -313,6 +357,7 @@ class Handler(BaseHTTPRequestHandler):
                 return False
             return True
 
+        # 冻结点为完整序列；from/to 属于快照身份（不可变），筛选在冻结视图上进行
         pts = [p.point for p in snap.points if _in_range(p)]
         page = pts[offset:offset + limit]
         self._send_json(200, {
@@ -321,7 +366,9 @@ class Handler(BaseHTTPRequestHandler):
                 "session_id": sid, "zone_id": zid, "scope": scope,
                 "metric": metric, "from": from_ts, "to": to_ts,
             },
+            "scope_identity": self.repo.scope_identity(scope),
             "snapshot": snap.token,
+            "snapshot_points": len(snap.points),
             "metric_origin": "synthetic_extension" if metric in ("headcount", "peak_density") else "contract",
             "total": len(pts),
             "offset": offset,
@@ -372,6 +419,47 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(f.read())
 
 
+class _BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """轻量有界接入：在创建处理线程之前先获取并发许可。
+
+    ThreadingHTTPServer 默认对每个连接无界创建线程；这里在 process_request
+    阶段（尚未 spawn 线程）即尝试获取信号量，超限连接立即 503 并关闭，
+    避免慢客户端先占满线程资源。Handler 内的信号量等待保留为第二道防线。
+    """
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        sem: threading.BoundedSemaphore = self.request_semaphore  # type: ignore[attr-defined]
+        if not sem.acquire(blocking=False):
+            body = json.dumps(
+                fault_body("服务繁忙：请求并发超过上限", time.time()),
+                ensure_ascii=False,
+            ).encode("utf-8")
+            try:
+                request.sendall(
+                    b"HTTP/1.1 503 Service Unavailable\r\n"
+                    b"Content-Type: application/json; charset=utf-8\r\n"
+                    + f"Content-Length: {len(body)}\r\n".encode("ascii")
+                    + b"Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+                    + body
+                )
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            sem.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        sem: threading.BoundedSemaphore = self.request_semaphore  # type: ignore[attr-defined]
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            sem.release()
+
+
 def build_server(
     data_dir: str,
     dist_dir: str | None = None,
@@ -381,7 +469,7 @@ def build_server(
 ) -> ThreadingHTTPServer:
     repo = Repository(data_dir)
     repo.reload()
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd = _BoundedThreadingHTTPServer((host, port), Handler)
     httpd.repo = repo  # type: ignore[attr-defined]
     httpd.snaps = SnapshotManager(ttl_sec=snapshot_ttl)  # type: ignore[attr-defined]
     httpd.dist_root = os.path.abspath(dist_dir) if dist_dir else None  # type: ignore[attr-defined]

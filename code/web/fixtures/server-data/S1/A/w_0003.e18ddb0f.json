@@ -26,14 +26,16 @@
   "frame_end": 1199,
   "start_ts": 30.0,
   "end_ts": 39.966667,
-  "last_valid_frame": 1199,
-  "last_valid_ts": 39.966667
+  "last_valid_frame": null,
+  "last_valid_ts": null
  },
  "time_basis": "video_relative",
  "generated_at": 1766000046,
  "csi": null,
  "csi_null_reason": "formal_scoring_pending_signoff",
  "level": null,
+ "metrics": [],
+ "diagnostics": [],
  "human_review": {
   "evidence_checked": false,
   "recommended": false,
@@ -54,8 +56,6 @@
  },
  "raw_gate_state": "fault",
  "final_qualification": "not_evaluable",
- "metrics": [],
- "diagnostics": [],
  "domain_sets": {
   "A": [
    "D1",

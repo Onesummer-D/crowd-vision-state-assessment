@@ -34,6 +34,8 @@
  "csi": null,
  "csi_null_reason": "formal_scoring_pending_signoff",
  "level": null,
+ "metrics": [],
+ "diagnostics": [],
  "human_review": {
   "evidence_checked": false,
   "recommended": false,
@@ -50,8 +52,6 @@
   "density_basis": "peak_density=窗口内帧级在框人数最大值/area（合成峰值口径）；headcount=窗口末帧在框人数；不以瞬时人数除面积冒充窗口峰值密度"
  },
  "detail_missing": true,
- "metrics": [],
- "diagnostics": [],
  "domain_sets": {
   "A": [
    "D1",

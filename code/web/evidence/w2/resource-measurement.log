@@ -8,3 +8,15 @@ health 查询: 8.1 ms
 进程工作集: 扫描+查询后 86 MB（按监听端口定位真实服务进程）
 参考: 设计目标服务常驻 <100MB；本机 Windows 开发机测量，非 RK3588 实测
 测量方法: python -m server.app 独立进程 + urllib 计时；netstat 定位 PID 后经 PowerShell 读工作集
+
+---- 2026-12-24 限定收尾复测（整改后重测；同为 Windows 开发机，非 RK3588 实测）----
+数据集文件数: 2885（720 窗口 x 4 区域 + revision 归档）
+生成耗时: 1.9 s
+服务启动含全量扫描: 1549.7 ms（2880 窗口；新增资格校验/scope 绑定/有界读取后仍同级）
+health 查询: 1.5 ms
+/series 全量 720 点首次(含快照冻结): 20.4 ms（total=720）
+/result/latest 查询: p50 15.1 ms, max 26.4 ms（21 次采样取中位）
+进程工作集: 86.1 MB（按监听端口定位真实服务进程）
+结论: 身份/资格校验与资源边界整改未引入可观测的性能回退；服务常驻远低于 <100MB 设计目标
+测量方法: measure_w2.py 独立进程（code/web 目录内 -m server.app）+ urllib 计时；netstat 定位 PID 后经 PowerShell 读工作集
+注意: 仓库根 code/ 目录无 __init__.py，会被标准库 code 模块遮蔽，禁止从仓库根以 -m code.web.server.app 启动

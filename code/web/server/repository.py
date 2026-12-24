@@ -26,6 +26,7 @@ from .identity import (
     MAX_REVISION,
     check_domain_sets,
     check_input_boundary,
+    check_qualification,
     check_window_bounds,
     compute_scope_id,
     strict_int,
@@ -36,6 +37,7 @@ MAX_FILES = 20_000
 MAX_FILE_BYTES = 5 * 1024 * 1024
 MAX_MANIFEST_BYTES = 1024 * 1024
 SESSION_ID_PATTERN = r"[A-Za-z0-9_.\-]{1,64}"
+ZONE_ID_PATTERN = r"[A-Za-z0-9_.\-]{1,64}"
 WINDOW_FIELDS = (
     "session_id",
     "zone_id",
@@ -88,20 +90,48 @@ class Repository:
         self._scopes: dict[str, dict[str, Any]] = {}
         self._conflicts: set[WindowKey] = set()
         self._session_ids: set[str] = set()
+        # manifest 登记的会话 → 区域 / 配置身份绑定（不再由现存文件推断）
+        self._session_zones: dict[str, list[str]] = {}
+        self._session_scopes: dict[str, set[str]] = {}
+        # scope 级区域清单（可选）：(session, scope) → 该配置身份下实际有结果的区域
+        self._session_scope_zones: dict[tuple[str, str], list[str]] = {}
+        # revision 水位：进程内已知各窗口键的最高 revision。
+        # 删除高 revision 文件后，低 revision 不得重新成为当前结果（显式不可用）。
+        self._watermark: dict[WindowKey, int] = {}
+        self._unavailable: set[WindowKey] = set()
+        # 数据目录健康（区别于服务进程健康）
+        self._data_dir_ok = True
         # 刷新状态：失败保留旧视图并在此显式表达
         self._last_reload_ok = True
         self._last_reload_error: str | None = None
 
     # ---------- 扫描与索引 ----------
 
-    def _load_manifest(self) -> tuple[dict[str, Any], dict[str, dict[str, Any]], set[str]]:
-        """sessions.json 结构与大小校验；scope 身份逐条重算核验。"""
+    def _load_manifest(self) -> tuple[
+        dict[str, Any],
+        dict[str, dict[str, Any]],
+        dict[str, list[str]],
+        dict[str, set[str]],
+        dict[tuple[str, str], list[str]],
+    ]:
+        """sessions.json 结构与大小校验；scope 身份逐条重算核验。
+
+        同时建立会话 → 登记区域、会话 → 登记配置身份的绑定关系：
+        区域与 scope 均不再由现存正常文件推断，禁止跨会话借用配置身份。
+        scope 条目可携带可选 zones：该配置身份下实际产出了结果的区域清单
+        （区域发现按配置身份区分，窄于会话级默认清单）。
+        """
+        import re as _re
+
         manifest: dict[str, Any] = {"sessions": []}
         scopes: dict[str, dict[str, Any]] = {}
+        session_zones: dict[str, list[str]] = {}
+        session_scopes: dict[str, set[str]] = {}
+        session_scope_zones: dict[tuple[str, str], list[str]] = {}
         session_ids: set[str] = set()
         manifest_path = os.path.join(self._data_dir, "sessions.json")
         if not os.path.isfile(manifest_path):
-            return manifest, scopes, session_ids
+            return manifest, scopes, session_zones, session_scopes, session_scope_zones
         if os.path.islink(manifest_path):
             raise ApiError(500, "sessions.json 不允许为符号链接")
         if os.path.getsize(manifest_path) > MAX_MANIFEST_BYTES:
@@ -121,21 +151,52 @@ class Repository:
             if not isinstance(s, dict):
                 raise ApiError(500, "sessions 条目必须是对象")
             sid = s.get("session_id")
-            import re as _re
             if not (isinstance(sid, str) and _re.fullmatch(SESSION_ID_PATTERN, sid)):
                 raise ApiError(500, "sessions 条目 session_id 非法")
             if sid in session_ids:
                 raise ApiError(500, f"会话 {sid} 重复登记")
             session_ids.add(sid)
+            # 登记区域：manifest 显式声明，不得仅由现存正常文件推断
+            zones_raw = s.get("zones", [])
+            if not (isinstance(zones_raw, list) and len(zones_raw) <= 256):
+                raise ApiError(500, "zones 必须是数组（≤256）")
+            zones: list[str] = []
+            for z in zones_raw:
+                if not (isinstance(z, str) and _re.fullmatch(ZONE_ID_PATTERN, z)):
+                    raise ApiError(500, f"会话 {sid} 登记区域身份非法")
+                if z in zones:
+                    raise ApiError(500, f"会话 {sid} 区域 {z} 重复登记")
+                zones.append(z)
+            session_zones[sid] = zones
             sc_list = s.get("scopes", [])
             if not isinstance(sc_list, list):
                 raise ApiError(500, "scopes 必须是数组")
+            bound: set[str] = set()
             for sc in sc_list:
                 if not isinstance(sc, dict):
                     raise ApiError(500, "scope 条目必须是对象")
                 scope_id = sc.get("scope_id")
                 if not (isinstance(scope_id, str) and scope_id):
                     raise ApiError(500, "scope 缺少 scope_id")
+                if scope_id in bound:
+                    raise ApiError(500, f"会话 {sid} 重复登记 scope {scope_id}")
+                bound.add(scope_id)
+                # scope 级可选区域清单：该配置身份下实际产出了结果的区域
+                sc_zones_raw = sc.get("zones")
+                if sc_zones_raw is not None:
+                    if not (isinstance(sc_zones_raw, list) and len(sc_zones_raw) <= 256):
+                        raise ApiError(500, "scope 的 zones 必须是数组（≤256）")
+                    sc_zones: list[str] = []
+                    for z in sc_zones_raw:
+                        if not (isinstance(z, str) and _re.fullmatch(ZONE_ID_PATTERN, z)):
+                            raise ApiError(500, f"scope {scope_id} 登记区域身份非法")
+                        if z in sc_zones:
+                            raise ApiError(500, f"scope {scope_id} 区域 {z} 重复登记")
+                        sc_zones.append(z)
+                    # 必须是该会话登记区域的子集（不得借其他会话/未登记身份）
+                    if not set(sc_zones).issubset(set(zones)):
+                        raise ApiError(500, f"scope {scope_id} 区域清单超出会话 {sid} 登记范围")
+                    session_scope_zones[(sid, scope_id)] = sc_zones
                 if scope_id in scopes:
                     # 同一配置身份可跨会话复用登记：内容必须逐字一致，否则冲突
                     prev = scopes[scope_id]
@@ -158,22 +219,44 @@ class Repository:
                 if expect != scope_id:
                     raise ApiError(500, f"scope {scope_id} 与登记配置内容身份不符")
                 scopes[scope_id] = dict(sc)
-        return manifest, scopes, session_ids
+            session_scopes[sid] = bound
+        return manifest, scopes, session_zones, session_scopes, session_scope_zones
+
+    @staticmethod
+    def _read_bounded(path: str, limit: int) -> bytes:
+        """有界读取：不依赖读取前 getsize（防 TOCTOU 换大文件），超限即拒绝。"""
+        chunks: list[bytes] = []
+        total = 0
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(min(64 * 1024, limit + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > limit:
+                    raise ApiError(500, "文件超过大小上限")
+        return b"".join(chunks)
 
     def reload(self) -> ScanReport:
         """全量扫描数据目录并原子发布新索引。
 
         任何整体失败（目录不可用、sessions.json 非法）抛 ApiError，
         旧发布视图保持不变；单文件越界/损坏隔离并在报告中列出。
+        revision 水位跨刷新保留：删除高 revision 文件后低 revision 不得
+        重新成为当前结果（显式 409 不可用，见 _require）。
         """
-        if not os.path.isdir(self._data_dir):
+        self._data_dir_ok = os.path.isdir(self._data_dir)
+        if not self._data_dir_ok:
             self._last_reload_ok = False
             self._last_reload_error = "数据目录不可用"
             raise ApiError(500, "数据目录不可用")
         report = ScanReport()
         raw: dict[WindowKey, list[tuple[int, str, dict[str, Any], str]]] = {}
         try:
-            manifest, scopes, session_ids = self._load_manifest()
+            manifest, scopes, session_zones, session_scopes, session_scope_zones = (
+                self._load_manifest()
+            )
         except Exception as e:
             # 整体失败：显式登记刷新状态后抛错，旧发布视图保持不变
             with self._lock:
@@ -184,10 +267,20 @@ class Repository:
             raise
 
         for root, _dirs, names in os.walk(self.data_dir):
+            # 子目录真实路径校验：符号链接目录不得逃逸数据根（walk 默认不跟随，
+            # 此处再作显式防护，防平台差异）
+            if os.path.realpath(root) != self._data_dir_real and not os.path.realpath(
+                root
+            ).startswith(self._data_dir_real + os.sep):
+                raise ApiError(500, "数据目录子路径越界")
             for name in sorted(names):
                 if not name.endswith(".json") or name == "sessions.json":
                     continue  # 半写/临时文件（如 .tmp、.partial）天然被忽略
                 if report.files_seen >= MAX_FILES:
+                    self._last_reload_ok = False
+                    self._last_reload_error = (
+                        f"数据文件数量超过上限 {MAX_FILES}（已见 {report.files_seen}）"
+                    )
                     raise ApiError(500, "数据文件数量超过上限")
                 full = os.path.join(root, name)
                 rel = os.path.relpath(full, self.data_dir)
@@ -195,15 +288,12 @@ class Repository:
                 try:
                     if os.path.islink(full):
                         raise ApiError(500, "符号链接被拒绝")
-                    # 路径逃逸防护：os.walk 不跟随符号链接目录，root 均为数据目录内
-                    # 真实子目录；文件级再拒符号链接即可，无需逐文件 realpath
-                    # （Windows realpath 开销大，逐文件校验会使大目录扫描慢数倍）
-                    if os.path.getsize(full) > MAX_FILE_BYTES:
-                        raise ApiError(500, "文件超过大小上限")
-                    with open(full, "rb") as f:
-                        payload = strict_loads(f.read())
+                    payload = strict_loads(self._read_bounded(full, MAX_FILE_BYTES))
                     reject_non_finite(payload)
-                    key, revision = self._identity_of(payload, session_ids, scopes)
+                    key, revision = self._identity_of(
+                        payload, scopes=scopes,
+                        session_zones=session_zones, session_scopes=session_scopes,
+                    )
                 except (OSError, ApiError, KeyError, TypeError, ValueError) as e:
                     detail = e.detail if isinstance(e, ApiError) else str(e) or "identity 字段缺失或类型非法"
                     report.corrupted.append(f"{rel}: {detail}")
@@ -212,11 +302,13 @@ class Repository:
                 report.files_loaded += 1
 
         windows: dict[WindowKey, WindowRecord] = {}
+        unavailable: set[WindowKey] = set()
         conflicts: set[WindowKey] = set()
         for key, items in raw.items():
             by_rev: dict[int, dict[str, tuple[str, dict[str, Any], str]]] = {}
             conflict = False
-            for revision, chash, payload, rel in sorted(items):
+            # 明确排序键：绝不比较载荷字典本身
+            for revision, chash, payload, rel in sorted(items, key=lambda t: (t[0], t[1])):
                 bucket = by_rev.setdefault(revision, {})
                 if chash in bucket:
                     continue  # 同 revision 同内容：幂等
@@ -233,6 +325,13 @@ class Repository:
             win_rev = max(by_rev)
             chash, payload, _rel = by_rev[win_rev][next(iter(by_rev[win_rev]))]
             report.superseded += sum(len(v) for r, v in by_rev.items() if r < win_rev)
+            # revision 水位：低 revision 不得在高 revision 删除后重新成为当前结果
+            watermark = self._watermark.get(key, 0)
+            self._watermark[key] = max(watermark, win_rev)
+            if win_rev < watermark:
+                unavailable.add(key)  # 显式不可用：旧视图与故障状态区分表达
+                report.superseded += 1
+                continue
             detail_missing = bool(payload.get("detail_missing", False))
             windows[key] = WindowRecord(
                 key=key, revision=win_rev, content_hash=chash,
@@ -243,9 +342,13 @@ class Repository:
             self._windows = windows
             self._manifest = manifest
             self._scopes = scopes
-            self._session_ids = session_ids
+            self._session_zones = session_zones
+            self._session_scopes = session_scopes
+            self._session_scope_zones = session_scope_zones
+            self._session_ids = set(session_zones)
             self._report = report
             self._conflicts = conflicts
+            self._unavailable = unavailable
             self._last_reload_ok = True
             self._last_reload_error = None
         return report
@@ -253,10 +356,18 @@ class Repository:
     def _identity_of(
         self,
         payload: dict[str, Any],
-        session_ids: set[str],
         scopes: dict[str, dict[str, Any]],
+        session_zones: dict[str, list[str]],
+        session_scopes: dict[str, set[str]],
     ) -> tuple[WindowKey, int]:
-        """载荷身份与边界核验（身份一律取自内容，不信任路径）。"""
+        """载荷身份与边界核验（身份一律取自内容，不信任路径）。
+
+        会话 / 区域 / 配置身份必须均在 manifest 登记且绑定一致：
+        - 未登记会话、未登记区域 → 非法载荷（隔离）；
+        - scope 未在该会话登记（如仅在 S1 登记的 scope B 被 S2 使用）
+          → 错绑（隔离）；
+        - 三配置实际内容必须可重算复原为 scope_id（同 scope 不同内容 → 隔离）。
+        """
         for f in WINDOW_FIELDS:
             if f not in payload:
                 raise KeyError(f)
@@ -265,14 +376,18 @@ class Repository:
         wid = payload["window_id"]
         if not (isinstance(sess, str) and isinstance(zone, str) and isinstance(wid, dict)):
             raise TypeError("session_id / zone_id / window_id 类型非法")
-        if sess not in session_ids:
+        if sess not in session_zones:
             raise ValueError(f"未登记会话 {sess}（拒绝错绑会话）")
+        if zone not in session_zones[sess]:
+            raise ValueError(f"会话 {sess} 未登记区域 {zone}（拒绝未登记区域身份）")
         check_input_boundary(payload)  # W2 输入边界：synthetic/replay/debug|candidate
         scope = payload.get("scope_id")
         if not (isinstance(scope, str) and scope):
             raise KeyError("scope_id")
         if scope not in scopes:
             raise ValueError(f"未登记配置身份 {scope}")
+        if scope not in session_scopes.get(sess, set()):
+            raise ValueError(f"配置身份 {scope} 未在会话 {sess} 登记（禁止跨会话借用）")
         # 三配置实际内容重新核验：scope 不信任载荷自报，必须可重算复原
         try:
             expect = compute_scope_id(
@@ -290,6 +405,7 @@ class Repository:
             wid.get("revision", 1), "window_id.revision", minimum=1, maximum=MAX_REVISION,
         )
         check_domain_sets(payload)
+        check_qualification(payload)  # 仓储入口资格校验（生成器自检不替代）
         return WindowKey(sess, zone, scope, index), revision
 
     # ---------- 查询（只读，从不修改输入数据） ----------
@@ -302,12 +418,14 @@ class Repository:
         with self._lock:
             zones = {(k.session_id, k.zone_id) for k in self._windows}
             return {
-                "data_dir_ok": True,
+                "data_dir_ok": self._data_dir_ok,
                 "sessions": len({k.session_id for k in self._windows}),
                 "zones": len(zones),
+                "zones_registered": sum(len(v) for v in self._session_zones.values()),
                 "windows": len(self._windows),
                 "corrupted_files": len(self._report.corrupted),
                 "conflicted_windows": len(self._report.conflicts),
+                "unavailable_windows": len(self._unavailable),
                 "superseded_files": self._report.superseded,
                 # 刷新状态：失败时旧视图保留服务，此处显式表达，不悄然声称健康
                 "last_reload_ok": self._last_reload_ok,
@@ -335,41 +453,89 @@ class Repository:
             return dict(self._scopes)
 
     def zones(self, session_id: str, scope: str | None = None) -> list[str]:
+        """manifest 登记区域（不由现存正常文件推断）。
+
+        scope 条目携带可选 zones 时，区域发现按该配置身份返回其清单
+        （该身份下实际产出了结果的区域，必须是会话级登记区域的子集）；
+        否则回落到会话级默认清单。已知区域在合法配置下无结果 → 查询侧
+        200/no_data；未被该身份发现的区域不进入该身份视图。
+        """
         with self._lock:
-            out = {
-                k.zone_id
-                for k in self._windows
-                if k.session_id == session_id and (scope is None or k.scope == scope)
+            if scope is not None:
+                scoped = self._session_scope_zones.get((session_id, scope))
+                if scoped is not None:
+                    return list(scoped)
+            return list(self._session_zones.get(session_id, []))
+
+    def zone_known(self, session_id: str, zone_id: str) -> bool:
+        with self._lock:
+            return zone_id in self._session_zones.get(session_id, [])
+
+    def scope_bound(self, session_id: str, scope: str) -> bool:
+        with self._lock:
+            return scope in self._session_scopes.get(session_id, set())
+
+    def scope_identity(self, scope: str) -> dict[str, Any] | None:
+        """已登记配置身份的回显（config 三元组），供端点完整回显。"""
+        with self._lock:
+            meta = self._scopes.get(scope)
+            if meta is None:
+                return None
+            return {
+                "scope_id": scope,
+                "config_version": meta.get("config_version"),
+                "rules_config_version": meta.get("rules_config_version"),
+                "window_config": meta.get("window_config"),
             }
-        return sorted(out)
+
+    def sequence_problems(self, session_id: str, zone_id: str, scope: str) -> dict[str, list[int]]:
+        """序列级异常：冲突窗口与水位不可用窗口（latest/series 显式失败，不静默缺点）。"""
+        with self._lock:
+            return {
+                "conflicted": sorted(
+                    k.index for k in self._conflicts
+                    if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
+                ),
+                "unavailable": sorted(
+                    k.index for k in self._unavailable
+                    if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
+                ),
+            }
 
     def _require(self, key: WindowKey) -> WindowRecord:
         with self._lock:
             if key in self._conflicts:
                 raise ApiError(500, "窗口结果冲突：同 revision 不同内容")
+            if key in self._unavailable:
+                raise ApiError(
+                    409,
+                    "窗口当前修订已被删除：低 revision 不得重新成为当前结果（显式不可用）",
+                )
             rec = self._windows.get(key)
         if rec is None:
             raise ApiError(404, "指定窗口不存在")
         return rec
 
     def latest(self, session_id: str, zone_id: str, scope: str) -> WindowRecord | None:
-        """最新窗口：序列内存在冲突窗口时显式报错。
+        """最新窗口：序列内存在冲突或水位不可用窗口时显式报错。
 
-        冲突意味着该序列当前修订状态不可信，禁止无提示返回任一正常窗口
-        冒充当前最新；历史其他正常窗口仍可按序号查询，冲突在 health
-        与精确查询中显式表达。
+        冲突/删除高 revision 意味着该序列当前修订状态不可信，禁止无提示
+        返回任一正常窗口冒充当前最新；历史其他正常窗口仍可按序号查询，
+        异常在 health 与精确查询中显式表达。
         """
         with self._lock:
-            conflicted = [
-                k.index
-                for k in self._conflicts
-                if k.session_id == session_id and k.zone_id == zone_id and k.scope == scope
-            ]
-            if conflicted:
+            problems = self.sequence_problems(session_id, zone_id, scope)
+            if problems["conflicted"]:
                 raise ApiError(
                     500,
-                    f"序列存在冲突窗口（index={max(conflicted)}）：同 revision 不同内容，"
-                    "latest 不返回任何窗口冒充当前最新",
+                    f"序列存在冲突窗口（index={max(problems['conflicted'])}）："
+                    "同 revision 不同内容，latest 不返回任何窗口冒充当前最新",
+                )
+            if problems["unavailable"]:
+                raise ApiError(
+                    409,
+                    f"序列存在修订已删除窗口（index={max(problems['unavailable'])}）："
+                    "latest 不返回旧修订冒充当前最新",
                 )
             candidates = [
                 (k.index, k)

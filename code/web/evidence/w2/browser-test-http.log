@@ -1,3 +1,7 @@
+
+> crowd-vision-web-prototype@0.1.0 test:browser:http
+> node scripts/browser-test-http.mjs
+
 PASS  HTTP 页面走查 /
 PASS  HTTP 页面走查 /zone
 PASS  HTTP 页面走查 /history

@@ -6,7 +6,8 @@
  * - 保留计算精度，仅把时间戳转成展示字符串（相对秒 → mm:ss.s）；
  * - null（缺失）与 0（真实零值）原样保留；detail_missing 的 V/V_score 映射为
  *   未知占位（historicalReplay + 说明），绝不误读为真实空集合；
- * - csi / level 恒 null、formalScoringPermitted 恒 false（服务端已强制，这里再次钳制）。
+ * - csi / level 恒 null、formalScoringPermitted 恒 false：对非法载荷（非空
+ *   csi/level、非 false 许可）显式抛错，绝不以映射层钳制掩盖。
  */
 import type {
   DomainEligibility,
@@ -43,6 +44,32 @@ const ELIGIBILITY_BY_STATE: Record<string, DomainEligibility> = {
   pending_config: 'pending_config',
   diagnostic_only: 'diagnostic_only',
   not_applicable: 'not_applicable',
+}
+
+const VALID_ZONE_STATUSES: readonly string[] = ['ok', 'not_evaluable', 'no_data', 'fault']
+
+/** 窗口状态词表核验：非法状态一律抛错，不静默猜测 */
+function statusOf(p: Record<string, unknown>): ZoneStatus {
+  const st = p.status
+  if (!VALID_ZONE_STATUSES.includes(st as string)) {
+    throw new Error(`非法窗口状态：${String(st)}（仅允许 ok/not_evaluable/no_data/fault）`)
+  }
+  return st as ZoneStatus
+}
+
+/** 正式评分纪律：非空 csi/level、非 false 许可一律抛错（不以钳制掩盖非法载荷） */
+function assertFormalDiscipline(p: Record<string, unknown>): void {
+  if (p.csi !== null && p.csi !== undefined) {
+    throw new Error(`载荷含非空 csi=${String(p.csi)}：W2 正式评分未开通，已拒绝`)
+  }
+  if (p.level !== null && p.level !== undefined) {
+    throw new Error(`载荷含非空 level=${String(p.level)}：W2 正式评分未开通，已拒绝`)
+  }
+  if (p.formal_scoring_permitted !== false) {
+    throw new Error(
+      `载荷 formal_scoring_permitted=${String(p.formal_scoring_permitted)}：必须为 false，已拒绝`,
+    )
+  }
 }
 
 /**
@@ -177,7 +204,7 @@ export function mapWindow(
     sessionId,
     zoneId,
     windowId: windowIdOf(typeof wid.index === 'number' ? wid.index : -1),
-    status: (p.status as ZoneStatus) ?? 'no_data',
+    status: statusOf(p),
     statusReason: statusReasonOf(p),
     windowStart: fmtRelTs((p.window_id as { start_ts?: number }).start_ts),
     windowEnd: fmtRelTs((p.window_id as { end_ts?: number }).end_ts),
@@ -200,12 +227,20 @@ export function mapWindow(
     scoredDims: detailMissing ? [] : (sets.V_score === null ? [] : strs(sets.V_score)),
     criticalDims: strs(sets.critical),
     historicalReplay: detailMissing || undefined,
+    rawGateState: typeof p.raw_gate_state === 'string' ? p.raw_gate_state : null,
+    finalQualification: typeof p.final_qualification === 'string' ? p.final_qualification : null,
     ...mapTripleDim(p),
     ...mapHumanReview(p),
-    csi: null,
-    level: null,
-    formalScoringPermitted: false,
+    ...assertFormalSnapshot(p),
   }
+}
+
+/** 正式评分字段：核验通过后以恒 null/false 落入领域类型（类型层保证） */
+function assertFormalSnapshot(
+  p: Record<string, unknown>,
+): Pick<ZoneWindowSnapshot, 'csi' | 'level' | 'formalScoringPermitted'> {
+  assertFormalDiscipline(p)
+  return { csi: null, level: null, formalScoringPermitted: false }
 }
 
 /** 数据来源 / 运行方式 / 算法用途三独立维度（载荷顶层字段）；语义非法时抛错，不静默猜测 */
@@ -236,6 +271,13 @@ function mapHumanReview(
     | { recommended?: boolean; evidence_checked?: boolean; note?: string }
     | null
   if (!hr) return { humanReview: null }
+  // 全局故障期间证据不可靠：即使双布尔为真也不得提升为人工核查提示
+  if (p.status === 'fault') {
+    return {
+      humanReview: null,
+      humanReviewSuppressed: '设备故障期间证据不可靠，人工核查提示按纪律抑制展示',
+    }
+  }
   if (hr.recommended === true && hr.evidence_checked === true) {
     return {
       humanReview: { reason: hr.note ?? '人工核查提示（已核验证据）', evidenceChecked: true },
@@ -263,7 +305,7 @@ export function mapPoint(
     generatedAt: fmtGeneratedAt(
       typeof pt.generated_at === 'number' ? pt.generated_at : null,
     ),
-    status: (pt.status as ZoneStatus) ?? 'no_data',
+    status: statusOf(pt),
     headcount:
       typeof pt.headcount === 'number' && Number.isFinite(pt.headcount)
         ? pt.headcount

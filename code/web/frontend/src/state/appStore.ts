@@ -78,29 +78,39 @@ async function selectSession(sessionId: string): Promise<void> {
   await resolveScope(sessionId)
 }
 
-/** 解析并固定会话的默认配置身份（失败保留 null，页面照常展示错误） */
+/** 解析并固定会话的默认配置身份（失败保留 null，页面照常展示错误）。
+ *  迟到完成时若会话已再次切换，不得倒写旧会话的身份。 */
 async function resolveScope(sessionId: string): Promise<void> {
   try {
     const scopes = await provider.listScopes(sessionId)
-    state.currentScopeId = scopes[0] ?? null
+    if (state.currentSessionId !== sessionId) return
+    state.currentScopeId = provider.currentScope?.(sessionId) ?? scopes[0] ?? null
   } catch {
-    state.currentScopeId = null
+    if (state.currentSessionId === sessionId) state.currentScopeId = null
   }
 }
+
+/** 配置身份选择序号：迟到完成的选择不得覆盖更新的选择 */
+let scopeSelectSeq = 0
 
 /** 显式切换配置身份：请求代次随之失效，由各页面的守卫自行丢弃迟到响应 */
 async function selectScope(scopeId: string): Promise<void> {
   const sid = state.currentSessionId
   if (!sid) throw new Error('尚未选择会话，无法切换配置身份')
+  const seq = ++scopeSelectSeq
   await provider.selectScope(sid, scopeId)
+  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
   if (state.currentScopeId === scopeId) return
   state.currentScopeId = scopeId
   state.currentZoneId = null
   epoch += 1
 }
 
+/** 选择区域：及时失效旧代次，防止区域页迟到响应跨区域残留 */
 function selectZone(zoneId: string | null): void {
+  if (state.currentZoneId === zoneId) return
   state.currentZoneId = zoneId
+  epoch += 1
 }
 
 /**

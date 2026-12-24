@@ -108,6 +108,7 @@ g._write_manifest(out, [{
     'recorded_at': '2026-12-18T12:00:00+08:00',
     'note': 'synthetic 历史分页验收数据集',
     'time_basis': 'video_relative', 'run_mode': 'replay',
+    'zones': ['A'],
     'scopes': [g.scope_meta('候选配置 A（10s 窗）', 'csi-candidate-0.1',
                             'csi-rules-v3.1', g.CONFIG_A, g.SCOPE_A_ID)],
 }])

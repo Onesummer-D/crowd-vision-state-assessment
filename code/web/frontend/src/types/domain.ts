@@ -118,6 +118,10 @@ export interface ZoneWindowSnapshot extends TripleId {
   criticalDims: string[]
   /** 历史回放标记：域明细与 V/V_score 评分资格不回放，不得继承最新窗口结果 */
   historicalReplay?: boolean
+  /** M4 原始质量门控（fault/unavailable/partial/computable）；载荷透传 */
+  rawGateState?: string | null
+  /** 最终候选资格（candidate_met/candidate_not_met/not_evaluable）；载荷透传 */
+  finalQualification?: string | null
   /** 人工核查：仅 evidenceChecked=true 才允许展示；独立于 level */
   humanReview: { reason: string; evidenceChecked: boolean } | null
   /** 人工核查被抑制时的说明（如 evidence_checked=false），展示层据此提示 */

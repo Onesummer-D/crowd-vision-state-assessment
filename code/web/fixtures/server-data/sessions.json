@@ -7,6 +7,10 @@
    "note": "两区域 × 12 窗口：真实零值/四态/degraded/明细未知/revision 更新/冲突对（synthetic/debug）",
    "time_basis": "video_relative",
    "run_mode": "replay",
+   "zones": [
+    "A",
+    "B"
+   ],
    "scopes": [
     {
      "scope_id": "sc-e18ddb0f68574ed1",
@@ -32,7 +36,10 @@
       "min_samples": 160,
       "coverage_min": 0.8,
       "fps": 30.0
-     }
+     },
+     "zones": [
+      "A"
+     ]
     }
    ]
   },
@@ -43,6 +50,10 @@
    "note": "corridor 区域含 D6；8 窗口（synthetic/debug）",
    "time_basis": "video_relative",
    "run_mode": "replay",
+   "zones": [
+    "A",
+    "B"
+   ],
    "scopes": [
     {
      "scope_id": "sc-e18ddb0f68574ed1",

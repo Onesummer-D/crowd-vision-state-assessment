@@ -440,4 +440,212 @@ describe('HttpProvider（W2 mock fetch）', () => {
     await bad.listSessions()
     await expect(bad.latestSnapshot('S1', 'A')).rejects.toThrow(/未知域资格状态/)
   })
+
+  // ---------- 限定收尾反例（复审 P0.3） ----------
+
+  it('scope 按会话记忆：S1/scope B → S2 → S1 往返不丢失各自身份', async () => {
+    const body = {
+      status: 'ok',
+      sessions: [
+        { session_id: 'S1', label: 'S1', scopes: [{ scope_id: 'sc-aaa' }, { scope_id: 'sc-bbb' }] },
+        { session_id: 'S2', label: 'S2', scopes: [{ scope_id: 'sc-ccc' }] },
+      ],
+    }
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: body } : null),
+    ]).impl)
+    await provider.selectScope('S1', 'sc-bbb')
+    expect(provider.currentScope('S1')).toBe('sc-bbb')
+    // 切到 S2：使用 S2 自己的身份，不得借用 S1 的 sc-bbb
+    expect(provider.currentScope('S2')).toBe('sc-ccc')
+    // 回到 S1：恢复 sc-bbb（而不是回退到列表第一个 sc-aaa）
+    expect(provider.currentScope('S1')).toBe('sc-bbb')
+  })
+
+  it('qualityReport 固定同一 scope 贯穿所有区域请求', async () => {
+    const mk = (i: number) => ({
+      index: i, revision: 1, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', value: 5, headcount: 5,
+      peak_density: 0.04,
+    })
+    const { impl, seen } = makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: {
+        status: 'ok',
+        sessions: [{
+          session_id: 'S1', label: 'S1',
+          scopes: [{ scope_id: 'sc-aaa' }, { scope_id: 'sc-bbb' }],
+        }],
+      } } : null),
+      (p) => (p.startsWith('/zones') ? { status: 200, json: {
+        status: 'ok',
+        identity: { session_id: 'S1', scope: 'sc-bbb' },
+        zones: ['A', 'B'],
+      } } : null),
+      (p) => {
+        if (!p.startsWith('/quality/latest')) return null
+        const zone = /zone_id=([^&]+)/.exec(p)?.[1] ?? 'A'
+        return { status: 200, json: {
+          ...qualityLatestBody(zone),
+          identity: { session_id: 'S1', zone_id: zone, scope: 'sc-bbb' },
+        } }
+      },
+      (p) => {
+        if (!p.startsWith('/series')) return null
+        const zone = /zone_id=([^&]+)/.exec(p)?.[1] ?? 'A'
+        return { status: 200, json: {
+          ...seriesBody([mk(1), mk(0)], 'tok-pin', zone),
+          identity: { session_id: 'S1', zone_id: zone, scope: 'sc-bbb',
+                      metric: 'headcount', from: null, to: null },
+        } }
+      },
+    ])
+    const provider = new HttpProvider('', impl)
+    await provider.listSessions()
+    await provider.selectScope('S1', 'sc-bbb')
+    const report = await provider.qualityReport('S1')
+    expect(report.okWindowCount).toBe(4) // 两区域 × 各 2 个 ok 窗口
+    const dataCalls = seen.filter((p) =>
+      p.startsWith('/quality/latest') || p.startsWith('/series'))
+    expect(dataCalls.length).toBeGreaterThanOrEqual(4)
+    for (const c of dataCalls) {
+      expect(c).toContain('scope=sc-bbb')
+    }
+  })
+
+  it('series 缺页/空页提前结束不得静默成功', async () => {
+    const mk = (i: number) => ({
+      index: i, revision: 1, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', value: 5, headcount: 5,
+      peak_density: 0.04,
+    })
+    // total=4，首屏 2 点后直接空页 → 缺页拒绝
+    const gap = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => {
+        if (!p.startsWith('/series')) return null
+        return p.includes('snapshot=')
+          ? { status: 200, json: seriesBody([], 'tok-gap', 'A', 2, 4) }
+          : { status: 200, json: seriesBody([mk(3), mk(2)], 'tok-gap', 'A', 0, 4) }
+      },
+    ]).impl)
+    await gap.listSessions()
+    await expect(gap.history('S1', 'A')).rejects.toThrow(/缺页/)
+  })
+
+  it('series 页长度超限 / revision 非正整数 / 筛选回显不符均拒绝', async () => {
+    const mk = (i: number, revision: number | string = 1) => ({
+      index: i, revision, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', value: 5, headcount: 5,
+      peak_density: 0.04,
+    })
+    const oversized = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series')
+        ? { status: 200, json: seriesBody(
+            Array.from({ length: 501 }, (_, i) => mk(500 - i)), 'tok-big', 'A', 0, 501) }
+        : null),
+    ]).impl)
+    await oversized.listSessions()
+    await expect(oversized.history('S1', 'A')).rejects.toThrow(/页长度/)
+
+    const badRev = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series')
+        ? { status: 200, json: seriesBody([mk(1, 0), mk(0)], 'tok-rev', 'A', 0, 2) }
+        : null),
+    ]).impl)
+    await badRev.listSessions()
+    await expect(badRev.history('S1', 'A')).rejects.toThrow(/revision 非法/)
+
+    const badFilter = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/series')
+        ? { status: 200, json: {
+            ...seriesBody([mk(1), mk(0)], 'tok-fil', 'A', 0, 2),
+            identity: { session_id: 'S1', zone_id: 'A', scope: SCOPE,
+                        metric: 'peak_density', from: null, to: null },
+          } } : null),
+    ]).impl)
+    await badFilter.listSessions()
+    await expect(badFilter.history('S1', 'A')).rejects.toThrow(/筛选条件回显/)
+  })
+
+  it('指定窗口序号回显不符（A/B 互换类错配）即拒绝', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/window')
+        ? { status: 200, json: windowBody(9) } : null),  // 请求 W001，回显 index=9
+    ]).impl)
+    await provider.listSessions()
+    await expect(provider.snapshotByWindow('S1', 'A', 'W001'))
+      .rejects.toThrow(/序号回显不符/)
+  })
+
+  it('no_data 响应身份不符即拒绝（合法空结果也要核验身份）', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: { status: 'no_data',
+                                  identity: { session_id: 'S1', zone_id: 'B', scope: SCOPE } } }
+        : null),
+    ]).impl)
+    await provider.listSessions()
+    await expect(provider.latestSnapshot('S1', 'A')).rejects.toThrow(/身份/)
+  })
+
+  it('非法正式评分载荷显式拒绝：非空 csi/level、formal=true、非法 status', async () => {
+    const mkProvider = (overrides: Record<string, unknown>) => new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, overrides) } : null),
+    ]).impl)
+    const csi = mkProvider({ csi: 61.2 })
+    await csi.listSessions()
+    await expect(csi.latestSnapshot('S1', 'A')).rejects.toThrow(/非空 csi/)
+
+    const level = mkProvider({ level: 'normal' })
+    await level.listSessions()
+    await expect(level.latestSnapshot('S1', 'A')).rejects.toThrow(/非空 level/)
+
+    const formal = mkProvider({ formal_scoring_permitted: true })
+    await formal.listSessions()
+    await expect(formal.latestSnapshot('S1', 'A')).rejects.toThrow(/formal_scoring_permitted/)
+
+    const badStatus = mkProvider({ status: 'crowded' })
+    await badStatus.listSessions()
+    await expect(badStatus.latestSnapshot('S1', 'A')).rejects.toThrow(/非法窗口状态/)
+  })
+
+  it('设备故障窗口人工核查双真也抑制（全局故障期间证据不可靠）', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            status: 'fault',
+            human_review: { evidence_checked: true, recommended: true,
+                            note: '疑似异常聚集' },
+        }) } : null),
+    ]).impl)
+    await provider.listSessions()
+    const snap = await provider.latestSnapshot('S1', 'A')
+    expect(snap.humanReview).toBeNull()
+    expect(snap.humanReviewSuppressed).toContain('设备故障')
+  })
+
+  it('rawGateState / finalQualification 透传映射，csi/level 保持恒 null', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            raw_gate_state: 'partial',
+            final_qualification: 'candidate_not_met',
+        }) } : null),
+    ]).impl)
+    await provider.listSessions()
+    const snap = await provider.latestSnapshot('S1', 'A')
+    expect(snap.rawGateState).toBe('partial')
+    expect(snap.finalQualification).toBe('candidate_not_met')
+    expect(snap.csi).toBeNull()
+    expect(snap.level).toBeNull()
+  })
 })

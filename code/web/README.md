@@ -95,6 +95,19 @@ node scripts/browser-test-http.mjs
 工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 117/117；服务端 unittest 43/43（1 项符号链接用例 Windows 环境 skip）；HTTP 浏览器验收 24/24（新增四态冲突卡、scope 切换重载、600 窗口历史分页、375/390/桌面无横向溢出、断连无回退）；W1 浏览器回归 29/29；断网零外部请求。
 资源复测（720 窗 × 4 区，本机 Windows 开发机，非 RK3588 实测）：reload 1173 ms（身份核验优化后；逐文件 realpath 版本 12.8 s 已修正）、/series 首查 44.1 ms、latest p50 6.9 ms、工作集 86 MB（详见 evidence/w2/resource-measurement.log）。
 
+## W2 限定收尾整改记录（2026-12-24）
+
+集中复审裁定（P0.1/P0.2/P0.3 三组封闭缺口）的对照与验证结果：
+
+| 组别 | 整改要点 | 验证 |
+| --- | --- | --- |
+| P0.1 仓储与合成载荷 | `identity.check_qualification`（双资格布尔/词表/门槛矛盾/fault 门控/no_data last_valid 必须 null）；`check_window_bounds` 修正为 last_valid 必须等于 last_valid_frame/fps 且不越出窗口；manifest 会话级 zones 登记 + **scope 级可选区域清单**（区域发现按配置身份区分，必须是会话级登记子集；修复 scope B 视图混入无结果区域导致同窗判定被破坏的回归）；revision 水位（删高 revision 后低 revision 显式 409）；`sorted` 显式键；`_read_bounded` 有界读取；生成器资格语义对齐 raw_gate、corridor 零值专用集合、fault/no_data last_valid 置 null | 服务端 55→57（新增 12 项反例 + scope 级区域子集/超集 2 项）；Linux (WSL) 57/57 无 skip |
+| P0.2 修订/快照/资源边界 | 重复查询参数 400；no_data 路径同样核验 snapshot 适用范围；空 snapshot 结构化 409（先验证适用范围与冻结成员资格）；series 冲突/不可用显式 500/409 不静默缺点；series/quality/zones 回显 `scope_identity`；quality 回显 `window_status`/`quality_reason`；`_BoundedThreadingHTTPServer` 线程创建前有界接入（超限 503） | 服务端反例 + 资源复测：启动 1549.7 ms、series 720 点 20.4 ms、latest p50 15.1 ms、工作集 86.1 MB（非 RK3588） |
+| P0.3 provider/状态/映射 | scope 按会话记忆 + `currentScope()`；窗口载荷第四态 fault 修正为合法业务结果（原判定误抛服务故障）；fetchWindow index 回显核验 + no_data 身份核验；seriesPoints 严格核验（筛选回显/整数 index/页长/缺页/点数==total）；qualityReport pinnedScope + 逐区域容错（单区冲突不再致概览 0 卡）；`assertFormalDiscipline` 显式抛错；映射 `rawGateState`/`finalQualification`；humanReview fault 抑制；appStore 迟到不倒写守卫 | Vitest 117→126（新增 9 项）；HTTP 浏览器验收 24/24；W1 回归 29/29 |
+
+工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 126/126；服务端 unittest 57/57（Windows 1 项 symlink skip，Linux WSL 57/57 全执行）；HTTP 浏览器验收 24/24；W1 浏览器回归 29/29；断网零外部请求。
+注意：服务必须从 `code/web` 目录内以 `python -m server.app` 启动；仓库根 `code/` 目录会被 Python 标准库 `code` 模块遮蔽。
+
 ## 字段映射与 PENDING 清单（W2）
 
 | 项 | 状态 |

@@ -199,6 +199,8 @@ def base_window(session: str, zone: str, scope_id: str, index: int, revision: in
         "generated_at": 1766000000 + index * 15 + revision,
         "csi": None, "csi_null_reason": "formal_scoring_pending_signoff",
         "level": None,
+        "metrics": [],
+        "diagnostics": [],
         "human_review": {"evidence_checked": False, "recommended": False,
                          "note": "无可靠异常证据：不得因候选分数自行产生人工核查提示"},
         "device_fault": None,
@@ -301,18 +303,57 @@ def corridor_metrics(peak_density: float) -> tuple[list[dict[str, Any]], dict[st
     return metrics, sets, cov
 
 
+def zero_corridor_metrics() -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """corridor 真实零值窗口：保留 corridor 自身适用/关键域身份。
+
+    零观测下 D6（逆向比例）无运动可分类 → 缺失（不得以 open 区域的
+    适用集合/关键域替代 corridor 身份）；|V_score|=2 < 4 → 候选资格不足。
+    """
+    metrics = [
+        d1_metric(0.0, 0.0, inmv=0.0),
+        metric_ok("D3", "stagnation",
+                  {"N_stag": 0, "growth_per_s": 0.0, "unit": "person|person/s"},
+                  0.0, "forward",
+                  {"components": [
+                      {"component": "N_stag", "raw": 0, "bounds": [0, 20],
+                       "component_score": 0.0, "scale": "0-1"},
+                      {"component": "growth_per_s", "raw": 0.0, "bounds": [0, 0.04],
+                       "component_score": 0.0, "scale": "0-1", "growth_basis": "ok"}]}),
+        d4_missing(),
+        {"dim": "D6", "name": "reverse_ratio", "source": "tracks",
+         "raw": {"reverse_ratio": None}, "inmv": None, "direction": "forward",
+         "state": "missing", "local_eligible": False, "scoring_eligible": False,
+         "missing_reason": {"layer": "quality",
+                            "detail": "zero_observation: no movement to classify"}},
+        d7_pending(),
+        d_pending("D2", "flow_ratio"),
+        d_pending("D5", "resultant_R"),
+    ]
+    sets = {"A": list(A_SET), "V": ["D1", "D3"], "V_score": ["D1", "D3"],
+            "critical": ["D1", "D3", "D6"]}
+    cov = {"valid_over_applicable": "2/7", "scoring_over_valid": "2/2", "min_valid_domains": 4}
+    return metrics, sets, cov
+
+
 def expect_qualification(status: str, raw_gate: str, sets: dict[str, Any],
                          cov: dict[str, Any], critical: list[str]) -> str:
-    """最终资格断言口径（与接口文档示例 B/C 一致）。
+    """最终资格断言口径（与接口文档示例 B/C 一致，raw_gate 参与门控）。
 
-    candidate_met 需 critical ⊆ V_score 且 |V_score| ≥ 最少域数；
-    质量级不可评估（V 为空：标定无效/无观测/故障）→ not_evaluable；
-    资格不足但数据可用（V 非空，如关键域降级/域数不足）→ candidate_not_met。
+    - raw_gate=fault：门控级不可用，最终资格只能是 not_evaluable；
+    - raw_gate=unavailable：原始门控不可得 → V 为空则 not_evaluable，
+      V 非空（如关键域降级/域数不足）则 candidate_not_met；
+    - raw_gate=partial/computable：candidate_met 需 critical ⊆ V_score 且
+      |V_score| ≥ 最少有效域数（真实 M4 候选门槛），否则 candidate_not_met；
+    - 质量级不可评估（V 为空：标定无效/无观测/故障）→ not_evaluable。
     """
     if status in ("fault", "no_data"):
         return "not_evaluable"
     vs = set(sets.get("V_score") or [])
     v = set(sets.get("V") or [])
+    if raw_gate == "fault":
+        return "not_evaluable"
+    if raw_gate == "unavailable":
+        return "not_evaluable" if not v else "candidate_not_met"
     if status == "not_evaluable":
         return "not_evaluable" if not v else "candidate_not_met"
     if set(critical) <= vs and len(vs) >= int(cov["min_valid_domains"]):
@@ -367,8 +408,12 @@ def gen_zone_windows(session: str, zone: str, scope_id: str, cfg: dict[str, Any]
             metrics, sets, cov = ok_metrics_open(end_count, peak_density)
             peak_headcount = round(peak_density * area)
         if i == 0:
-            # 真实零值窗口：全零帧级序列，peak_density=0.0（正密度矛盾消除）
-            metrics, sets, cov = ok_metrics_open(0, 0.0, zero_window=True)
+            # 真实零值窗口：全零帧级序列，peak_density=0.0（正密度矛盾消除）。
+            # 适用/关键域身份按区域类型保留（corridor 不得套用 open 集合）。
+            if kind == "corridor":
+                metrics, sets, cov = zero_corridor_metrics()
+            else:
+                metrics, sets, cov = ok_metrics_open(0, 0.0, zero_window=True)
             finish_ok(w, metrics, sets, cov, 0, 0, area=area)
         elif i == 2 and n > 4:
             # not_evaluable：标定无效（与接口文档示例 B 同型）
@@ -397,10 +442,12 @@ def gen_zone_windows(session: str, zone: str, scope_id: str, cfg: dict[str, Any]
             }
             w["trend"] = {"slope_per_min": 0.3, "unit": "person/min", "coverage": 0.95, "coverage_gated": True}
         elif i == 3 and n > 4:
-            # fault：设备故障（第四态）
+            # fault：设备故障（第四态）；无有效观测 → 末次观测身份显式 null
             w["status"] = "fault"
             w["raw_gate_state"] = "fault"
             w["final_qualification"] = "not_evaluable"
+            w["window_id"]["last_valid_frame"] = None
+            w["window_id"]["last_valid_ts"] = None
             w["device_fault"] = {"component": "decoder", "detail": "synthetic: frame decode stall"}
             w["metrics"], w["diagnostics"] = [], []
             w["domain_sets"] = {"A": sets["A"], "V": [], "V_score": [], "critical": sets["critical"]}
@@ -412,10 +459,12 @@ def gen_zone_windows(session: str, zone: str, scope_id: str, cfg: dict[str, Any]
                             "track_obs_to_det_ratio_semantics": "observation_ratio_not_recall",
                             "calibration": {"valid": False, "source": None, "version": None, "reason": "device_fault"}}
         elif i == 4 and n > 6:
-            # no_data：观测缺失（null，不补零）
+            # no_data：观测缺失（null，不补零；末次观测身份显式 null，不以末帧冒充）
             w["status"] = "no_data"
             w["raw_gate_state"] = "unavailable"
             w["final_qualification"] = "not_evaluable"
+            w["window_id"]["last_valid_frame"] = None
+            w["window_id"]["last_valid_ts"] = None
             w["metrics"], w["diagnostics"] = [], []
             w["domain_sets"] = {"A": sets["A"], "V": [], "V_score": [], "critical": sets["critical"]}
             w["coverage"] = cov
@@ -578,6 +627,7 @@ def write_dataset(out_dir: str, *, scale_windows: int = 0, scale_zones: int = 0)
             "session_id": session, "label": f"合成规模测试会话（{scale_zones} 区域 × {scale_windows} 窗口）",
             "recorded_at": "2026-12-18T00:00:00+08:00", "note": "synthetic 资源测量数据集",
             "time_basis": "video_relative", "run_mode": "replay",
+            "zones": [f"Z{z}" for z in range(scale_zones)],
             "scopes": [scope_meta("候选配置 A（10s 窗）", "csi-candidate-0.1", "csi-rules-v3.1", CONFIG_A, SCOPE_A_ID)],
         }])
         return
@@ -629,9 +679,13 @@ def write_dataset(out_dir: str, *, scale_windows: int = 0, scale_zones: int = 0)
             "recorded_at": "2026-12-18T10:00:00+08:00",
             "note": "两区域 × 12 窗口：真实零值/四态/degraded/明细未知/revision 更新/冲突对（synthetic/debug）",
             "time_basis": "video_relative", "run_mode": "replay",
+            "zones": ["A", "B"],
             "scopes": [
                 scope_meta("候选配置 A（10s 窗）", "csi-candidate-0.1", "csi-rules-v3.1", CONFIG_A, SCOPE_A_ID),
-                scope_meta("候选配置 B（8s 窗，同序号不同配置身份）", "csi-candidate-0.2", "csi-rules-v3.2", CONFIG_B, SCOPE_B_ID),
+                # 配置 B 仅区域 A 产出了结果：区域发现按配置身份区分，不得
+                # 借会话级清单把无结果区域混进该身份视图（否则同窗判定被破坏）
+                scope_meta("候选配置 B（8s 窗，同序号不同配置身份）", "csi-candidate-0.2",
+                           "csi-rules-v3.2", CONFIG_B, SCOPE_B_ID, zones=["A"]),
             ],
         },
         {
@@ -639,6 +693,7 @@ def write_dataset(out_dir: str, *, scale_windows: int = 0, scale_zones: int = 0)
             "recorded_at": "2026-12-18T11:00:00+08:00",
             "note": "corridor 区域含 D6；8 窗口（synthetic/debug）",
             "time_basis": "video_relative", "run_mode": "replay",
+            "zones": ["A", "B"],
             "scopes": [
                 scope_meta("候选配置 A（10s 窗）", "csi-candidate-0.1", "csi-rules-v3.1", CONFIG_A, SCOPE_A_ID),
             ],
@@ -648,13 +703,17 @@ def write_dataset(out_dir: str, *, scale_windows: int = 0, scale_zones: int = 0)
 
 
 def scope_meta(label: str, config_version: str, rules_version: str,
-               cfg: dict[str, Any], scope_id: str) -> dict[str, Any]:
-    return {
+               cfg: dict[str, Any], scope_id: str,
+               zones: list[str] | None = None) -> dict[str, Any]:
+    meta = {
         "scope_id": scope_id, "label": label,
         "config_version": config_version,
         "rules_config_version": rules_version,
         "window_config": dict(cfg),
     }
+    if zones is not None:
+        meta["zones"] = list(zones)
+    return meta
 
 
 def _write_windows(out_dir: str, session: str, zone: str,
