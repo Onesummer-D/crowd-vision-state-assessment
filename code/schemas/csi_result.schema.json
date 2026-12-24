@@ -24,10 +24,10 @@
     "schema_version": {"type": "string", "enum": ["csi-result-candidate/0.2"]},
     "contract_version": {"type": "string", "minLength": 1},
     "explain_module_version": {"type": "string", "minLength": 1},
-    "status": {"type": "string", "enum": ["ok", "not_evaluable", "fault", "no_data"]},
-    "data_origin": {"type": "string", "enum": ["synthetic", "authorized"]},
-    "run_mode": {"type": "string", "enum": ["replay", "live"]},
-    "purpose": {"type": "string", "enum": ["debug", "candidate"]},
+    "status": {"type": "string", "enum": ["ok", "not_evaluable", "fault"]},
+    "data_origin": {"type": "string", "const": "synthetic"},
+    "run_mode": {"type": "string", "const": "replay"},
+    "purpose": {"type": "string", "const": "candidate"},
     "formal_scoring_permitted": {"type": "boolean", "const": false},
     "candidate_only": {"type": "boolean", "const": true},
     "csi": {"type": "null"},
@@ -57,7 +57,18 @@
     "fps": {"type": "number", "exclusiveMinimum": 0},
     "window_length": {"type": "integer", "minimum": 1},
     "step_frames": {"type": "integer", "minimum": 1},
-    "window_config": {"type": "object"},
+    "window_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coverage_min", "min_samples", "window_frames",
+                   "step_frames"],
+      "properties": {
+        "coverage_min": {"type": "number", "minimum": 0, "maximum": 1},
+        "min_samples": {"type": "integer", "minimum": 1},
+        "window_frames": {"type": "integer", "minimum": 1},
+        "step_frames": {"type": "integer", "minimum": 1}
+      }
+    },
     "rules_config_version": {"type": ["string", "null"],
                              "minLength": 1},
     "integration_version": {"type": ["string", "null"]},
@@ -89,10 +100,20 @@
       "additionalProperties": false,
       "required": ["A", "V", "V_score", "critical"],
       "properties": {
-        "A": {"type": "array", "items": {"type": "string"}},
-        "V": {"type": "array", "items": {"type": "string"}},
-        "V_score": {"type": "array", "items": {"type": "string"}},
-        "critical": {"type": "array", "items": {"type": "string"}}
+        "A": {"type": "array", "uniqueItems": true,
+              "items": {"type": "string", "enum": ["D1", "D2", "D3", "D4",
+                                                  "D5", "D6", "D7"]}},
+        "V": {"type": "array", "uniqueItems": true,
+              "items": {"type": "string", "enum": ["D1", "D2", "D3", "D4",
+                                                  "D5", "D6", "D7"]}},
+        "V_score": {"type": "array", "uniqueItems": true,
+                    "items": {"type": "string",
+                              "enum": ["D1", "D2", "D3", "D4", "D5", "D6",
+                                       "D7"]}},
+        "critical": {"type": "array", "uniqueItems": true,
+                     "items": {"type": "string",
+                               "enum": ["D1", "D2", "D3", "D4", "D5", "D6",
+                                        "D7"]}}
       }
     },
     "domain_sets_note": {"type": "string"},
@@ -103,9 +124,9 @@
         "additionalProperties": false,
         "required": ["dim", "state", "raw", "local_eligible",
                      "local_eligible_reason", "scoring_eligible",
-                     "scoring_eligible_note", "raw_gate_eligible",
-                     "final_scoring_eligible", "is_critical", "inmv",
-                     "normalization", "reasons"],
+                     "scoring_eligible_known", "scoring_eligible_note",
+                     "raw_gate_eligible", "final_scoring_eligible",
+                     "is_critical", "inmv", "normalization", "reasons"],
         "properties": {
           "dim": {"type": "string",
                   "enum": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"]},
@@ -116,7 +137,8 @@
           "raw": {"type": "object"},
           "local_eligible": {"type": "boolean"},
           "local_eligible_reason": {"type": "string"},
-          "scoring_eligible": {"type": ["boolean", "null"]},
+          "scoring_eligible": {"type": "boolean"},
+          "scoring_eligible_known": {"type": "boolean"},
           "scoring_eligible_note": {"type": "string"},
           "raw_gate_eligible": {"type": "boolean"},
           "final_scoring_eligible": {"type": "boolean"},
@@ -158,8 +180,16 @@
                                    "minimum": 0, "maximum": 100},
         "participants": {"type": ["array", "null"],
                          "items": {"type": "object"}},
-        "weights": {"type": ["object", "null"]},
-        "normalized_weights": {"type": ["object", "null"]},
+        "weights": {"type": ["object", "null"],
+                    "additionalProperties": false,
+                    "patternProperties": {"^D[1-7]$": {"type": "number",
+                                                       "minimum": 0}}},
+        "normalized_weights": {"type": ["object", "null"],
+                               "additionalProperties": false,
+                               "patternProperties": {
+                                 "^D[1-7]$": {"type": "number",
+                                             "minimum": 0,
+                                             "maximum": 1}}},
         "denominator": {"type": ["integer", "null"], "minimum": 0},
         "publish_rule": {"type": "string"}
       }
@@ -177,7 +207,21 @@
                             "enum": ["normal", "caution", "high", null]},
         "confirmed_level_candidate": {"type": ["string", "null"],
                                       "enum": ["normal", "caution", "high", null]},
-        "confirmation": {"type": "object"},
+        "confirmation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "counter", "required", "pending_level",
+                       "confirmed_at_s"],
+          "properties": {
+            "state": {"type": "string",
+                      "enum": ["pending", "confirmed", "not_evaluable"]},
+            "counter": {"type": "integer", "minimum": 0},
+            "required": {"type": "integer", "minimum": 1},
+            "pending_level": {"type": ["string", "null"],
+                              "enum": ["normal", "caution", "high", null]},
+            "confirmed_at_s": {"type": ["number", "null"], "minimum": 0}
+          }
+        },
         "last_known_level": {"type": ["object", "null"]},
         "degraded": {"type": ["boolean", "null"]},
         "window_end_s": {"type": ["number", "null"], "minimum": 0},
@@ -193,7 +237,17 @@
       "additionalProperties": false,
       "required": ["fired", "density_hint", "note"],
       "properties": {
-        "fired": {"type": ["object", "null"]},
+        "fired": {"type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["fired", "density", "threshold",
+                               "density_valid", "unit"],
+                  "properties": {
+                    "fired": {"type": "boolean", "const": true},
+                    "density": {"type": "number", "minimum": 0},
+                    "threshold": {"type": "number", "minimum": 0},
+                    "density_valid": {"type": "boolean", "const": true},
+                    "unit": {"type": "string", "minLength": 1}
+                  }},
         "density_hint": {"type": ["object", "null"]},
         "note": {"type": "string"}
       }
@@ -236,7 +290,9 @@
     "config_identity": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["roi_version", "calibration", "reference_config",
+      "required": ["static_identity", "static_identity_digest",
+                   "module_versions", "roi_version", "calibration",
+                   "reference_config",
                      "gating_params", "mechanism2", "level_config",
                      "d6_direction", "d7_candidate", "window_config",
                      "rules_config_version", "integration_version",
@@ -253,7 +309,10 @@
         "window_config": {"type": "object"},
         "rules_config_version": {"type": ["string", "null"]},
         "integration_version": {"type": ["string", "null"]},
-        "scope_note": {"type": "string"}
+        "scope_note": {"type": "string"},
+        "static_identity": {"type": "object"},
+        "static_identity_digest": {"type": "string", "minLength": 64},
+        "module_versions": {"type": "object"}
       }
     },
     "pending_fields": {"type": "array", "items": {"type": "string"}}

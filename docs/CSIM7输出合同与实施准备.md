@@ -24,6 +24,50 @@ ci.yml` csi-rules job 仅按授权追加三步（jsonschema 4.23.0 安装＋chec
 PENDING 清单（§未生产字段）与 Web 会签事项不变；正式 schema 冻结仍待后续
 授权。
 
+**本轮更新（2026-12-24，M7-P1 独立复审限定收尾 v3.38）**：按 handoff
+v3.38 授权完成 PR #33 复审裁定 ADJUST WITH PARTIAL ACCEPTANCE 的三组剩余
+阻塞项整改，白名单内仅改 `code/scripts/csi_explain.py`、`code/schemas/
+csi_result.schema.json`、`code/tests/test_csi_explain.py` 与本文件，CI 仅纠正
+checkpoint 步骤名 PR 误标（#32→#33）：
+- **限定 A 可信发布边界**：组装入口收紧为来源绑定方案——`seal_payload`
+  对同一次可信链路五元组（joint/loaded/out/m5/m6）生成逐键 SHA-256 封存
+  快照，`_check_seal` 不符即结构化拒绝（含非规范可序列化内容不透出原生
+  异常）；`_verify_inputs` 删 fault/M2 早退跳过（成对核验全覆盖）、新增
+  gating 顶层一致性（output_state/applicable/critical）、M5 回声"存在才
+  比对"、窗口比对改身份绑定窗口、提前出口污染核验（fault/unavailable ⇒
+  M5 不得 aggregated、M6 不得当前有效）；`_verify_mechanism3` 重写为候
+  选配置对账（显式已启用可信线 ∧ threshold 相等 ∧ density 严格 > ∧
+  fired/density_valid/单位一致 ∧ 缺 M1 实测峰值不自动通过 ∧ M6 rejected
+  结构化判定）；`ExplainContext` 改为预核验 → 静态身份比对 → 试消费临时
+  跟踪器 → seal 组装 → **原子提交**（组装失败不推进确认计数/身份不固化）。
+- **限定 B 统一静态配置身份**：`_static_identity` 十项规范化来源（会话/
+  区域/ROI/标定版本+内容 SHA-256/参考配置版本+摘要/共享窗口配置/门控参
+  数/机制 2 下限/最少有效域/M6 等级四项/D6 方向摘要/D7 开关/规则与模块
+  版本）+ `static_identity_digest` 稳定 SHA-256；输出 `config_identity` 与
+  上下文绑定同一来源；Context 后续消费静态身份不符先验拒绝
+  （static_config_changed，消费前、状态提交前）。
+- **限定 C Schema 与解释合同**：status 枚举去 no_data（限 ok/not_evaluable/
+  fault）；data_origin/run_mode/purpose 收紧 const；window_config 嵌套四键
+  必填；metrics 增加 scoring_eligible_known 且 scoring_eligible 纯布尔；
+  domain_sets 四集合 uniqueItems+元素枚举；weights 键限 D1–D7（normalized
+  加 maximum 1）；level_block.confirmation 嵌套（state 限 pending/confirmed/
+  not_evaluable）；mechanism3.fired 嵌套五键必填（fired/density_valid const
+  true）；config_identity 增列 static_identity/static_identity_digest/
+  module_versions 必填；`scoring_eligible` 恒严格布尔（raw is True 语义）。
+- **实测留痕**：M7-P1 专项验收扩至 **106 项断言全部 [PASS]**（新增 A4
+  八反例：M5/M6/adapter 快照篡改封存拒绝、伪造机制 3 候选线核验关闭、
+  M1 峰值抹除可信印记拒绝、fault 出口拼接正常聚合拒绝、rejected 窗结构
+  化不发布；B 六反例：不同主方向配置/同版本异内容 references 先验拒绝、
+  拒绝后 Context 状态不变、多窗/report_event 摘要恒等、异配置摘要相异；
+  C10b 真实 gating 替换拒绝；C4 Schema 负例 9 项）；checkpoint 90 断言与
+  csi-rules 八步骤 **933 PASS** 回归全绿不改（79 项原有断言语义保留，
+  原 90 未动）。
+- **与 Web v0.3 会签差异（仍 PENDING，未改 Web）**：① D2/D5 显式 pending
+  态 vs Web 合同表述（Web 未列 pending 态路径）；② D3/D4 正式接线生产路
+  径；③ 完整统一静态配置身份（十项 + SHA-256 摘要）待 Web 端认可其 scope
+  归属（本实现 scope_note 声明 scope 仍归 Web 服务端生成）。正式 schema 冻结
+  待后续授权；CI 已含 M7-P0.5 checkpoint（90）+ M7-P1（106）+ 933 回归。
+
 **本轮更新（2026-12-22）**：按 PR #33 独立复审裁定 ADJUST WITH PARTIAL
 ACCEPTANCE 完成限定整改——限定 A（机制 3 证据映射三层区分、A1 场景描述
 纠正、正反例补充）、限定 B（Web 合同对齐 B1–B5：数据身份四字段、资格三层、

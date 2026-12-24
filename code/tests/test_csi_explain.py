@@ -175,6 +175,23 @@ def expect_error(name, fn, frag=""):
         check(name, frag in str(e), f"实际原因：{e}")
 
 
+def expect_error_any(name, fn, frags):
+    """负例允许命中多个结构化原因之一（任一即证据成立）。"""
+    try:
+        fn()
+        check(name, False, "未抛出 ExplainError")
+    except m7.ExplainError as e:
+        check(name, any(f in str(e) for f in frags),
+              f"实际原因：{e}（期望之一：{frags}）")
+
+
+def seal_of(*, joint=None, loaded=None, out=None, m5=None, m6=None):
+    """对五元组（按当前内容）生成封存快照；调用侧显式决定用原始 seal
+    （命中 seal_mismatch）还是对污染后载荷重算（命中结构化核验）。"""
+    return m7.seal_payload(joint=joint, loaded=loaded, out=out,
+                           m5_result=m5, m6_result=m6)
+
+
 def main():
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)
@@ -375,6 +392,46 @@ def main():
               and ci["window_config"] == r_b["window_config"]
               and ci["rules_config_version"] == r_b["rules_config_version"]
               and "scope" in ci["scope_note"])
+        check("e01 B: 统一静态配置身份（限定 B）——static_identity 十项齐"
+              "全（会话/区域/ROI/标定版本+摘要/参考版本+摘要/窗口配置/门"
+              "控/机制 2/最少有效域/等级配置/D6 方向摘要/D7 开关/规则与"
+              "模块版本），digest = static_identity 规范 SHA-256，"
+              "module_versions 四项完整",
+              ci["static_identity"]["session_id"] == "sess_b"
+              and ci["static_identity"]["zone"] == "A"
+              and ci["static_identity"]["roi_version"] == ci["roi_version"]
+              and ci["static_identity"]["calibration"]
+              == {k: ci["calibration"][k] for k in ("version", "sha256")}
+              and ci["calibration"]["raw_version"] is not None
+              and ci["static_identity"]["reference_config"]
+              == ci["reference_config"]
+              and ci["static_identity"]["gating_params"]
+              == ci["gating_params"]["declared"]
+              and ci["static_identity"]["level_config"]
+              == {"config_version": "lv-cand-0.1", "caution_min": 40.0,
+                  "high_min": 70.0, "confirm_windows": 3}
+              and ci["static_identity"]["d6_direction_digest"]
+              == ci["d6_direction"]["direction_config_digest"]
+              and ci["static_identity"]["allow_d7_candidate"] is False
+              and ci["static_identity"]["rules_config_version"] \
+              == ci["rules_config_version"]
+              and sorted(ci["static_identity"]["module_versions"]) \
+              == ["aggregation", "explain", "integration", "level"]
+              and ci["static_identity_digest"]
+              == m7.static_identity_digest(ci["static_identity"])
+              and len(ci["static_identity_digest"]) == 64)
+        check("e01 B: scoring_eligible 恒严格布尔 + known 语义（限定 "
+              "C2：raw 真值与布尔化分列，known 标注 raw 是否严格布尔）",
+              m1["scoring_eligible"] is True
+              and isinstance(m1["scoring_eligible"], bool)
+              and m1["scoring_eligible_known"] is True
+              and all(isinstance(metric(r_b, d)["scoring_eligible"], bool)
+                      and isinstance(
+                          metric(r_b, d)["scoring_eligible_known"], bool)
+                      for d in DIMS),
+              str({d: (metric(r_b, d)["scoring_eligible"],
+                     metric(r_b, d)["scoring_eligible_known"])
+                   for d in DIMS}))
         check("e01 B: 质量面板（usable=true、覆盖 1.0、标定有效、det_"
               "coverage N/A 语义、比值语义）",
               r_b["quality"]["usable"] is True
@@ -689,9 +746,13 @@ def main():
                 joint=chain["joint"], loaded=chain["loaded"],
                 integration_out=tampered, m5_result=chain["agg"],
                 m6_result=chain["lv"], revision=1, generated_at=GEN,
-                gating_params=GP_M3, window_index=1)
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=tampered, m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
         expect_error("C9b: 顶层 V_score 剥离 D1（结构矛盾拼接）→ 一致性"
-                     "核验拒绝", _c9b)
+                     "核验拒绝", _c9b, "critical_missing_in_vscore")
         tampered2 = copy.deepcopy(chain["out"])
         tampered2["gating"] = None   # 剥离 gating、保留两键快照（拼接结构）
 
@@ -700,9 +761,32 @@ def main():
                 joint=chain["joint"], loaded=chain["loaded"],
                 integration_out=tampered2, m5_result=chain["agg"],
                 m6_result=chain["lv"], revision=1, generated_at=GEN,
-                gating_params=GP_M3, window_index=1)
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=tampered2, m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
         expect_error("C10: gating/快照被剥离（拼接结构）→ 快照绑定核验"
                      "拒绝", _c10, "snapshot_without_gating")
+        tampered2b = copy.deepcopy(chain["out"])
+        tampered2b["gating"] = copy.deepcopy(
+            (run_chain(td / "a1", "A", 1, tw.make_references(),
+                       cfg_bn_entry, d6=False)["out"]).get("gating"))
+        # 真实 gating 替换（A1 链路 unavailable 出口 gating 拼入 B 正常
+        # 输出）：封存对替换后载荷重算仍须被顶层一致性核验拒绝
+        def _c10b():
+            m7.assemble_explanation(
+                joint=chain["joint"], loaded=chain["loaded"],
+                integration_out=tampered2b, m5_result=chain["agg"],
+                m6_result=chain["lv"], revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=tampered2b, m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("C10b/限定 A4-8: 真实 gating 跨出口替换（A1 unavailable"
+                     " gating 拼入 B 输出，seal 同步重算）→ gating 顶层"
+                     "一致性核验拒绝", _c10b, "gating_state_mismatch")
         tampered3 = copy.deepcopy(chain["agg"])
         tampered3["existing_evidence"]["mechanism3"]["density"] = 9.9
 
@@ -711,7 +795,11 @@ def main():
                 joint=chain["joint"], loaded=chain["loaded"],
                 integration_out=chain["out"], m5_result=tampered3,
                 m6_result=chain["lv"], revision=1, generated_at=GEN,
-                gating_params=GP_M3, window_index=1)
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=tampered3,
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
         expect_error("C9: M5 既有机制 3 证据被篡改（拼接污染）→ 跨层"
                      "证据核验拒绝", _c9, "m5_evidence_pollution")
         tampered4 = copy.deepcopy(chain["out"])
@@ -722,9 +810,15 @@ def main():
                 joint=chain["joint"], loaded=chain["loaded"],
                 integration_out=tampered4, m5_result=chain["agg"],
                 m6_result=chain["lv"], revision=1, generated_at=GEN,
-                gating_params=GP_M3, window_index=1)
-        expect_error("非有限值：NaN 分值注入 → 出口守卫拒绝（不转发污染"
-                     "内容）", _nan)
+                gating_params=GP_M3, window_index=1,
+                # 原始可信 seal（污染前生成）：NaN 载荷与封存不符且
+                # 非规范可序列化，须结构化拒绝而非透出原生异常
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("非有限值：NaN 分值注入 → 封存比对/出口守卫拒绝"
+                     "（不转发污染内容）", _nan, "seal_mismatch")
         tampered5 = copy.deepcopy(chain["agg"])
         tampered5["identity_echo"] = {"zone_id": "FORGED",
                                       "window_index": 1}
@@ -734,9 +828,152 @@ def main():
                 joint=chain["joint"], loaded=chain["loaded"],
                 integration_out=chain["out"], m5_result=tampered5,
                 m6_result=chain["lv"], revision=1, generated_at=GEN,
-                gating_params=GP_M3, window_index=1)
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=tampered5,
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
         expect_error("错配身份：M5 身份回声被替换 → 成对核验拒绝",
                      _ident, "m5_identity_mismatch")
+
+        # ============================================================
+        # 限定 A4. 最小实际反例集（独立组装入口：seal 来源绑定 + 结构化核验）
+        # ============================================================
+        # 正控：同一链路五元组按当前内容重算 seal 合法组装（证明后续反例
+        # 的拒绝来自被污染载荷，而非链路或入口本身不可用）
+        r_ctrl = m7.assemble_explanation(
+            joint=chain["joint"], loaded=chain["loaded"],
+            integration_out=chain["out"], m5_result=chain["agg"],
+            m6_result=chain["lv"], revision=1, generated_at=GEN,
+            gating_params=GP_M3, window_index=1,
+            seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                         out=chain["out"], m5=chain["agg"], m6=chain["lv"]),
+            level_config=ck.LV_CFG)
+        check("A4-正控: 同一链路按当前内容重算 seal 合法组装（status=ok、"
+              "机制 3 经核验即时提示保持 recommended=true）",
+              r_ctrl["status"] == "ok"
+              and r_ctrl["human_review"]["recommended"] is True)
+        # A4-1 改 M5 base/adjusted：原始可信 seal（污染前生成）未同步 →
+        # 封存指纹绑定拒绝（任一中间结果被替换不得组装）
+        agg_t1 = copy.deepcopy(chain["agg"])
+        agg_t1["csi_base_candidate"] = 99.9
+        agg_t1["csi_adjusted_candidate"] = 99.9
+
+        def _a41():
+            m7.assemble_explanation(
+                joint=chain["joint"], loaded=chain["loaded"],
+                integration_out=chain["out"], m5_result=agg_t1,
+                m6_result=chain["lv"], revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("A4-1: M5 聚合结果被替换（base/adjusted 篡改，原始"
+                     " seal 未同步）→ seal_mismatch 拒绝", _a41,
+                     "seal_mismatch")
+        # A4-2 改 M6 等级/确认：原始可信 seal → 封存拒绝
+        lv_t2 = copy.deepcopy(chain["lv"])
+        lv_t2["level_candidate"] = "high"
+        lv_t2["confirmation"]["counter"] = 3
+        lv_t2["confirmation"]["state"] = "confirmed"
+
+        def _a42():
+            m7.assemble_explanation(
+                joint=chain["joint"], loaded=chain["loaded"],
+                integration_out=chain["out"], m5_result=chain["agg"],
+                m6_result=lv_t2, revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("A4-2: M6 等级/确认结果被替换（伪造 high + 已确认，"
+                     "原始 seal 未同步）→ seal_mismatch 拒绝", _a42,
+                     "seal_mismatch")
+        # A4-3 伪造机制 3 触发证据：替换候选线阈值且 M5 既有证据同步伪造、
+        # 对污染后载荷重算 seal（跨层一致性通过）→ 组装不拒绝但提示关闭，
+        # 阈值与可信候选线对账核验如实未通过（限定 A2）
+        out_t3 = copy.deepcopy(chain["out"])
+        m3o = out_t3["gating"]["trigger_evidence"]["mechanism3"]
+        m3o["threshold"] = round(ck.PEAK_6, 6)   # 伪造为峰值，≠ 可信线 HDT
+        agg_t3 = copy.deepcopy(chain["agg"])
+        agg_t3["existing_evidence"]["mechanism3"] = copy.deepcopy(m3o)
+        r_a43 = m7.assemble_explanation(
+            joint=chain["joint"], loaded=chain["loaded"],
+            integration_out=out_t3, m5_result=agg_t3,
+            m6_result=chain["lv"], revision=1, generated_at=GEN,
+            gating_params=GP_M3, window_index=1,
+            seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                         out=out_t3, m5=agg_t3, m6=chain["lv"]),
+            level_config=ck.LV_CFG)
+        check("A4-3: 伪造机制 3 候选线（M4 触发证据与 M5 既有证据同步伪造、"
+              "seal 重算）→ 载荷可组装但 human_review 保守关闭，"
+              "threshold_matches_trusted_line 核验如实未通过",
+              r_a43["human_review"]["evidence_checked"] is True
+              and r_a43["human_review"]["recommended"] is False
+              and "threshold_matches_trusted_line"
+              in r_a43["human_review"]["note"],
+              str(r_a43["human_review"]["note"]))
+        # A4-4 改 adapter D1 快照（原始可信 seal）→ 封存拒绝
+        out_t4 = copy.deepcopy(chain["out"])
+        out_t4["indicator_states_snapshot"]["D1"]["value"] = 9.9
+
+        def _a44():
+            m7.assemble_explanation(
+                joint=chain["joint"], loaded=chain["loaded"],
+                integration_out=out_t4, m5_result=chain["agg"],
+                m6_result=chain["lv"], revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain["joint"], loaded=chain["loaded"],
+                             out=chain["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("A4-4: adapter D1 指标快照被替换（原始 seal 未同步）→ "
+                     "seal_mismatch 拒绝", _a44, "seal_mismatch")
+        # A4-5 M1 实测峰值被抹除（joint 窗口密度 peak 置 None）：即使对
+        # 污染后载荷重算 seal 绕过 M7 封存，wi 可信印记（构造后结果被
+        # 替换即拒绝）仍结构化拦截——比 human_review 关闭更强的拒绝
+        joint_t5 = copy.deepcopy(chain["joint"])
+        joint_t5["windows"][1]["window_density"]["A"]["peak_per_m2"] = None
+
+        def _a45():
+            m7.assemble_explanation(
+                joint=joint_t5, loaded=chain["loaded"],
+                integration_out=chain["out"], m5_result=chain["agg"],
+                m6_result=chain["lv"], revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=joint_t5, loaded=chain["loaded"],
+                             out=chain["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error("A4-5: M1 实测峰值被抹除（joint 内容篡改、seal 重算"
+                     "绕过 M7 封存）→ wi 可信印记结构化拒绝（构造后结果"
+                     "被替换不得消费，缺实测峰值证据链不可能成为可信提示）",
+                     _a45, "trusted_digest_mismatch")
+        # A4-7 M2 fault 提前出口（C7 链路）拼接 B 正常聚合/确认结果
+        chain_c7 = run_chain(td / "c7", "A", 1, refs_b, cfg_bad, d6=False)
+        check("A4-7 前提: C7 链路 raw_gate_state=fault、M2 提前出口无 "
+              "gating/快照（adapter 未执行）",
+              chain_c7["out"].get("raw_gate_state") == "fault"
+              and chain_c7["out"].get("gating") is None)
+
+        def _a47():
+            m7.assemble_explanation(
+                joint=chain_c7["joint"], loaded=chain_c7["loaded"],
+                integration_out=chain_c7["out"], m5_result=chain["agg"],
+                m6_result=chain["lv"], revision=1, generated_at=GEN,
+                gating_params=GP_M3, window_index=1,
+                seal=seal_of(joint=chain_c7["joint"],
+                             loaded=chain_c7["loaded"],
+                             out=chain_c7["out"], m5=chain["agg"],
+                             m6=chain["lv"]),
+                level_config=ck.LV_CFG)
+        expect_error_any("A4-7: fault 提前出口拼接 B 正常聚合/确认结果（"
+                         "seal 重算）→ 提前出口污染结构化拒绝",
+                         _a47, ("early_exit_aggregated_pollution",
+                                "early_exit_current_pollution",
+                                "m5_identity_mismatch"))
 
         # ============================================================
         # D. 多触发最大下限 + D3 缺成分 + 不可聚合不声称约束
@@ -962,6 +1199,32 @@ def main():
               and r_old["level_block"]["tracker_state_unchanged"] is True
               and r_old["aggregation"]["csi_base_candidate"] is None
               and r_old["level_block"]["level_candidate"] is None)
+        # 限定 B-4: 同一静态配置跨窗身份摘要恒定（多窗消费后不变）
+        digest_w = ctx_w.static_identity_digest
+        check("B-4: 同一静态配置多窗 static_identity_digest 恒等（四窗与"
+              "打断后新窗载荷摘要全部一致，排除每窗动态结果/计数/序号）",
+              digest_w is not None
+              and all(r["config_identity"]["static_identity_digest"]
+                      == digest_w for r in rw)
+              and r_w4["config_identity"]["static_identity_digest"]
+              == digest_w)
+        # 限定 A4-6: 高密度旧窗 M6 rejected 结构化判定——重放窗 fired 证据
+        # 经核验仍不得发布提示（m6_not_rejected_structured 如实未过）、
+        # 确认计数不被推进
+        check("A4-6: 旧窗重放 M6 rejected 结构化状态判定——机制 3 fired 证据"
+              "存在但 rejected 窗不发布提示（note 如实标注 "
+              "m6_not_rejected_structured）、确认计数不被推进",
+              r_old["human_review"]["evidence_checked"] is True
+              and r_old["human_review"]["recommended"] is False
+              and "m6_not_rejected_structured" in r_old["human_review"]["note"]
+              and r_old["level_block"]["confirmation"]["counter"] == 1,
+              str(r_old["human_review"]["note"]))
+        # 限定 B-5: report_event 中断恢复后身份摘要不变（事件不改变静态
+        # 配置身份；跟踪器事件入口不绕过身份纪律）
+        ctx_w.tracker.report_event("missing", 6.5, note="synthetic_gap2")
+        check("B-5: report_event 中断注入后 static_identity_digest 不变"
+              "（动态事件不进入静态身份）",
+              ctx_w.static_identity_digest == digest_w)
 
         # ============================================================
         # 同版本不同静态配置：独立上下文隔离，禁止跨配置继承确认计数
@@ -975,13 +1238,19 @@ def main():
         ry1 = consume(ctx_y, td / "b", joint_b, 1, refs_b, tw.CFG_A,
                       domain_context="d6")
         check("同版本不同静态配置（不同密度候选线）：各自独立上下文均从 "
-              "counter=1 开始，确认计数不互相继承",
+              "counter=1 开始，确认计数不互相继承；static_identity_digest "
+              "不同（限定 B-6：不同静态配置 → 不同统一身份摘要）",
               rx1["level_block"]["confirmation"]["counter"] == 1
               and ry1["level_block"]["confirmation"]["counter"] == 1
               and rx1["config_identity"]["gating_params"]["declared"]
               ["high_density_threshold"] == peak_raw + 0.02
               and ry1["config_identity"]["gating_params"]["declared"]
-              ["high_density_threshold"] == peak_raw + 0.03)
+              ["high_density_threshold"] == peak_raw + 0.03
+              and ctx_x.static_identity_digest is not None
+              and ctx_y.static_identity_digest is not None
+              and ctx_x.static_identity_digest != ctx_y.static_identity_digest
+              and rx1["config_identity"]["static_identity_digest"]
+              == ctx_x.static_identity_digest)
         lvl_cfg2 = dict(ck.LV_CFG, config_version="lv-cand-0.2")
         ctx_z = m7.ExplainContext(lvl_cfg2, gating_params=GP_M3)
         rz1 = consume(ctx_z, td / "b", joint_b, 1, refs_b, tw.CFG_A,
@@ -991,6 +1260,47 @@ def main():
               rz1["level_block"]["confirmation"]["counter"] == 1
               and rz1["config_identity"]["level_config"]["config_version"]
               == "lv-cand-0.2")
+
+        # ============================================================
+        # 限定 B-1/2/3. 统一静态配置身份：同 Context 静态配置变更先验拒绝
+        # ============================================================
+        digest_b = ctx_b.static_identity_digest
+        # B-1 同 Context 消费不同主方向配置 joint（同会话、同版本、主方向
+        # 向量 [1,0]→[0,1]）→ static_config_changed 消费前拒绝
+        cfg_alt_dir = dict(tw.CFG_A, main_directions={"vector": [0, 1],
+                                                      "version": "md-v1"})
+        loaded_alt, joint_alt = ck.build_scene(
+            td / "b_alt", dets_b, trks_b, "sess_b", cfg_alt_dir,
+            corridor=True)
+
+        def _b1():
+            consume(ctx_b, td / "b_alt", joint_alt, 1, refs_b, cfg_alt_dir,
+                    domain_context="d6")
+        expect_error("B-1: 同 Context 消费不同主方向配置 joint（同会话/同"
+                     "版本、主方向向量替换）→ static_config_changed 消费"
+                     "前拒绝", _b1, "static_config_changed")
+        # B-2 同 Context 换 references（同 config_version 不同内容）→ 拒绝
+        refs_alt = tw.make_references()
+        refs_alt["bounds"]["D1"]["high"] = round(1.5 * ck.PEAK_6, 6)
+
+        def _b2():
+            consume(ctx_b, td / "b", joint_b, 1, refs_alt, tw.CFG_A,
+                    domain_context="d6")
+        expect_error("B-2: 同 Context 换 references（同版本不同内容）→ "
+                     "static_config_changed 消费前拒绝", _b2,
+                     "static_config_changed")
+        check("B-1/B-2 后续: 两次拒绝后 Context 身份摘要与确认计数未被污染"
+              "（静态身份固化先于任何有状态消费）",
+              ctx_b.static_identity_digest == digest_b)
+        # B-3 配置拒绝后原 Context 状态不变，合法修订窗正常消费
+        r_b3 = consume(ctx_b, td / "b", joint_b, 1, refs_b, tw.CFG_A,
+                      revision=2, domain_context="d6")
+        check("B-3: 配置拒绝后原 Context 状态不变（身份摘要恒定），合法"
+              "修订窗正常消费（idempotent_replay、counter=1 不重复计数）",
+              r_b3["evaluation_state"] == "idempotent_replay"
+              and r_b3["level_block"]["confirmation"]["counter"] == 1
+              and r_b3["config_identity"]["static_identity_digest"]
+              == digest_b)
 
         # ============================================================
         # e03. Schema 负例（非法载荷拒绝）与候选扩展边界
@@ -1021,7 +1331,30 @@ def main():
                  lambda p: p["window_id"].update(
                      {"last_valid_frame": "19"})),
                 ("data_origin 非法枚举",
-                 lambda p: p.update({"data_origin": "real"}))):
+                 lambda p: p.update({"data_origin": "real"})),
+                ("限定 C4 status=no_data 已移出枚举",
+                 lambda p: p.update({"status": "no_data"})),
+                ("限定 C4 window_config 缺键",
+                 lambda p: p["window_config"].pop("coverage_min")),
+                ("限定 C4 domain_sets 集合重复元素",
+                 lambda p: p["domain_sets"]["V"].append(
+                     p["domain_sets"]["V"][0])),
+                ("限定 C4 confirmation.state 非法枚举",
+                 lambda p: p["level_block"]["confirmation"].update(
+                     {"state": "rejected"})),
+                ("限定 C4 scoring_eligible=null 冒充合法布尔",
+                 lambda p: p["metrics"][0].update(
+                     {"scoring_eligible": None})),
+                ("限定 C4 mechanism3.fired 缺键",
+                 lambda p: p["mechanism3"]["fired"].pop("density")),
+                ("限定 C4 weights 键 D8 越界",
+                 lambda p: p["aggregation"]["weights"].update(
+                     {"D8": 1})),
+                ("限定 C4 session_id 空串非法身份",
+                 lambda p: p.update({"session_id": ""})),
+                ("限定 C4 normalized_weights 大于 1",
+                 lambda p: p["aggregation"]["normalized_weights"].update(
+                     {"D1": 1.5}))):
             bad = copy.deepcopy(payload)
             mut(bad)
             invalidate(tag, bad)

@@ -74,7 +74,7 @@ jobs:
         run: python code/tests/test_csi_level.py
       - name: 安装 jsonschema（M7 专项测试专用依赖，固定版本）
         run: pip install "jsonschema==4.23.0"
-      - name: CSI M7-P0/P0.5 同源证据检查点回归（PR #32，90 断言：A1/A2/B 正例、C1–C10 负向、D/E/F 两键留痕专项）
+      - name: CSI M7-P0/P0.5 同源证据检查点回归（PR #33，90 断言：A1/A2/B 正例、C1–C10 负向、D/E/F 两键留痕专项）
         run: python code/tests/test_csi_explain_checkpoint.py
       - name: CSI M7-P1 可解释候选结果输出验收（PR #33 授权：e01–e04 全维手算/三层原因链/实际 JSON Schema 正反校验/机制 2/3 证据定位 + 12 项重点边界覆盖）
         run: python code/tests/test_csi_explain.py

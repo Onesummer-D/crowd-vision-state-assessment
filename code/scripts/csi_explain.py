@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
-"""CSI M7 可解释候选结果输出模块（handoff v3.36 授权 M7-P1 正式实施）。
+"""CSI M7 可解释候选结果输出模块（handoff v3.36 授权 M7-P1 正式实施；
+handoff v3.38 独立复审限定收尾：可信发布边界 / 统一静态配置身份 /
+候选 Schema 合同）。
 
-职责（PR #33 M7-P1 授权书 §三–§七，2026-12-24）：
+职责（PR #33 M7-P1 授权书 §三–§七，2026-12-24；v3.38 限定 A/B/C，
+2026-12-24）：
 
 - **只读组装** M1–M6 同一次真实窗口链路的既有产物，输出单窗口候选解释
   JSON（schema `csi-result-candidate/0.2`）；**禁止新增评分算法、重新计算
@@ -9,11 +12,28 @@
   integrate_window → aggregate_candidate → LevelTracker.consume 的
   实际返回，M7 仅做一致性核验、保守派生（如局部展示资格）与结构化表达；
 - **可信薄编排入口** `ExplainContext.consume`：trusted_consume 实际构造
-  joint/loaded → integrate_window →（静态配置身份绑定核验）→
-  aggregate_candidate（可信显式配置）→ LevelTracker.consume（每窗口
-  仅一次状态消费）→ assemble_explanation；不凭裸 identity_echo 相同认定
-  任意外部字典可信——joint/loaded 须带可信印记且摘要核验通过
-  （integrate_window 前置核验 + 本模块 assemble 前复核）；
+  joint/loaded → integrate_window →（预核验）→（静态配置身份绑定核验）→
+  aggregate_candidate（可信显式配置）→ **受控临时跟踪器试消费 + M7
+  组装 → 原子提交**（组装失败丢弃试消费，正式跟踪器确认状态不被推进；
+  每窗口仅一次正式状态消费）→ 同一次可信上下文封存快照（seal：
+  五元组 SHA-256 指纹绑定，替换/拼接任一中间结果即 seal_mismatch）；
+  不凭裸 identity_echo 相同认定任意外部字典可信——joint/loaded 须带
+  可信印记且摘要核验通过（integrate_window 前置核验 + 本模块
+  assemble 前复核 + seal 指纹绑定）；fault/gating=None 等提前出口同样
+  执行 M5/M6 成对语义核验（fault/unavailable ⇒ M5 必须未聚合、M6 必须
+  非当前有效，禁止提前出口拼接正常聚合结果）；revision 严格 int 正整数
+  （拒绝 float 1.0/bool/字符串）；组装失败不固化 Context 身份、不推进
+  确认计数与可信水位，随后合法窗口可正常消费；
+- **统一静态配置身份（限定 B）**：上下文绑定与输出 config_identity
+  使用同一个 `_static_identity` 规范化来源（会话/区域/ROI 与标定实际
+  内容身份/参考配置版本与内容摘要/实际共享窗口配置/M4 有效门控参数及
+  候选标签/M5 静态下限与预期最少有效域门槛/M6 实际等级参数/D6 实际
+  方向内容与准入 digest/D7 候选开关/相关模块与规则版本），生成稳定
+  SHA-256 内容摘要（static_identity_digest）；排除动态触发结果、每窗
+  状态、d6_note 动态描述、确认计数、生成时间及窗口序号；早期 fault 或
+  合法中断出口同一真实静态配置身份不变（身份字段全部取自
+  joint.meta 与早退出口亦存在的输出键/调用侧静态配置）；同 Context
+  配置变更先验拒绝且不污染已绑定身份；
 - **静态配置与跟踪器隔离**：ExplainContext 绑定完整静态配置身份
   （ROI/标定/参考配置版本与内容摘要/实际门控参数/机制 2 静态下限/
   M6 等级配置/D6 方向与准入/D7 候选开关/窗口配置与规则版本，
@@ -25,11 +45,16 @@
   （revision 正整数、generated_at 有限 Unix 时间），再进入有状态消费；
   同窗修订不自动计为新的确认窗口（同窗同内容经 M6 幂等重放，不重复
   计数；同窗不同内容 M6 保守打断）；
-- **机制 3 三层分列**：M4 实际 mechanism3.fired（触发证据）、M4 实际
-  density_hint（未产生保持 null）、M7 经核验的 human_review 表达；
-  M7 不重新生成密度触发证据，只核验既有真实证据（usable 严格 true、
-  覆盖达标、标定有效、D1∈V 且观测可靠非 degraded、密度与候选线及多层
-  产物一致、身份/配置/证据一致、无结构矛盾或拒绝型污染证据）；
+- **机制 3 三层分列（限定 A2 补强）**：M4 实际 mechanism3.fired（触发
+  证据）、M4 实际 density_hint（未产生保持 null）、M7 经核验的
+  human_review 表达；M7 不重新生成密度触发证据，只核验既有真实证据——
+  显式已启用可信候选线（gating_params.high_density_threshold 有限且
+  candidate_test_labeled）与实际触发证据 threshold 对账相等、实际
+  density 严格大于候选线、fired/density_valid 严格 True 且单位一致、
+  D1∈V 且观测可靠非 degraded、实际 M1 窗口峰值与 adapter D1 一致（缺少
+  实际 M1 峰值不得自动视为核验通过）、usable 严格 true、覆盖有限且达到
+  真实共享门槛、标定有效、同源身份与跨层证据一致、M6 非 rejected
+  （结构化状态判定，不依靠 rejection_reasons 字符串匹配）；
   A1/A2（critical_domain_not_valid）与 B 型（computable/partial 仅
   fired）允许即时表达；B2（insufficient_valid_domains 仅 fired）保守
   暂不发布；empty_valid_set / unmatched_computable_conditions 无实测
@@ -72,6 +97,7 @@ n_excluded_pairs / det_coverage（N/A 语义）生产值、scope 生成
     python code/tests/test_csi_explain.py
 """
 import copy
+import hashlib
 import json
 import math
 import sys
@@ -149,9 +175,28 @@ def _strict_finite(name, v, lo=None, hi=None):
 
 
 def _canonical(obj):
-    """规范序列化（sort_keys + allow_nan=False，用于身份比对）。"""
+    """规范序列化（sort_keys + allow_nan=False，用于身份/指纹比对）。"""
     return json.dumps(obj, sort_keys=True, ensure_ascii=False,
                       separators=(",", ":"), allow_nan=False)
+
+
+def _freeze(obj):
+    """递归冻结为纯 JSON 值（封存指纹用）：namedtuple/类实例等以
+    带值的 repr 兜底（其 repr 含实际内容，值篡改即指纹变化）。"""
+    if isinstance(obj, dict):
+        return {str(k): _freeze(v)
+                for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))}
+    if isinstance(obj, (list, tuple)):
+        return [_freeze(v) for v in obj]
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    return {"__type__": type(obj).__name__, "__repr__": repr(obj)}
+
+
+def _sha256_canonical(obj):
+    """规范化内容的稳定 SHA-256 摘要（静态配置身份 / 封存指纹）。"""
+    return hashlib.sha256(
+        _canonical(_freeze(obj)).encode("utf-8")).hexdigest()
 
 
 def _is_finite_num(v):
@@ -160,28 +205,107 @@ def _is_finite_num(v):
 
 
 # =========================================================================
-# 静态配置身份（§B4：完整静态配置摘要，排除每窗动态触发结果/确认计数/
-# 生成时间/窗口序号）
+# 统一静态配置身份（限定 B：上下文绑定与输出 config_identity 同一规范化
+# 来源 + SHA-256 内容摘要；排除每窗动态触发结果/确认计数/生成时间/窗口
+# 序号/d6_note 动态描述）
 # =========================================================================
-def _static_identity_core(*, joint, out, gating_params, mech2_floors,
-                          level_config, allow_d7):
-    """上下文绑定的静态配置身份核心（同版本不同静态配置必须可隔离）。"""
+def _static_identity(*, joint, zone, out, gating_params, mech2_floors,
+                     expected_min_valid_domains, level_config, allow_d7):
+    """规范化静态配置身份（v3.38 限定 B 十项覆盖）。
+
+    全部字段取自 joint.meta（trusted_consume 恒定产出）与集成输出中
+    早退出口同样存在的键（reference_config/window_config）及调用侧
+    静态显式配置——早期 fault / 合法中断出口同一真实静态配置身份不变。
+    """
     meta = joint.get("meta") or {}
     ref = out.get("reference_config") or {}
+    cal = meta.get("calibration") or {}
     cfg = m6.validate_level_config(level_config)
-    return {"roi_version": meta.get("roi_version"),
-            "calibration_version": (meta.get("calibration") or {}).get(
-                "version"),
-            "reference_config_version": ref.get("config_version"),
-            "reference_config_digest": ref.get("digest"),
-            "gating_params": copy.deepcopy(gating_params),
-            "mech2_floors": copy.deepcopy(mech2_floors),
-            "level_config": {k: cfg[k] for k in
-                             ("config_version", "caution_min", "high_min",
-                              "confirm_windows")},
-            "allow_d7_candidate": allow_d7 is True,
-            "window_config": copy.deepcopy(out.get("window_config")),
-            "rules_config_version": out.get("rules_config_version")}
+    return {
+        # 1) 会话与区域
+        "session_id": meta.get("session_id"),
+        "zone": zone,
+        # 2) ROI 与标定实际内容身份（roi_version 为 ROI 文件内容指纹；
+        #    标定以 version + 实际内容 sha256 双重身份）
+        "roi_version": meta.get("roi_version"),
+        "calibration": {"version": cal.get("version"),
+                        "sha256": cal.get("sha256")},
+        # 3) 参考配置版本及内容摘要
+        "reference_config": {"config_version": ref.get("config_version"),
+                             "digest": ref.get("digest")},
+        # 4) 实际共享窗口配置（规范化后实际生效值）
+        "window_config": copy.deepcopy(out.get("window_config")),
+        # 5) M4 有效门控参数及候选标签
+        "gating_params": copy.deepcopy(gating_params),
+        # 6) M5 静态下限配置与预期最少有效域门槛
+        "mech2_floors": copy.deepcopy(mech2_floors),
+        "expected_min_valid_domains": expected_min_valid_domains,
+        # 7) M6 实际等级参数
+        "level_config": {k: cfg[k] for k in
+                         ("config_version", "caution_min", "high_min",
+                          "confirm_windows")},
+        # 8) D6 实际方向内容与准入上下文（joint 派生 digest）
+        "d6_direction_digest": wi.direction_config_digest(joint, zone),
+        # 9) D7 候选开关
+        "allow_d7_candidate": allow_d7 is True,
+        # 10) 相关模块、规则版本
+        "rules_config_version": cr.RULES_CONFIG_VERSION,
+        "module_versions": {"explain": EXPLAIN_MODULE_VERSION,
+                              "integration": wi.INTEGRATION_VERSION,
+                              "aggregation": m5.AGGREGATE_VERSION,
+                              "level": m6.LEVEL_RULE_MODULE_VERSION},
+    }
+
+
+def static_identity_digest(identity):
+    """静态配置身份的稳定 SHA-256 内容摘要（同一真实配置多窗恒定）。"""
+    return _sha256_canonical(identity)
+
+
+# =========================================================================
+# 同一次可信上下文封存快照（seal，限定 A1：来源绑定方案）
+# =========================================================================
+_SEAL_KEYS = ("joint", "loaded", "out", "m5_result", "m6_result")
+
+
+def seal_payload(*, joint, loaded, out, m5_result, m6_result):
+    """对同一次真实链路的五元组生成封存指纹（调用侧不得选择性提交：
+    组装入口对每一键重新计算 SHA-256 并与 seal 严格比对）。
+
+    本函数为模块内部可信入口（ExplainContext 使用）；测试/诊断在同进程
+    内可经此生成 seal 后故意污染输入，验证组装入口的指纹绑定拒绝。
+    防的是普通错误调用、跨窗拼接与外部字典污染（同进程恶意伪造不属
+    本授权范围）。
+    """
+    parts = {"joint": joint, "loaded": loaded, "out": out,
+             "m5_result": m5_result, "m6_result": m6_result}
+    return {k: _sha256_canonical(v) for k, v in parts.items()}
+
+
+def _check_seal(*, seal, joint, loaded, out, m5_result, m6_result):
+    """五元组逐键指纹与 seal 比对（任一不符即结构化拒绝）。"""
+    if not isinstance(seal, dict):
+        raise ExplainError("seal_missing: 组装入口须携带同一次可信上下文"
+                           "封存快照（seal），禁止无封存的任意外部字典"
+                           "组装（来源绑定方案，限定 A1）")
+    parts = {"joint": joint, "loaded": loaded, "out": out,
+             "m5_result": m5_result, "m6_result": m6_result}
+    mismatched = []
+    for k in _SEAL_KEYS:
+        try:
+            cur = _sha256_canonical(parts[k])
+        except (TypeError, ValueError):
+            # 非规范可序列化内容（NaN/Inf/不可冻结对象）不可能与可信
+            # 封存快照一致：结构化拒绝，不透出原生序列化异常
+            cur = None
+        if cur is None or seal.get(k) != cur:
+            mismatched.append(k)
+    mismatched = sorted(mismatched)
+    if mismatched:
+        raise ExplainError(
+            "seal_mismatch: 组装输入与同一次可信上下文封存快照不符（"
+            + ",".join(mismatched) + "）——外部字典替换/跨窗拼接/污染"
+            "载荷不得成为可发布结果（限定 A1）")
 
 
 # =========================================================================
@@ -261,10 +385,10 @@ def _verify_inputs(*, joint, loaded, out, m5_result, m6_result):
                  "窗口不符（旧窗/错配窗口不得组装）")
         if echo.get("window_index") != idx:
             _bad("echo_window_mismatch: 身份回声窗口索引与输出窗口不一致")
-    if out.get("raw_gate_state") == "fault":
-        return reasons    # fault 出口无 adapter 产物，以下快照核验不适用
 
     # ---- 两键快照与真实窗口产物及可信显式配置严格绑定 -------------------
+    # fault / gating=None 等提前出口不得绕过 M5/M6 成对核验（限定 A1）：
+    # adapter 未执行的出口跳过快照核验段，但继续执行下方成对语义核验。
     gating = out.get("gating")
     snap = out.get("indicator_states_snapshot")
     ameta = out.get("adapter_meta")
@@ -272,14 +396,28 @@ def _verify_inputs(*, joint, loaded, out, m5_result, m6_result):
         if snap is not None or ameta is not None:
             _bad("snapshot_without_gating: adapter 未执行的出口（M2 提前"
                  "返回）不得携带指标快照（禁止伪造空指标快照）")
-        return reasons
-    if not isinstance(snap, dict) or not all(
-            d in snap for d in cr.SCORING_DOMAINS):
+    else:
+        # gating 与顶层集成结果同源一致（真实 gating 替换反例防线）：
+        # 外部字典替换 gating（不同窗口/不同分支）必然与 out 顶层矛盾
+        if gating.get("output_state") != out.get("output_state"):
+            _bad("gating_state_mismatch: gating.output_state 与集成输出"
+                 "顶层门控态不一致（真实 gating 替换/拼接载荷）")
+        if copy.deepcopy(gating.get("applicable")) != copy.deepcopy(
+                out.get("applicable")):
+            _bad("gating_applicable_mismatch: gating.applicable 与集成"
+                 "输出适用集不一致（拼接载荷）")
+        if copy.deepcopy(gating.get("critical")) != copy.deepcopy(
+                out.get("critical")):
+            _bad("gating_critical_mismatch: gating.critical 与集成输出"
+                 "关键集不一致（拼接载荷）")
+    if gating is not None and (
+            not isinstance(snap, dict) or not all(
+                d in snap for d in cr.SCORING_DOMAINS)):
         _bad("indicator_states_invalid: 指标状态快照缺失/非完整"
              f"（须含 {cr.SCORING_DOMAINS}）")
-    if not isinstance(ameta, dict):
+    if gating is not None and not isinstance(ameta, dict):
         _bad("adapter_meta_invalid: adapter 元数据快照缺失/非法")
-    else:
+    if gating is not None and isinstance(ameta, dict):
         aw = ameta.get("window") or {}
         if (aw.get("frame_start"), aw.get("frame_end")) != (
                 win.get("frame_start"), win.get("frame_end")):
@@ -313,18 +451,25 @@ def _verify_inputs(*, joint, loaded, out, m5_result, m6_result):
     # ---- M5/M6 与同一集成输出的成对关系（None = 消费前预核验，跳过）------
     if m5_result is None and m6_result is None:
         return reasons
+    gate_early = out.get("raw_gate_state") in ("fault", "unavailable")
     if not isinstance(m5_result, dict):
         _bad("m5_invalid: M5 结果须为字典（实际 aggregate_candidate"
              " 输出）")
     else:
-        if copy.deepcopy(m5_result.get("identity_echo")) != \
-                copy.deepcopy(out.get("identity_echo")):
+        # M5 对 fault/unavailable 出口合法地产出全 None 载荷（已验收
+        # M5 行为）：回声存在才比对；提前出口回声缺失属合法
+        m5e = m5_result.get("identity_echo")
+        if m5e is not None and copy.deepcopy(m5e) != copy.deepcopy(
+                out.get("identity_echo")):
             _bad("m5_identity_mismatch: M5 身份回声与集成输出不一致"
                  "（非同一实际窗口结果）")
-        if copy.deepcopy(m5_result.get("window")) != copy.deepcopy(win):
-            _bad("m5_window_mismatch: M5 窗口快照与集成输出不一致"
+        m5w = m5_result.get("window")
+        if m5w and win_ref and copy.deepcopy(m5w) != copy.deepcopy(
+                win_ref):
+            _bad("m5_window_mismatch: M5 窗口快照与身份绑定窗口不一致"
                  "（错配窗口不得组装）")
-        ge = (gating.get("trigger_evidence") or {}).get("mechanism3")
+        ge = ((gating or {}).get("trigger_evidence") or {}).get(
+            "mechanism3")
         ex = (m5_result.get("existing_evidence") or {}).get("mechanism3")
         if ex is not None and copy.deepcopy(ex) != copy.deepcopy(ge):
             _bad("m5_evidence_pollution: M5 既有机制 3 证据与 M4 实际"
@@ -332,38 +477,50 @@ def _verify_inputs(*, joint, loaded, out, m5_result, m6_result):
         if (m5_result.get("existing_evidence") or {}).get(
                 "density_hint") is not None and copy.deepcopy(
                 m5_result["existing_evidence"].get("density_hint")) != \
-                copy.deepcopy(gating.get("density_hint")):
+                copy.deepcopy((gating or {}).get("density_hint")):
             _bad("m5_hint_pollution: M5 透传 density_hint 与 M4 实际字段"
                  "不一致（拼接证据，拒绝组装）")
+        # 提前 fault/unavailable 出口 ⇒ 合法 M5 必须未聚合（机制 1 优先）：
+        # 提前出口拼接正常聚合结果即结构矛盾（限定 A1/A4-7）
+        if gate_early and m5_result.get("aggregate_state") == "aggregated":
+            _bad("early_exit_aggregated_pollution: fault/unavailable 提前"
+                 "出口不得拼接聚合成功的 M5 结果（结构矛盾，禁止组装）")
     if not isinstance(m6_result, dict):
         _bad("m6_invalid: M6 结果须为字典（实际 LevelTracker.consume"
              " 输出）")
     else:
         wt = m6_result.get("window") or {}
-        if wt and (wt.get("index"), wt.get("frame_start"),
-                   wt.get("frame_end")) != (win.get("index"),
-                                              win.get("frame_start"),
-                                              win.get("frame_end")):
-            _bad("m6_window_mismatch: M6 窗口留痕与集成输出窗口不一致"
+        if wt and win_ref and (wt.get("index"), wt.get("frame_start"),
+                               wt.get("frame_end")) != (
+                win_ref.get("index"), win_ref.get("frame_start"),
+                win_ref.get("frame_end")):
+            _bad("m6_window_mismatch: M6 窗口留痕与身份绑定窗口不一致"
                  "（错配窗口不得组装）")
+        if gate_early and m6_result.get("evaluation_state") in \
+                _M6_CURRENT_STATES:
+            _bad("early_exit_current_pollution: fault/unavailable 提前"
+                 "出口不得拼接 M6 当前有效结果（结构矛盾，禁止组装）")
     return reasons
 
 
-def _verify_mechanism3(out, joint, m5_result, m6_result, win, ident):
+def _verify_mechanism3(out, joint, m5_result, m6_result, win, ident, *,
+                       gating_params=None):
     """机制 3 既有真实证据的同源核验（M7 不重新生成密度触发证据）。
 
-    返回 (evidence_checked, recommended, checks, note)：
-    - evidence_checked：严格布尔，仅当实际 fired 触发证据存在且完成
-      本核验时为 True；
-    - recommended：严格布尔，三层映射（§2.2）：A1/A2 分支
-      （critical_domain_not_valid）与 B 型（computable/partial 仅
-      fired，允许缺 hint）核验全部通过 → True；B2 分支
-      （insufficient_valid_domains）保守暂不发布；无实测映射分支保守
-      不发布；任何核验未通过 → False。
+    限定 A2 补强：显式已启用可信候选线（gating_params 有限阈值且
+    candidate_test_labeled）与触发证据 threshold 对账、实际 density
+    严格大于候选线、fired/density_valid/单位严格一致、缺少实际 M1
+    峰值不得自动视为核验通过、M6 rejected 结构化状态判定（不依靠
+    rejection_reasons 字符串匹配）。
+
+    返回 (evidence_checked, recommended, checks, note)：recommended 三
+    层映射（§2.2）：A1/A2 分支（critical_domain_not_valid，允许 M6
+    interrupted 时独立可靠提示）与 B 型（computable/partial 仅 fired
+    且 M6 当前有效）核验全部通过 → True；B2 分支保守暂不发布；无实测
+    映射分支保守不发布；任何核验未通过 → False。
     """
     gating = out.get("gating") or {}
     m3ev = (gating.get("trigger_evidence") or {}).get("mechanism3")
-    hint = gating.get("density_hint")
     fired = isinstance(m3ev, dict) and m3ev.get("fired") is True
     if not fired:
         return False, False, {}, ("无机制 3 实际触发证据：人工核查提示"
@@ -388,6 +545,13 @@ def _verify_mechanism3(out, joint, m5_result, m6_result, win, ident):
     cov = aw.get("valid_frame_coverage")
     density = m3ev.get("density")
     d1_adapter = d1s.get("value")
+    # ---- 显式已启用的可信候选线（限定 A2：实际候选配置对账）----------
+    gp = gating_params or {}
+    trusted_line = gp.get("high_density_threshold")
+    line_enabled = _is_finite_num(trusted_line) and \
+        gp.get("candidate_test_labeled") is True
+    threshold = m3ev.get("threshold")
+    wd_peak = (wd or {}).get("peak_per_m2")
     checks = {
         "usable_strict_true": aw.get("usable") is True,
         "coverage_finite_meets_shared_threshold": _is_finite_num(cov)
@@ -396,13 +560,25 @@ def _verify_mechanism3(out, joint, m5_result, m6_result, win, ident):
         "d1_in_raw_valid_set": "D1" in (out.get("raw_valid_set") or []),
         "d1_observation_reliable_not_degraded":
             d1s.get("status") == "valid",
+        "candidate_line_explicitly_enabled": line_enabled is True,
+        "threshold_matches_trusted_line": line_enabled is True
+        and _is_finite_num(threshold)
+        and float(threshold) == float(trusted_line),
+        "density_strictly_above_line": line_enabled is True
+        and _is_finite_num(density)
+        and float(density) > float(trusted_line),
+        "fired_and_density_valid_strict":
+            m3ev.get("fired") is True
+            and m3ev.get("density_valid") is True,
+        "unit_matches_domain_unit":
+            m3ev.get("unit") == cr.DOMAIN_UNITS.get("D1"),
         "density_matches_adapter_d1":
             _is_finite_num(density) and _is_finite_num(d1_adapter)
             and float(density) == float(d1_adapter),
         "density_matches_m1_window_density":
-            wd is None or wd.get("peak_per_m2") is None
-            or (_is_finite_num(density)
-                and float(density) == float(wd["peak_per_m2"])),
+            _is_finite_num(density) and wd is not None
+            and _is_finite_num(wd_peak)
+            and float(density) == float(wd_peak),
         "density_matches_scored_raw":
             d1_score.get("missing") is not False
             or not _is_finite_num(d1_score.get("raw"))
@@ -413,28 +589,35 @@ def _verify_mechanism3(out, joint, m5_result, m6_result, win, ident):
              is None or copy.deepcopy(
                  (m5_result.get("existing_evidence") or {})
                  .get("mechanism3")) == copy.deepcopy(m3ev)),
-        "no_rejection_pollution":
-            not any(("reconciliation" in r or "mismatch" in r)
-                    for r in (m6_result.get("rejection_reasons") or [])),
-        "threshold_matches_trusted_line":
-            _is_finite_num(m3ev.get("threshold")),
+        "m6_not_rejected_structured":
+            m6_result.get("evaluation_state") != "rejected",
     }
     failed = sorted(k for k, v in checks.items() if v is not True)
     reason = gating.get("reason")
+    m6_state = m6_result.get("evaluation_state")
     if failed:
         return True, False, checks, ("机制 3 实际触发证据存在，但 M7 独立"
                                      "核验未通过（" + ",".join(failed)
                                      + "）：保守不发布人工核查提示")
     if reason == "critical_domain_not_valid":
+        # A1/A2：允许真实当窗关键域缺失、M5 合法不聚合、M6 对应中断
+        # （interrupted）时的独立可靠提示；rejected 已被结构化核验拦截
         return True, True, checks, ("机制 3 即时人工核查提示（A1/A2 分支："
-                                    "可靠 D1 异常证据 ∧ 全局质量合格，"
-                                    "其他关键域缺失导致不能聚合；不等普通"
-                                    "等级确认，不提升 debug_evidence）")
+                                    "可靠 D1 异常证据 ∧ 全局质量合格 ∧ "
+                                    "可信候选线对账通过，其他关键域缺失"
+                                    "导致不能聚合；不等普通等级确认，"
+                                    "M3 分值未产生时不虚构分值对账，"
+                                    "不提升 debug_evidence）")
     if raw_state in ("computable", "partial"):
+        if m6_state not in _M6_CURRENT_STATES:
+            return True, False, checks, ("B 型要求 M6 当前有效（evaluation_"
+                                         "state ∈ evaluated/"
+                                         "idempotent_replay）：当前状态为 "
+                                         f"{m6_state!r}，不发布可信提示")
         return True, True, checks, ("机制 3 即时人工核查提示（B 型：仅"
-                                    "fired 证据、经全部核验；density_hint "
-                                    "未产生保持 null 不吞证据；不等普通"
-                                    "等级确认）")
+                                    "fired 证据、经全部核验且 M6 当前有效；"
+                                    "density_hint 未产生保持 null 不吞"
+                                    "证据；不等普通等级确认）")
     if reason == "insufficient_valid_domains":
         return True, False, checks, ("B2 保守策略：M4 原始有效域不足"
                                      "（insufficient_valid_domains），仅"
@@ -606,14 +789,22 @@ def _domain_record(d, *, out, joint, gating, applicable, not_ready,
 
     inmv = (sc or {}).get("score") if (sc and sc.get("missing") is False) \
         else None
+    # 限定 C2：scoring_eligible 恒为严格布尔（未评估/未知 → False），
+    # 禁止以 null 冒充已会签合法布尔；未知语义经候选扩展字段
+    # scoring_eligible_known 独立表达（adapter 原始层是否实际生产）
+    raw_se = st.get("scoring_eligible")
+    se_known = raw_se is True or raw_se is False
     return {"dim": d,
             "state": state,
             "raw": raw,
             "local_eligible": local_ok,
             "local_eligible_reason": local_reason,
-            "scoring_eligible": st.get("scoring_eligible"),
-            "scoring_eligible_note": ("adapter 原始层资格留痕，不等同最终"
-                                      "评分资格（V_score）"),
+            "scoring_eligible": raw_se is True,
+            "scoring_eligible_known": se_known,
+            "scoring_eligible_note": ("adapter 原始层资格留痕（严格布尔；"
+                                      "false/未知不等同最终评分资格 "
+                                      "V_score；未知经 scoring_eligible_"
+                                      "known 独立表达，候选扩展）"),
             "raw_gate_eligible": d in (out.get("raw_valid_set") or []),
             "final_scoring_eligible": d in (out.get("V_score") or []),
             "is_critical": d in (out.get("critical") or []),
@@ -630,7 +821,9 @@ def _domain_record(d, *, out, joint, gating, applicable, not_ready,
 def assemble_explanation(*, joint, loaded, integration_out, m5_result,
                          m6_result, revision, generated_at,
                          gating_params=None, allow_d7_candidate=False,
-                         window_index=None):
+                         window_index=None, seal=None, mech2_floors=None,
+                         expected_min_valid_domains=None,
+                         level_config=None):
     """M7 候选解释结果只读组装（schema `csi-result-candidate/0.2`）。
 
     入参为同一次真实窗口链路的产物（trusted_consume → integrate_window
@@ -638,12 +831,26 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
     一致性核验（同源身份、配置绑定、两键快照绑定、跨层证据一致、有限
     数值），任何不符显式 ExplainError，不生成伪造窗口载荷。数值一律
     透传实际产物精度，不二次舍入、不重算权重、不重跑等级确认。
+
+    限定 A1 来源绑定：必须携带同一次可信上下文封存快照 `seal`
+    （`seal_payload` 对五元组生成的 SHA-256 指纹），任一中间结果被
+    替换/拼接即 seal_mismatch 显式拒绝——任意外部字典不得仅经
+    echo/window 比较成为可发布结果。`level_config` 为静态配置身份
+    必填项（M6 实际等级参数）；`mech2_floors` /
+    `expected_min_valid_domains` 为 M5 静态身份组成。
     """
     rev = _strict_positive_int("revision", revision)
     gen = _strict_unix_time("generated_at", generated_at)
     if not isinstance(allow_d7_candidate, bool):
         raise ExplainError("allow_d7_candidate 须为严格布尔（普通入口"
                            "False 保守 pending / 显式候选接线 True）")
+    if level_config is None:
+        raise ExplainError("level_config_missing: 组装入口须提供 M6 实际"
+                           "等级配置（统一静态配置身份组成，限定 B）")
+    # 来源绑定先行：五元组指纹与封存快照严格比对（限定 A1）
+    _check_seal(seal=seal, joint=joint, loaded=loaded,
+                out=integration_out, m5_result=m5_result,
+                m6_result=m6_result)
     reasons = _verify_inputs(joint=joint, loaded=loaded,
                              out=integration_out, m5_result=m5_result,
                              m6_result=m6_result)
@@ -730,9 +937,15 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
     else:
         status = "not_evaluable"
 
-    # ---- 当前候选分值/等级发布规则（§B3）---------------------------------
+    # ---- 当前候选分值/等级发布规则（§B3；限定 C3 补强）-------------------
+    # 当前发布同时要求：最终资格真实成立（candidate_scoring_eligible
+    # 严格 True）∧ raw_gate 合法（computable/partial）∧ M5 真实聚合 ∧
+    # M6 当前有效同源 ∧ 分值有限且实际一致（下方 _strict_finite）；
+    # fault/rejected/失效时禁止发布当前评分、等级与当前确认建议
     current_ok = aggregate_state == "aggregated" \
-        and evaluation_state in _M6_CURRENT_STATES
+        and evaluation_state in _M6_CURRENT_STATES \
+        and eligible is True \
+        and raw_gate in ("computable", "partial")
     base_pub = agg.get("csi_base_candidate") if current_ok else None
     adj_pub = agg.get("csi_adjusted_candidate") if current_ok else None
     for tag, v in (("csi_base_candidate", base_pub),
@@ -773,32 +986,37 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
 
     # ---- 机制 3 三层分列与经核验 human_review -----------------------------
     evidence_checked, hr_recommended, checks, hr_note = _verify_mechanism3(
-        out, joint, agg, lv, win, ident)
+        out, joint, agg, lv, win, ident, gating_params=gating_params)
 
     # ---- 机制 2 完整透传（未评估/未聚合不声称已施加约束）-------------------
     mechanism2 = copy.deepcopy(agg.get("mechanism2"))
 
-    # ---- 静态配置身份（§B4 七项；scope 仍由 Web 服务端生成）----------------
-    ref = copy.deepcopy(out.get("reference_config") or {})
+    # ---- 统一静态配置身份（限定 B：与上下文绑定同一 `_static_identity`
+    # 规范化来源 + 稳定 SHA-256 内容摘要；scope 仍由 Web 服务端生成）------
+    sid = _static_identity(
+        joint=joint, zone=zone, out=out, gating_params=gating_params,
+        mech2_floors=mech2_floors,
+        expected_min_valid_domains=expected_min_valid_domains,
+        level_config=level_config, allow_d7=allow_d7_candidate)
+    sid_digest = static_identity_digest(sid)
     m2s = mechanism2.get("config_snapshot") or {}
-    lv_cfg = lv.get("config_snapshot") or {}
     md_cfg = meta.get("main_direction_config") or {}
     d7o = (ameta or {}).get("d7_online")
     config_identity = {
-        "roi_version": meta.get("roi_version"),
-        "calibration": {"version": (meta.get("calibration") or {}).get(
-                          "version"),
-                      "sha256": (meta.get("calibration") or {}).get(
-                          "sha256"),
-                      "raw_version": (meta.get("calibration") or {}).get(
-                          "raw_version")},
-        "reference_config": ref,
-        "gating_params": {"declared": copy.deepcopy(gating_params),
+        # 同一规范化静态身份对象（完整十项）与其稳定内容摘要
+        "static_identity": copy.deepcopy(sid),
+        "static_identity_digest": sid_digest,
+        # 便捷扁平视图（值全部取自同一 static_identity 来源）
+        "roi_version": sid["roi_version"],
+        "calibration": {**sid["calibration"],
+                        "raw_version": (meta.get("calibration") or {}).get(
+                            "raw_version")},
+        "reference_config": copy.deepcopy(sid["reference_config"]),
+        "gating_params": {"declared": copy.deepcopy(sid["gating_params"]),
                           "effective": copy.deepcopy(
                               (ameta or {}).get("gating_params")),
-                          "candidate_test_labeled": (
-                              gating_params or {}).get(
-                              "candidate_test_labeled")},
+                          "candidate_test_labeled": (gating_params or {})
+                          .get("candidate_test_labeled")},
         "mechanism2": {"enabled": mechanism2.get("enabled") is True,
                        "config_version": mechanism2.get("config_version"),
                        "static_lines": {d: {"trigger_normalized_min":
@@ -808,13 +1026,9 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
                                                      or {}).items()
                                         if isinstance(l, dict)}
                        if mechanism2.get("enabled") is True else None},
-        "level_config": {"config_version": lv_cfg.get(
-                             "level_config_version"),
-                         "caution_min": lv_cfg.get("caution_min"),
-                         "high_min": lv_cfg.get("high_min"),
-                         "confirm_windows": lv_cfg.get("confirm_windows")},
+        "level_config": copy.deepcopy(sid["level_config"]),
         "d6_direction": {"direction_config_digest":
-                         wi.direction_config_digest(joint, zone),
+                         sid["d6_direction_digest"],
                          "main_direction_version": (md_cfg.get("versions")
                                                     or {}).get(zone),
                          "note": copy.deepcopy(out.get("d6_note"))},
@@ -822,8 +1036,9 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
                          "stats_config_version": (d7o or {}).get(
                              "config_version") if isinstance(d7o, dict)
                          else None},
-        "window_config": wc,
-        "rules_config_version": out.get("rules_config_version"),
+        "window_config": copy.deepcopy(sid["window_config"]),
+        "rules_config_version": sid["rules_config_version"],
+        "module_versions": copy.deepcopy(sid["module_versions"]),
         "integration_version": out.get("integration_version"),
         "scope_note": ("scope 仍由 Web 服务端生成；本摘要为候选扩展载荷"
                        "附加静态身份，不改变已会签 scope 三项配置身份"
@@ -857,7 +1072,7 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
         "rules_config_version": out.get("rules_config_version"),
         "integration_version": out.get("integration_version"),
         "aggregation_rule_version": agg.get("aggregation_rule_version"),
-        "level_rule_module_version": lv_cfg.get("level_rule_module_version"),
+        "level_rule_module_version": sid["module_versions"]["level"],
         "raw_gate_state": raw_gate,
         "final_qualification": final_qual,
         "aggregate_state": aggregate_state,
@@ -891,11 +1106,13 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
                 (agg.get("weights_snapshot") or {}).get(
                     "normalized_weights")),
             "denominator": agg.get("denominator"),
-            "publish_rule": ("仅可信 M5 聚合（aggregated）且 M6 当前有效"
-                           "（evaluated/idempotent_replay）同时成立才发布"
-                           "当前候选分值；M6 rejected/interrupted/"
-                           "not_evaluable 或旧窗结果一律 null（历史单列）；"
-                           "未舍入值直传，不二次舍入")},
+            "publish_rule": ("当前发布同时要求：最终资格真实成立（candidate_"
+                           "scoring_eligible 严格 True）∧ raw_gate 合法"
+                           "（computable/partial）∧ M5 真实聚合（aggregated）"
+                           "∧ M6 当前有效（evaluated/idempotent_replay）且"
+                           "分值有限；fault/rejected/失效时当前评分、等级与"
+                           "当前确认建议一律不发布（历史单列）；未舍入值"
+                           "直传，不二次舍入")},
         "level_block": {
             "level_candidate": level_pub,
             "confirmed_level_candidate": confirmed_pub,
@@ -922,7 +1139,8 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
             "note": hr_note,
             "verification": checks,
             "level_confirmation_recommended":
-                lv.get("human_review_recommended") is True,
+                lv.get("human_review_recommended") is True
+                and current_ok is True,
             "level_confirmation_note": ("普通 M6 候选等级人工确认建议单独"
                                         "表达（来源 M6 human_review_"
                                         "recommended 严格布尔，语义=已确认且"
@@ -964,21 +1182,26 @@ def assemble_explanation(*, joint, loaded, integration_out, m5_result,
 # 可信薄编排入口（封闭执行上下文：静态配置身份 + 单跟踪器绑定）
 # =========================================================================
 class ExplainContext:
-    """M7 可信调用上下文（handoff v3.36 授权 §四）。
+    """M7 可信调用上下文（handoff v3.36 授权 §四；v3.38 限定 A/B）。
 
-    绑定完整静态配置身份（可信显式配置：等级配置 / 机制 2 静态下限 /
-    预期门槛 / 门控参数 / D7 候选开关）与**一个** M6 LevelTracker：
+    绑定统一规范化静态配置身份（`_static_identity`，含稳定 SHA-256
+    内容摘要）与**一个** M6 LevelTracker：
     - 每次 consume 实际执行 trusted_consume → integrate_window →
-      aggregate_candidate → tracker.consume → assemble_explanation，
-      保留同一次真实集成、聚合、确认执行结果；M6 每个窗口仅消费一次
-      （本入口每窗单次调用，同窗修订经 M6 幂等重放不重复计数）；
-    - 首次成功消费后静态配置身份固化；后续消费身份不符**先验拒绝**
-      （在任何有状态消费之前），要求调用方按新配置实例化独立上下文/
-      跟踪器——禁止跨配置继承确认计数（不为此修改已验收 M6，M6 自身
-      作用域对账保持生效）；
-    - revision / generated_at 由可信调用侧显式提供，先严格校验再进入
-      有状态消费；集成拒绝（身份错配等）显式 ExplainError，
-      不生成伪造窗口载荷。
+      （预核验）→（静态身份比对）→ aggregate_candidate → **受控临时
+      跟踪器试消费** → M7 组装 + seal 封存 → **原子提交**（组装失败
+      丢弃试消费：确认计数与可信水位不被推进，Context 身份不固化），
+      保留同一次真实集成、聚合、确认执行结果；M6 每个窗口仅一次正式
+      状态消费（同窗修订经 M6 幂等重放不重复计数；不重新驱动 M6）；
+    - 非法元数据/配置/身份拒绝发生在身份固化与状态提交之前，失败
+      调用不污染 Context；随后合法窗口可正常消费（限定 A3）；
+    - 后续消费静态身份不符**先验拒绝**（在任何有状态消费之前），
+      要求调用方按新配置实例化独立上下文/跟踪器——禁止跨配置继承
+      确认计数（不为此修改已验收 M6，M6 自身作用域对账保持生效）；
+    - revision 严格 int 正整数（拒绝 float 1.0/bool/字符串），
+      generated_at 有限 Unix 时间，先严格校验再进入有状态消费；
+      集成拒绝（身份错配等）显式 ExplainError，不生成伪造窗口载荷；
+    - tracker 诊断/事件入口（report_event）不绕过正常可信消费纪律：
+      事件只经暴露的跟踪器生效，窗口消费仍必须经本入口单次完成。
 
     线程/进程安全：同实例串行使用（M6 跟踪器为有状态模块）。
     """
@@ -996,13 +1219,19 @@ class ExplainContext:
         self._gating_params = copy.deepcopy(gating_params)
         self._allow_d7 = allow_d7_candidate
         self._tracker = m6.LevelTracker(dict(self._cfg_norm))
-        self._identity_key = None
+        self._identity = None        # 首次成功消费后固化的静态身份
+        self._identity_digest = None   # 稳定 SHA-256 内容摘要
 
     @property
     def tracker(self):
-        """只读暴露底层 M6 跟踪器（测试/诊断用；消费仍须经 consume，
-        保证单次消费纪律与身份绑定）。"""
+        """只读暴露底层 M6 跟踪器（测试/诊断事件用；窗口消费仍须经
+        consume，保证单次消费纪律、身份绑定与原子提交）。"""
         return self._tracker
+
+    @property
+    def static_identity_digest(self):
+        """当前上下文绑定的静态配置身份摘要（未消费为 None）。"""
+        return self._identity_digest
 
     def consume(self, *, model_dir, zone, window_index, identity,
                 references, revision, generated_at,
@@ -1012,6 +1241,10 @@ class ExplainContext:
         """消费单窗口（可信编排：见类文档）。返回 M7 候选解释结果
         （JSON allow_nan=False 可序列化；正式字段恒 null）。"""
         # ---- 0) revision / generated_at 先验校验（有状态消费之前）------
+        # 限定 A3：revision 严格 int（拒绝 float 1.0/bool/字符串截断）
+        if isinstance(revision, bool) or not isinstance(revision, int):
+            raise ExplainError(f"revision={revision!r} 非法（须为严格 int "
+                               "正整数，拒绝 float 1.0/布尔/字符串）")
         rev = _strict_positive_int("revision", revision)
         gen = _strict_unix_time("generated_at", generated_at)
 
@@ -1035,43 +1268,63 @@ class ExplainContext:
                 out.get("rejection_reasons") or ["未知原因"])
                 + "（保守拒绝，不生成伪造窗口载荷）")
 
-        # ---- 3) 静态配置身份绑定核验（任何有状态消费之前）----------------
-        core = _static_identity_core(
-            joint=joint, out=out, gating_params=self._gating_params,
-            mech2_floors=self._floors, level_config=self._cfg_norm,
-            allow_d7=self._allow_d7)
-        key = _canonical(core)
-        if self._identity_key is None:
-            self._identity_key = key
-        elif key != self._identity_key:
-            raise ExplainError("static_config_changed: 本次调用静态配置"
-                               "身份与上下文首次绑定不符（ROI/标定/参考"
-                               "配置版本或内容摘要/门控参数/机制 2 静态"
-                               "下限/M6 等级配置/D7 候选开关/窗口配置或"
-                               "规则版本之一变化）——禁止跨配置继承确认"
-                               "计数；请按新配置实例化独立 ExplainContext/"
-                               "跟踪器（M6 跟踪器状态未被改变）")
-
-        # ---- 4) 消费前一致性预核验（避免消费后才发现矛盾）--------------
+        # ---- 3) 消费前一致性预核验（限定 A3：先于身份固化，失败调用
+        # 不污染 Context 身份）--------------------------------------------
         pre = _verify_inputs(joint=joint, loaded=loaded, out=out,
                              m5_result=None, m6_result=None)
         if pre:
             raise ExplainError("；".join(pre))
+
+        # ---- 4) 静态配置身份绑定核验（任何有状态消费之前；同一规范化
+        # 来源，与输出 config_identity 严格一致）------------------------
+        sid = _static_identity(
+            joint=joint, zone=zone, out=out,
+            gating_params=self._gating_params,
+            mech2_floors=self._floors,
+            expected_min_valid_domains=self._mvd,
+            level_config=self._cfg_norm, allow_d7=self._allow_d7)
+        digest = static_identity_digest(sid)
+        if self._identity is not None:
+            if digest != self._identity_digest \
+                    or _canonical(sid) != _canonical(self._identity):
+                raise ExplainError("static_config_changed: 本次调用静态"
+                                   "配置身份与上下文绑定不符（会话/区域/"
+                                   "ROI/标定/参考配置/窗口配置/门控参数/"
+                                   "机制 2 下限/最少有效域门槛/M6 等级/"
+                                   "D6 方向/D7 开关/规则版本之一变化）"
+                                   "——禁止跨配置继承确认计数；请按新配置"
+                                   "实例化独立 ExplainContext/跟踪器（M6 "
+                                   "跟踪器状态未被改变）")
+        # 通过全部先验核验后才允许固化身份（原子提交的一部分）
 
         # ---- 5) 实际聚合（可信显式配置透传，不重算）----------------------
         agg = m5.aggregate_candidate(
             copy.deepcopy(out), mech2_floors=copy.deepcopy(self._floors),
             expected_min_valid_domains=self._mvd)
 
-        # ---- 6) M6 有状态消费（每窗口仅一次；同窗修订不重复计数）--------
-        lv = self._tracker.consume(
-            copy.deepcopy(out), agg, mech2_floors=copy.deepcopy(
-                self._floors),
+        # ---- 6) 受控临时跟踪器试消费（限定 A3：组装失败不推进确认状态；
+        # 不重新驱动 M6、不重复消费——正式提交仅在成功路径发生一次）------
+        trial = copy.deepcopy(self._tracker)
+        lv_trial = trial.consume(
+            copy.deepcopy(out), copy.deepcopy(agg),
+            mech2_floors=copy.deepcopy(self._floors),
             expected_min_valid_domains=self._mvd)
 
-        # ---- 7) M7 只读组装（含跨层一致性核验与出口守卫）----------------
-        return assemble_explanation(
+        # ---- 7) M7 只读组装（seal 来源绑定 + 跨层核验 + 出口守卫）--------
+        seal = seal_payload(joint=joint, loaded=loaded, out=out,
+                            m5_result=agg, m6_result=lv_trial)
+        result = assemble_explanation(
             joint=joint, loaded=loaded, integration_out=out,
-            m5_result=agg, m6_result=lv, revision=rev, generated_at=gen,
-            gating_params=self._gating_params,
-            allow_d7_candidate=self._allow_d7, window_index=window_index)
+            m5_result=agg, m6_result=lv_trial, revision=rev,
+            generated_at=gen, gating_params=self._gating_params,
+            allow_d7_candidate=self._allow_d7, window_index=window_index,
+            seal=seal, mech2_floors=copy.deepcopy(self._floors),
+            expected_min_valid_domains=self._mvd,
+            level_config=dict(self._cfg_norm))
+
+        # ---- 8) 原子提交：组装成功才固化身份并替换正式跟踪器 -----------
+        if self._identity is None:
+            self._identity = sid
+            self._identity_digest = digest
+        self._tracker = trial
+        return result
