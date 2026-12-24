@@ -1,10 +1,28 @@
-# CSI M7 输出合同与实施准备（M7-P0 交付）
+# CSI M7 输出合同与实施准备（M7-P1 已实施）
 
-> 授权：handoff v3.32《RQ2 M7-P0｜同源证据检查点与可解释输出合同设计》。
-> 阶段定位：M7（可解释输出）实施**之前**的检查点阶段。一次性确定 M7 的
-> 可信输入边界、字段来源、机制 3 证据语义、输出结构及验收标准。
-> **本阶段不编写 `csi_explain.py` 生产实现，不冻结正式 schema，不修改
-> Web 接口合同与实现；M7-P1 保持 HOLD，待本阶段独立复审通过后另行授权。**
+> 授权：handoff v3.32《RQ2 M7-P0｜同源证据检查点与可解释输出合同设计》（P0）→
+> handoff v3.36《PR #33｜M7-P1 可解释结果输出正式实施授权》（P1）。
+> 阶段定位：M7（可解释输出）候选模块已按 P1 授权正式落地。
+> **正式 schema 仍未冻结；Web 接口合同与实现未修改；正式 csi/level 输出恒
+> null（candidate_only）。**
+
+**本轮更新（2026-12-24，M7-P1 正式实施）**：按 handoff v3.36 授权在
+`rq2/csi-explain-v1` 分支完成 M7 候选可解释输出正式实施——新增生产模块
+`code/scripts/csi_explain.py`（ExplainContext 编排真实链路 trusted_consume →
+integrate_window → aggregate_candidate → LevelTracker.consume → M7 只读组装；
+assemble_explanation 独立组装入口含完整一致性核验）、候选 JSON Schema
+`code/schemas/csi_result.schema.json`（draft-07，csi-result-candidate/0.2）、
+专项验收 `code/tests/test_csi_explain.py` **79 项断言全部 [PASS]**（e01 全维
+手算一致／e02 缺失域三层原因链／e03 实际 jsonschema 正反 13 载荷／e04 机制
+2/3 触发证据定位，覆盖授权书 §八 12 项重点边界）；csi-rules 既有八步骤
+933 PASS 与 M7-P0/P0.5 checkpoint 90 断言回归全绿不改；`.github/workflows/
+ci.yml` csi-rules job 仅按授权追加三步（jsonschema 4.23.0 安装＋checkpoint
+回归＋M7-P1 验收）。实测口径留痕：B 场景 raw_gate_state=partial（M4 非关键
+域 issue 分支，如实非 computable）、D2/D5 显式 pending 态（adapter 未执行
+的 fault/M2 出口随结构 not_applicable）、D6 INMV 按 M3 四位小数透传
+（33.3333）、首窗恒 M4 fault（D3 增长无前窗基线，连续确认链自窗口 1 起）。
+PENDING 清单（§未生产字段）与 Web 会签事项不变；正式 schema 冻结仍待后续
+授权。
 
 **本轮更新（2026-12-22）**：按 PR #33 独立复审裁定 ADJUST WITH PARTIAL
 ACCEPTANCE 完成限定整改——限定 A（机制 3 证据映射三层区分、A1 场景描述
