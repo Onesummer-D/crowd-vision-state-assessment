@@ -11,18 +11,22 @@ test_degraded_shown_without_scoring_eligibility (test_server.ServerCase.test_deg
 test_duplicate_query_params_rejected (test_server.ServerCase.test_duplicate_query_params_rejected) ... ok
 test_empty_snapshot_structured (test_server.ServerCase.test_empty_snapshot_structured) ... ok
 test_fault_window (test_server.ServerCase.test_fault_window) ... ok
+test_fifo_manifest_rejected (test_server.ServerCase.test_fifo_manifest_rejected) ... ok
 test_filtered_snapshot_membership_bounded (test_server.ServerCase.test_filtered_snapshot_membership_bounded) ... ok
+test_first_scan_high_revision_conflict_no_fallback (test_server.ServerCase.test_first_scan_high_revision_conflict_no_fallback) ... ok
 test_from_zero_and_from_gt_to (test_server.ServerCase.test_from_zero_and_from_gt_to) ... ok
 test_health (test_server.ServerCase.test_health) ... ok
 test_historical_detail_unknown_not_empty (test_server.ServerCase.test_historical_detail_unknown_not_empty) ... ok
 test_historical_qualification_replayed (test_server.ServerCase.test_historical_qualification_replayed) ... ok
 test_illegal_qualification_payloads_rejected (test_server.ServerCase.test_illegal_qualification_payloads_rejected) ... ok
+test_input_contract_bypass_rejected (test_server.ServerCase.test_input_contract_bypass_rejected) ... ok
 test_known_zone_without_scope_results_no_data (test_server.ServerCase.test_known_zone_without_scope_results_no_data) ... ok
 test_latest_conflict_explicit_no_silent_fallback (test_server.ServerCase.test_latest_conflict_explicit_no_silent_fallback) ... ok
 test_latest_ok_window_contract (test_server.ServerCase.test_latest_ok_window_contract) ... ok
 test_legitimate_higher_revision_recovers (test_server.ServerCase.test_legitimate_higher_revision_recovers) ... ok
 test_low_revision_late_arrival_never_overrides (test_server.ServerCase.test_low_revision_late_arrival_never_overrides) ... ok
 test_low_revision_superseded (test_server.ServerCase.test_low_revision_superseded) ... ok
+test_manifest_missing_keeps_old_view (test_server.ServerCase.test_manifest_missing_keeps_old_view) ... ok
 test_manifest_scope_binding_per_session (test_server.ServerCase.test_manifest_scope_binding_per_session) ... ok
 test_manifest_zone_registration_not_inferred (test_server.ServerCase.test_manifest_zone_registration_not_inferred) ... ok
 test_missing_params_400 (test_server.ServerCase.test_missing_params_400) ... ok
@@ -62,12 +66,13 @@ test_symlink_escape_rejected (test_server.ServerCase.test_symlink_escape_rejecte
 test_unknown_window_404 (test_server.ServerCase.test_unknown_window_404) ... ok
 test_unregistered_scope_and_session_rejected (test_server.ServerCase.test_unregistered_scope_and_session_rejected) ... ok
 test_vanished_window_is_unavailable_not_no_data (test_server.ServerCase.test_vanished_window_is_unavailable_not_no_data) ... ok
+test_walk_error_marks_reload_failed (test_server.ServerCase.test_walk_error_marks_reload_failed) ... ok
 test_window_config_and_revision_identity (test_server.ServerCase.test_window_config_and_revision_identity) ... ok
 test_zero_window_full_consistency (test_server.ServerCase.test_zero_window_full_consistency) ... ok
 test_zones_discovery_by_scope (test_server.ServerCase.test_zones_discovery_by_scope) ... ok
 test_zones_discovery_scope_level_subset (test_server.ServerCase.test_zones_discovery_scope_level_subset) ... ok
 
 ----------------------------------------------------------------------
-Ran 68 tests in 8.591s
+Ran 73 tests in 10.650s
 
 OK (skipped=1)

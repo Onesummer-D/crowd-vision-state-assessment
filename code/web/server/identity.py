@@ -99,7 +99,9 @@ def check_input_boundary(payload: dict[str, Any]) -> None:
     """W2 输入边界（服务端强制，不依赖前端钳制）。
 
     仅接受 synthetic 合成回放数据；用途仅 debug/candidate；
-    正式评分许可为 true 或非空 CSI/level 一律拒绝。
+    正式评分许可为 true 或非空 CSI/level 一律拒绝；
+    time_basis 必须显式为 video_relative；generated_at 必须为合法 Unix 秒；
+    csi / level 必须显式给出且为 null（删除字段不得绕过 null 检查）。
     """
     if payload.get("data_origin") != "synthetic":
         raise ValueError("W2 仅接受 synthetic 合成数据（拒绝 authorized 等来源）")
@@ -109,10 +111,21 @@ def check_input_boundary(payload: dict[str, Any]) -> None:
         raise ValueError("purpose 必须是 debug/candidate 之一")
     if payload.get("formal_scoring_permitted") is not False:
         raise ValueError("formal_scoring_permitted 必须为 false（W2 未开通正式评分）")
-    if payload.get("csi") is not None or payload.get("level") is not None:
-        raise ValueError("csi / level 必须为 null（W2 不提供任何分值载荷）")
+    # csi / level 必须显式给出且为 null：删除字段后 .get() 返回 None 不得视为合法
+    for key in ("csi", "level"):
+        if key not in payload:
+            raise ValueError(f"载荷缺少显式 {key} 字段（必须为 null，禁止删除绕过）")
+        if payload[key] is not None:
+            raise ValueError(f"{key} 必须为 null（W2 不提供任何分值载荷）")
     if payload.get("status") not in VALID_STATUSES:
         raise ValueError("status 非法（仅 ok/not_evaluable/no_data/fault）")
+    if payload.get("time_basis") != "video_relative":
+        raise ValueError("time_basis 必须显式为 video_relative（时间基不得缺失或非法）")
+    gen = payload.get("generated_at")
+    if isinstance(gen, bool) or not isinstance(gen, (int, float)) or not math.isfinite(gen):
+        raise ValueError("generated_at 必须是合法 Unix 秒（有限数）")
+    if gen <= 0 or gen > 4_102_444_800:  # 2100-01-01 之前
+        raise ValueError("generated_at 超出合法 Unix 秒范围")
 
 
 def check_window_bounds(wid: Any, cfg: dict[str, Any]) -> None:
@@ -126,36 +139,36 @@ def check_window_bounds(wid: Any, cfg: dict[str, Any]) -> None:
     strict_int(wid["revision"], "window_id.revision", minimum=1, maximum=MAX_REVISION)
     canon = canonical_window_config(cfg)
     wf, step, fps = canon["window_frames"], canon["step_frames"], float(canon["fps"])
-    fs = wid.get("frame_start")
-    fe = wid.get("frame_end")
-    if fs is not None:
-        strict_int(fs, "window_id.frame_start")
-        if fs != index * step:
-            raise ValueError("frame_start 必须等于 index × step_frames")
-    if fe is not None:
-        strict_int(fe, "window_id.frame_end")
-        if fs is not None and fe != fs + wf - 1:
-            raise ValueError("frame_end 必须等于 frame_start + window_frames − 1")
+    # 帧边界必须显式给出（删除 frame_start/frame_end 不得跳过边界校验）
+    for key in ("frame_start", "frame_end", "start_ts", "end_ts"):
+        if key not in wid or wid[key] is None:
+            raise ValueError(f"window_id.{key} 必须显式给出（缺失不得绕过边界校验）")
+    fs = wid["frame_start"]
+    fe = wid["frame_end"]
+    strict_int(fs, "window_id.frame_start")
+    strict_int(fe, "window_id.frame_end")
+    if fs != index * step:
+        raise ValueError("frame_start 必须等于 index × step_frames")
+    if fe != fs + wf - 1:
+        raise ValueError("frame_end 必须等于 frame_start + window_frames − 1")
     for key, frame in (("start_ts", fs), ("end_ts", fe)):
-        v = wid.get(key)
-        if v is None or frame is None:
-            continue
+        v = wid[key]
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
             raise ValueError(f"window_id.{key} 必须是有限数")
         if abs(v - frame / fps) > 1e-4:
             raise ValueError(f"window_id.{key} 必须等于 frame_index / fps")
-    # 末次观测身份：必须与“实际 last_valid_frame”对应，不得一律以窗口末帧替代。
+    # 末次观测身份：必须与“实际 last_valid_frame”对应，不得一律以窗口末帧替代；
+    # last_valid_frame 与 last_valid_ts 必须成对出现（单侧缺失一律拒绝）。
     lvf = wid.get("last_valid_frame")
+    lvt = wid.get("last_valid_ts")
+    if (lvf is None) != (lvt is None):
+        raise ValueError("last_valid_frame 与 last_valid_ts 必须同时给出或同时为 null")
     if lvf is not None:
         strict_int(lvf, "window_id.last_valid_frame")
-        if fs is not None and lvf < fs:
+        if lvf < fs:
             raise ValueError("last_valid_frame 不得小于 frame_start")
-        if fe is not None and lvf > fe:
+        if lvf > fe:
             raise ValueError("last_valid_frame 不得大于 frame_end")
-    lvt = wid.get("last_valid_ts")
-    if lvt is not None:
-        if lvf is None:
-            raise ValueError("last_valid_ts 存在时 last_valid_frame 必须显式给出")
         if isinstance(lvt, bool) or not isinstance(lvt, (int, float)) or not math.isfinite(lvt):
             raise ValueError("window_id.last_valid_ts 必须是有限数")
         if abs(lvt - lvf / fps) > 1e-4:
@@ -274,6 +287,9 @@ def check_qualification(payload: dict[str, Any]) -> None:
             isinstance(inmv, bool) or not isinstance(inmv, (int, float)) or not math.isfinite(inmv)
         ):
             raise ValueError(f"域 {dim} 的 inmv 必须是有限数或 null")
+        # INMV 为 0–100 尺度候选分值：出现即必须在量程内（前端不做归一化，不静默钳制）
+        if inmv is not None and not (0 <= inmv <= 100):
+            raise ValueError(f"域 {dim} 的 inmv={inmv} 超出 0–100 候选分值量程，已拒绝")
         if dim == "D8":
             continue
         for key in ("local_eligible", "scoring_eligible"):
@@ -283,11 +299,17 @@ def check_qualification(payload: dict[str, Any]) -> None:
         scoring = m.get("scoring_eligible")
         if state == "degraded" and scoring is True:
             raise ValueError(f"域 {dim} degraded（降级）：降级值可展示但无评分资格，scoring_eligible 必须为 false")
-        # D2/D5 工程 pending（config_not_ready）与 D7 默认 pending：不得产生候选分值
+        # 缺失/未就绪域不得持有评分资格（伪装 valid 不得绕过 pending 限制）
+        if state in ("missing", "config_not_ready") and scoring is True:
+            raise ValueError(f"域 {dim} 状态 {state}：不得持有评分资格（scoring_eligible 必须为 false）")
+        # D2/D5 工程 pending 与 D7 默认 pending：不得产生候选分值
         if state == "config_not_ready" and inmv is not None:
             raise ValueError(f"域 {dim} 配置未就绪（pending）：不得产生候选分值（inmv 必须为 null）")
         if dim == "D7" and state == "missing" and inmv is not None:
             raise ValueError("D7 默认 pending（在线统计接线未完成）：不得产生候选分值（inmv 必须为 null）")
+        # D2/D5 接线未完成（M3 pending）：W2 载荷仅允许 config_not_ready，伪装 valid 一律拒绝
+        if dim in ("D2", "D5") and state != "config_not_ready":
+            raise ValueError(f"域 {dim} 工程 pending：W2 载荷 state 必须为 config_not_ready（拒绝伪装 {state}）")
 
     sets = payload.get("domain_sets", {})
     detail_missing = strict_detail_missing(payload)
@@ -311,6 +333,17 @@ def check_qualification(payload: dict[str, Any]) -> None:
             if entry.get("scoring_eligible") is not True:
                 raise ValueError(
                     f"scoring_eligible=false 的域 {d} 进入 V/V_score（非法资格结构，已拒绝）")
+        # V_score 成员必须具备完整有效候选分值（0–100 数值）：
+        # V 允许大于 V_score（归一化缺失的原始有效域保留在 V，不被错误删除）
+        for d in sorted(VS):
+            entry = metric_by_dim.get(d)
+            if entry is None:
+                raise ValueError(f"V_score 含域 {d} 但 metrics 无对应条目")
+            v = entry.get("inmv")
+            if not (isinstance(v, (int, float)) and not isinstance(v, bool)
+                    and math.isfinite(v) and 0 <= v <= 100):
+                raise ValueError(
+                    f"V_score 成员 {d} 的 inmv={v} 不是完整有效候选分值（必须 0–100 数值），已拒绝")
     else:
         # detail_missing：V/V_score 为未知占位，最终资格是生产时刻保存值的
         # 如实回放，不做集合级门槛推导（不得由服务端推断历史资格）
@@ -339,6 +372,10 @@ def check_qualification(payload: dict[str, Any]) -> None:
     # 门控与最终资格的粗一致性（允许 raw_gate 缺失的旧式载荷，不给默认推断）
     if raw_gate in ("fault", "unavailable") and final == "candidate_met":
         raise ValueError(f"{raw_gate} 门控载荷不得宣称候选资格满足")
+
+    # 窗口状态与候选资格矛盾：故障/无数据窗口不得宣称候选资格满足
+    if status in ("fault", "no_data") and final == "candidate_met":
+        raise ValueError(f"status={status} 与 candidate_met 矛盾（故障/无数据窗口无评分资格）")
 
     if status == "no_data":
         wid = payload.get("window_id", {})

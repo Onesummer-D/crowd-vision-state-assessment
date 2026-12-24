@@ -13,6 +13,8 @@
  * - 配置身份（scope）切换：顶栏下拉真实切换，页面数据随配置身份重载且无旧数据残留；
  * - 历史分页：独立 600 窗口数据集（第二服务实例）验证冻结快照自动翻页后的
  *   完整窗口列表渲染；
+ * - no_data 空态：已登记合法区域在当前 scope 完全没有结果窗口时，
+ *   第四态独立展示（非故障、非错误路径，区别于 status=no_data 窗口文件）；
  * - 视口 375/390/桌面无横向溢出；
  * - 连接失败无回退：服务终止后页面可见连接错误，绝不静默回退 fixture 数据；
  * - 断网语义：拦截并记录一切非本地请求（LAN 场景零外网依赖）。
@@ -103,12 +105,25 @@ wins = g.gen_zone_windows('PG', 'A', g.SCOPE_A_ID, g.CONFIG_A,
                           'csi-candidate-0.1', 'csi-rules-v3.1', 600, 'open')
 g.validate_dataset(wins)
 g._write_windows(out, 'PG', 'A', wins)
+# no_data 空态会话：区域 A/B 均已登记，仅 A 有结果窗口（B 完全无文件）
+nd_wins = g.gen_zone_windows('ND', 'A', g.SCOPE_A_ID, g.CONFIG_A,
+                             'csi-candidate-0.1', 'csi-rules-v3.1', 3, 'open')
+g.validate_dataset(nd_wins)
+g._write_windows(out, 'ND', 'A', nd_wins)
 g._write_manifest(out, [{
     'session_id': 'PG', 'label': '分页验收会话（600 窗口）',
     'recorded_at': '2026-12-18T12:00:00+08:00',
     'note': 'synthetic 历史分页验收数据集',
     'time_basis': 'video_relative', 'run_mode': 'replay',
     'zones': ['A'],
+    'scopes': [g.scope_meta('候选配置 A（10s 窗）', 'csi-candidate-0.1',
+                            'csi-rules-v3.1', g.CONFIG_A, g.SCOPE_A_ID)],
+}, {
+    'session_id': 'ND', 'label': 'no_data 空态验收会话',
+    'recorded_at': '2026-12-24T15:00:00+08:00',
+    'note': 'synthetic：已登记区域 B 在当前 scope 无结果窗口（第四态验收）',
+    'time_basis': 'video_relative', 'run_mode': 'replay',
+    'zones': ['A', 'B'],
     'scopes': [g.scope_meta('候选配置 A（10s 窗）', 'csi-candidate-0.1',
                             'csi-rules-v3.1', g.CONFIG_A, g.SCOPE_A_ID)],
 }])
@@ -215,6 +230,30 @@ try {
       optCount === 600, `option 数 ${optCount}，末窗 ${lastOpt.slice(0, 12)}`)
   } else {
     report('历史分页：600 窗口跨快照翻页后完整渲染（2 页 × 500/100）', false, '分页服务未启动')
+  }
+
+  /* 6b. no_data 空态：已登记合法区域（ND/B）在当前 scope 完全没有结果窗口时，
+   * 明确展示第四态空态卡（非故障、非错误路径、不置空汇总） */
+  if (pagingBase) {
+    await page.goto(`${pagingBase}/#/`, { waitUntil: 'networkidle0' })
+    await page.select('#global-session', 'ND')
+    await new Promise((r) => setTimeout(r, 1200))
+    const ndText = await page.evaluate(() => document.body.textContent ?? '')
+    const ndCards = await page.$$('.zone-card')
+    const ndCardTexts = await Promise.all(
+      ndCards.map((c) => c.evaluate((el) => el.textContent ?? '')))
+    const hasNdA = ndCardTexts.some((t) => t.includes('区域 A'))
+    const hasNdBNoData = ndCardTexts.some(
+      (t) => t.includes('区域 B') && t.includes('暂无数据') && t.includes('无结果窗口'))
+    report('no_data 空态：已登记无结果区域（ND/B）第四态独立展示（非故障/非错误路径）',
+      hasNdA && hasNdBNoData && !ndText.includes('同窗汇总 KPI 已置空'),
+      `卡片数 ${ndCards.length}`)
+    // 区分语义：no_data 不得混入错误清单或身份异常提示
+    report('no_data 空态：不进入错误清单、不构成身份异常',
+      !ndText.includes('身份异常') || ndText.includes('合法空结果'))
+  } else {
+    report('no_data 空态：已登记无结果区域（ND/B）第四态独立展示（非故障/非错误路径）',
+      false, '分页服务未启动')
   }
 
   /* 7. 质量诊断：逐区域合并视图可见且口径不误导 */

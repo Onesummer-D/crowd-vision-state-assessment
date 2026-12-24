@@ -96,9 +96,11 @@ class Repository:
         # scope 级区域清单（可选）：(session, scope) → 该配置身份下实际有结果的区域
         self._session_scope_zones: dict[tuple[str, str], list[str]] = {}
         # revision 水位：进程内已观察窗口身份 → (最高 revision, 对应该 revision 的
-        # 内容指纹)。删除/损坏已知最高 revision 后，低 revision 不得重新成为当前
-        # 结果（显式不可用）；同 revision 两次刷新间内容被替换 → 冲突（显式不可用）。
-        self._watermark: dict[WindowKey, tuple[int, str]] = {}
+        # 内容指纹；指纹 None 表示该 revision 曾以冲突内容被观察——冲突闩锁，
+        # 同 revision 旧内容不得自动恢复，仅接受严格更高的合法 revision)。
+        # 删除/损坏已知最高 revision 后，低 revision 不得重新成为当前结果；
+        # 同 revision 两次刷新间内容被替换 → 冲突（显式不可用）。
+        self._watermark: dict[WindowKey, tuple[int, str | None]] = {}
         self._unavailable: set[WindowKey] = set()
         # 刷新串行化：水位/冲突/发布视图统一提交，禁止并发 reload 交错
         self._reload_lock = threading.Lock()
@@ -134,6 +136,17 @@ class Repository:
         session_ids: set[str] = set()
         manifest_path = os.path.join(self._data_dir, "sessions.json")
         if not os.path.isfile(manifest_path):
+            if os.path.exists(manifest_path):
+                raise ApiError(
+                    500, "sessions.json 不是普通文件（可能是 FIFO/设备），拒绝阻塞读取"
+                )
+            if self._session_ids:
+                # 已登记会话清单消失：不得静默发布空登记结构（旧视图保留，
+                # 刷新显式失败，由 reload 统一标记 last_reload_ok=False）
+                raise ApiError(
+                    500, "sessions.json 已登记但消失：保留旧发布视图并显式标记刷新失败"
+                )
+            # 首次加载且无登记：合法空起始状态
             return manifest, scopes, session_zones, session_scopes, session_scope_zones
         if os.path.islink(manifest_path):
             raise ApiError(500, "sessions.json 不允许为符号链接")
@@ -278,41 +291,51 @@ class Repository:
             # 目录遍历错误不得静默遗漏：显式失败，旧视图保留
             raise ApiError(500, f"数据目录遍历失败: {e.strerror or type(e).__name__}")
 
-        for root, _dirs, names in os.walk(self.data_dir, onerror=_walk_error):
-            # 子目录真实路径校验：符号链接目录不得逃逸数据根（walk 默认不跟随，
-            # 此处再作显式防护，防平台差异）
-            if os.path.realpath(root) != self._data_dir_real and not os.path.realpath(
-                root
-            ).startswith(self._data_dir_real + os.sep):
-                raise ApiError(500, "数据目录子路径越界")
-            for name in sorted(names):
-                if not name.endswith(".json") or name == "sessions.json":
-                    continue  # 半写/临时文件（如 .tmp、.partial）天然被忽略
-                if report.files_seen >= MAX_FILES:
-                    self._last_reload_ok = False
-                    self._last_reload_error = (
-                        f"数据文件数量超过上限 {MAX_FILES}（已见 {report.files_seen}）"
-                    )
-                    raise ApiError(500, "数据文件数量超过上限")
-                full = os.path.join(root, name)
-                rel = os.path.relpath(full, self.data_dir)
-                report.files_seen += 1
-                try:
-                    if os.path.islink(full):
-                        raise ApiError(500, "符号链接被拒绝")
-                    payload = strict_loads(self._read_bounded(full, MAX_FILE_BYTES))
-                    reject_non_finite(payload)
-                    key, revision = self._identity_of(
-                        payload, scopes=scopes,
-                        session_zones=session_zones, session_scopes=session_scopes,
-                        session_scope_zones=session_scope_zones,
-                    )
-                except (OSError, ApiError, KeyError, TypeError, ValueError) as e:
-                    detail = e.detail if isinstance(e, ApiError) else str(e) or "identity 字段缺失或类型非法"
-                    report.corrupted.append(f"{rel}: {detail}")
-                    continue
-                raw.setdefault(key, []).append((revision, canonical_hash(payload), payload, rel))
-                report.files_loaded += 1
+        try:
+            for root, _dirs, names in os.walk(self.data_dir, onerror=_walk_error):
+                # 子目录真实路径校验：符号链接目录不得逃逸数据根（walk 默认不跟随，
+                # 此处再作显式防护，防平台差异）
+                if os.path.realpath(root) != self._data_dir_real and not os.path.realpath(
+                    root
+                ).startswith(self._data_dir_real + os.sep):
+                    raise ApiError(500, "数据目录子路径越界")
+                for name in sorted(names):
+                    if not name.endswith(".json") or name == "sessions.json":
+                        continue  # 半写/临时文件（如 .tmp、.partial）天然被忽略
+                    if report.files_seen >= MAX_FILES:
+                        raise ApiError(
+                            500, f"数据文件数量超过上限 {MAX_FILES}（已见 {report.files_seen}）"
+                        )
+                    full = os.path.join(root, name)
+                    rel = os.path.relpath(full, self.data_dir)
+                    report.files_seen += 1
+                    try:
+                        if os.path.islink(full):
+                            raise ApiError(500, "符号链接被拒绝")
+                        payload = strict_loads(self._read_bounded(full, MAX_FILE_BYTES))
+                        reject_non_finite(payload)
+                        key, revision = self._identity_of(
+                            payload, scopes=scopes,
+                            session_zones=session_zones, session_scopes=session_scopes,
+                            session_scope_zones=session_scope_zones,
+                        )
+                    except (OSError, ApiError, KeyError, TypeError, ValueError) as e:
+                        detail = e.detail if isinstance(e, ApiError) else str(e) or "identity 字段缺失或类型非法"
+                        report.corrupted.append(f"{rel}: {detail}")
+                        continue
+                    raw.setdefault(key, []).append((revision, canonical_hash(payload), payload, rel))
+                    report.files_loaded += 1
+        except Exception as e:
+            # 目录遍历/扫描异常统一显式登记刷新失败（旧发布视图保留），
+            # 不得留下“发布成功但扫描半途失败”的中间状态
+            with self._lock:
+                self._last_reload_ok = False
+                self._last_reload_error = (
+                    e.detail if isinstance(e, ApiError) else f"{type(e).__name__}: {e}"
+                )
+            if isinstance(e, ApiError):
+                raise
+            raise ApiError(500, f"数据目录扫描失败: {self._last_reload_error}") from e
 
         windows: dict[WindowKey, WindowRecord] = {}
         unavailable: set[WindowKey] = set()
@@ -320,6 +343,7 @@ class Repository:
         for key, items in raw.items():
             by_rev: dict[int, dict[str, tuple[str, dict[str, Any], str]]] = {}
             conflict = False
+            observed_rev = max(t[0] for t in items)
             # 明确排序键：绝不比较载荷字典本身
             for revision, chash, payload, rel in sorted(items, key=lambda t: (t[0], t[1])):
                 bucket = by_rev.setdefault(revision, {})
@@ -329,18 +353,23 @@ class Repository:
                     conflict = True  # 同 revision 不同内容
                     break
                 bucket[chash] = (chash, payload, rel)
+            prev = self._watermark.get(key)
             if conflict:
                 conflicts.add(key)
                 report.conflicts.append(
                     f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
                     "（同 revision 不同内容）"
                 )
+                # 关键：冲突同样推进观察水位（指纹 None = 冲突闩锁）。否则冲突后
+                # 直接删除高 revision 文件，低 revision 会重新被接受（旧修订回退
+                # 冒充当前结果）。仅在观察到不低于已知水位的 revision 时推进。
+                if prev is None or observed_rev >= prev[0]:
+                    self._watermark[key] = (observed_rev, None)
                 continue
             win_rev = max(by_rev)
             chash, payload, _rel = by_rev[win_rev][next(iter(by_rev[win_rev]))]
             report.superseded += sum(len(v) for r, v in by_rev.items() if r < win_rev)
             # revision 身份水位：与已观察的 (最高 revision, 内容指纹) 对账
-            prev = self._watermark.get(key)
             if prev is not None:
                 prev_rev, prev_hash = prev
                 if win_rev < prev_rev:
@@ -349,13 +378,24 @@ class Repository:
                     unavailable.add(key)
                     report.superseded += 1
                     continue
+                if win_rev == prev_rev and prev_hash is None:
+                    # 冲突闩锁：该 revision 曾以冲突内容被观察，同 revision 的
+                    # 旧内容不得自动恢复，等待严格更高的合法 revision
+                    conflicts.add(key)
+                    report.conflicts.append(
+                        f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
+                        "（冲突未解除：同 revision 未恢复唯一内容）"
+                    )
+                    continue
                 if win_rev == prev_rev and chash != prev_hash:
                     # 同一 revision 两次刷新之间被替换为不同内容：按冲突显式不可用
+                    # 并闩锁该 revision（恢复原内容同样不得自动通过）
                     conflicts.add(key)
                     report.conflicts.append(
                         f"{key.session_id}/{key.zone_id}/{key.scope}#{key.index}"
                         "（同 revision 跨刷新内容替换）"
                     )
+                    self._watermark[key] = (win_rev, None)
                     continue
             self._watermark[key] = (win_rev, chash)
             detail_missing = bool(payload.get("detail_missing", False))

@@ -80,6 +80,10 @@ export class HttpProvider implements DataProvider {
   private scopeMetaById = new Map<string, ScopeMeta | null>()
   /** 按会话记忆的配置身份选择：S1/scope B → S2 → S1 往返不丢失各自身份 */
   private scopeBySession = new Map<string, string>()
+  /** 窗口 revision 水位：已核验身份窗口 → 已观察最高 revision。
+   *  陈旧响应（revision 低于水位）一律拒绝；仅在整体验证与映射通过后提交，
+   *  防止半验证状态污染水位。键含 scope：切换配置身份后旧 scope 水位不串扰。 */
+  private windowRevWatermark = new Map<string, number>()
 
   constructor(
     private baseUrl: string = '',
@@ -282,6 +286,51 @@ export class HttpProvider implements DataProvider {
     )
   }
 
+  /** 窗口边界时间身份核验：帧/时间基与末次观测字段必须显式给出且自洽
+   *  （服务端已强制 frame/fps 口径，此处防止错绑/半写载荷进入视图） */
+  private verifyWindowId(body: Record<string, unknown>, scope: string): void {
+    const wid = (body.window_id ?? null) as Record<string, unknown> | null
+    if (!wid) throw new Error('窗口载荷缺少 window_id，已拒绝')
+    const rev = wid.revision
+    if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
+      throw new Error(`窗口 revision 非法：${String(rev)}（须为正整数），已拒绝`)
+    }
+    const idx = wid.index
+    if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) {
+      throw new Error(`窗口 index 非法：${String(idx)}（须为非负整数），已拒绝`)
+    }
+    for (const key of ['frame_start', 'frame_end', 'start_ts', 'end_ts'] as const) {
+      if (wid[key] === null || wid[key] === undefined) {
+        throw new Error(`window_id.${key} 缺失（边界时间身份必须显式给出），已拒绝`)
+      }
+    }
+    const fs = wid.frame_start as number
+    const fe = wid.frame_end as number
+    if (!Number.isInteger(fs) || !Number.isInteger(fe) || fe < fs) {
+      throw new Error(`窗口帧边界非法：frame_start=${String(fs)} frame_end=${String(fe)}，已拒绝`)
+    }
+    const st = wid.start_ts as number
+    const et = wid.end_ts as number
+    if (!Number.isFinite(st) || !Number.isFinite(et) || et < st) {
+      throw new Error(`窗口时间边界非法：start_ts=${String(st)} end_ts=${String(et)}，已拒绝`)
+    }
+    const lvf = wid.last_valid_frame
+    const lvt = wid.last_valid_ts
+    if ((lvf === null || lvf === undefined) !== (lvt === null || lvt === undefined)) {
+      throw new Error('last_valid_frame / last_valid_ts 必须成对出现（单侧缺失即拒），已拒绝')
+    }
+    if (lvf !== null && lvf !== undefined) {
+      const meta = this.metaOf(scope)
+      const fps = (meta.windowConfig as { fps?: unknown }).fps
+      if (!Number.isFinite(fps) || (fps as number) <= 0) {
+        throw new Error('已登记 window_config.fps 非法，无法核验末次观测时间身份，已拒绝')
+      }
+      if (Math.abs((lvt as number) - (lvf as number) / (fps as number)) > 1e-3) {
+        throw new Error('last_valid_ts 与 last_valid_frame/fps 不一致（末次观测时间身份错绑），已拒绝')
+      }
+    }
+  }
+
   private async fetchWindow(
     sessionId: string, zoneId: string, index: number | null,
   ): Promise<WindowFetchResult> {
@@ -292,27 +341,44 @@ export class HttpProvider implements DataProvider {
     const body = await this.getJson(`/result/${index === null ? 'latest' : 'window'}?${q}`)
     if (isEmptyPayload(body)) {
       // 200/no_data 是合法业务空结果：核验回显身份后以联合结果的 no_data 分支返回，
-      // 绝不抛普通 Error（合法无数据区域不得进入错误处理路径，四态分离）
+      // 绝不抛普通 Error（合法无数据区域不得进入错误处理路径，四态分离）。
+      // 合法 no_data 同样核验配置身份回显，不得跳过。
       const ndIdent = (body.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
       if (ndIdent.session_id !== sessionId || ndIdent.zone_id !== zoneId ||
           ndIdent.scope !== scope) {
         throw new Error('no_data 响应身份与请求不符，已拒绝')
       }
+      this.verifyScopeIdentityEcho(body, scope, 'result/no_data')
       return { kind: 'no_data', sessionId, zoneId, scopeId: scope }
     }
     this.verifyIdentity(body, sessionId, zoneId, scope)
     // 三配置身份内容对账：载荷顶层 config 三元组必须与已登记 scope 一致
     this.verifyPayloadConfig(body, scope)
+    // 窗口边界时间身份核验（revision/index/帧边界/时间基/末次观测成对）
+    this.verifyWindowId(body, scope)
     // 指定窗口请求：回显序号必须与请求一致（防 A/B 响应互换类错配）
-    if (index !== null) {
-      const echo = (body.window_id ?? {}) as { index?: unknown }
-      if (echo.index !== index) {
-        throw new Error(
-          `窗口序号回显不符：请求 index=${index}，返回 ${String(echo.index)}，已拒绝`,
-        )
-      }
+    const echoIndex = (body.window_id as { index?: unknown }).index
+    if (index !== null && echoIndex !== index) {
+      throw new Error(
+        `窗口序号回显不符：请求 index=${index}，返回 ${String(echoIndex)}，已拒绝`,
+      )
     }
-    return { kind: 'ok', snapshot: mapWindow(sessionId, zoneId, body) }
+    // revision 水位：陈旧响应（低于已观察最高 revision）一律拒绝。
+    // 注意：整体验证与映射全部通过后才提交水位，半验证状态不得污染水位。
+    const rev = (body.window_id as { revision: number }).revision
+    const wmKey = `${sessionId}/${zoneId}/${scope}/${String(echoIndex)}`
+    const prevRev = this.windowRevWatermark.get(wmKey)
+    if (prevRev !== undefined && rev < prevRev) {
+      throw new Error(
+        `窗口 revision 回退：index=${String(echoIndex)} 已观察 revision=${prevRev}，` +
+        `收到 revision=${rev}（陈旧响应，已拒绝）`,
+      )
+    }
+    const snapshot = mapWindow(sessionId, zoneId, body)
+    if (prevRev === undefined || rev > prevRev) {
+      this.windowRevWatermark.set(wmKey, rev)
+    }
+    return { kind: 'ok', snapshot }
   }
 
   async latestSnapshot(sessionId: string, zoneId: string): Promise<WindowFetchResult> {
@@ -397,24 +463,27 @@ export class HttpProvider implements DataProvider {
         throw new Error('series 续页快照 token 变更，冻结视图被破坏，已拒绝')
       }
       token = pageToken
-      // total 必须为非负整数（布尔/浮点/负数/缺失一律拒绝，不静默猜测）
+      // total 必须为非负整数且有界（布尔/浮点/负数/缺失/超大一律拒绝，不静默猜测）
       const bt = body.total
-      if (typeof bt !== 'number' || !Number.isInteger(bt) || bt < 0) {
-        throw new Error(`series total 非法：${String(bt)}（必须为非负整数），已拒绝`)
+      if (typeof bt !== 'number' || !Number.isInteger(bt) || bt < 0 || bt > 1_000_000) {
+        throw new Error(`series total 非法：${String(bt)}（必须为非负有界整数），已拒绝`)
       }
       const bodyTotal: number = bt
       if (total >= 0 && bodyTotal !== total) {
         throw new Error(`series total 不一致：首屏 ${total}，续页 ${bodyTotal}，已拒绝`)
       }
       total = bodyTotal
-      const page = (body.points as Record<string, unknown>[] | undefined) ?? []
+      if (!Array.isArray(body.points)) {
+        throw new Error('series 响应缺少 points 数组（不得静默按空页处理），已拒绝')
+      }
+      const page = body.points as Record<string, unknown>[]
       if (page.length > PAGE_SIZE) {
         throw new Error(`series 页长度 ${page.length} 超出 limit=${PAGE_SIZE}，已拒绝`)
       }
       for (const pt of page) {
         const idx = pt.index
-        if (typeof idx !== 'number' || !Number.isInteger(idx)) {
-          throw new Error('series 点缺少严格整数 index，已拒绝')
+        if (typeof idx !== 'number' || !Number.isInteger(idx) || idx < 0) {
+          throw new Error('series 点缺少非负严格整数 index，已拒绝')
         }
         const rev = pt.revision
         if (typeof rev !== 'number' || !Number.isInteger(rev) || rev < 1) {
@@ -465,7 +534,7 @@ export class HttpProvider implements DataProvider {
       // 当前窗口质量（/quality/latest，区域级合同来源）与历史窗口状态
       // 统计（series）分离消费，身份逐项核验。
       // 单区域当前质量服务显式拒绝（如序列冲突 500）→ 该问题可见，报告不崩溃。
-      let qBody: Record<string, unknown>
+      let qBody: Record<string, unknown> | null = null
       try {
         qBody = await this.getJson(
           `/quality/latest?session_id=${encodeURIComponent(sessionId)}` +
@@ -480,25 +549,45 @@ export class HttpProvider implements DataProvider {
           impact: '该错误仅作用于当前质量；历史窗口状态统计仍独立消费',
           exclusionReason: 'quality/latest 服务显式拒绝',
         })
-        qBody = { status: 'no_data',
-                  identity: { session_id: sessionId, zone_id: z, scope: pinnedScope } }
+        // 不得构造伪造 no_data 字典：失败即失败，错误原因已如实表达
+        qBody = null
       }
-      if (!isEmptyPayload(qBody)) {
-        const qIdent = (qBody.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
-        if (qIdent.session_id !== sessionId || qIdent.zone_id !== z ||
-            qIdent.scope !== pinnedScope) {
-          throw new Error('quality/latest 响应身份与请求不符，已拒绝')
+      // 身份核验纳入单区域容错：某一区域响应身份错配只影响该区域，
+      // 其他合法区域仍正常入报告（不整体崩溃）
+      let qIdentityOk = false
+      if (qBody !== null) {
+        try {
+          const qIdent = (qBody.identity ?? {}) as { session_id?: string; zone_id?: string; scope?: string }
+          if (qIdent.session_id !== sessionId || qIdent.zone_id !== z ||
+              qIdent.scope !== pinnedScope) {
+            throw new Error('quality/latest 响应身份与请求不符，已拒绝')
+          }
+          // 合法 no_data 同样核验配置身份回显，不得跳过
+          this.verifyScopeIdentityEcho(qBody, pinnedScope, 'quality/latest')
+          qIdentityOk = true
+        } catch (e) {
+          issues.push({
+            zoneId: z,
+            severity: 'critical',
+            code: 'latest_quality_identity_mismatch',
+            message: `区域 ${z} 当前质量身份核验失败：${e instanceof Error ? e.message : String(e)}`,
+            impact: '该区域当前质量不进入报告；历史窗口状态统计仍独立消费',
+            exclusionReason: 'quality/latest 身份核验拒绝',
+          })
         }
-        this.verifyScopeIdentityEcho(qBody, pinnedScope, 'quality/latest')
+      }
+      if (qBody !== null && qIdentityOk && !isEmptyPayload(qBody)) {
         const q = (qBody.quality ?? null) as Record<string, unknown> | null
         if (q && q.usable === false) {
           const cov = typeof q.valid_frame_coverage === 'number'
             ? `，有效帧覆盖率 ${q.valid_frame_coverage}` : ''
+          const wst = typeof qBody.window_status === 'string'
+            ? `（window_status=${qBody.window_status}）` : ''
           issues.push({
             zoneId: z,
             severity: 'critical',
             code: 'latest_quality_unusable',
-            message: `区域 ${z} 最新窗口质量不可用${cov}`,
+            message: `区域 ${z} 最新窗口质量不可用${cov}${wst}`,
             impact: '最新窗口不进入有效域集合，候选评分资格按门控表达',
             exclusionReason: 'quality.usable=false',
           })

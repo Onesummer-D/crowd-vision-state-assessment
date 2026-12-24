@@ -57,13 +57,16 @@ function statusOf(p: Record<string, unknown>): ZoneStatus {
   return st as ZoneStatus
 }
 
-/** 正式评分纪律：非空 csi/level、非 false 许可一律抛错（不以钳制掩盖非法载荷） */
+/** 正式评分纪律：csi/level 必须显式存在且为 null（删除字段不得绕过检查）、
+ * 非 false 许可一律抛错（不以钳制掩盖非法载荷） */
 function assertFormalDiscipline(p: Record<string, unknown>): void {
-  if (p.csi !== null && p.csi !== undefined) {
-    throw new Error(`载荷含非空 csi=${String(p.csi)}：W2 正式评分未开通，已拒绝`)
-  }
-  if (p.level !== null && p.level !== undefined) {
-    throw new Error(`载荷含非空 level=${String(p.level)}：W2 正式评分未开通，已拒绝`)
+  for (const key of ['csi', 'level'] as const) {
+    if (!(key in p)) {
+      throw new Error(`载荷缺少显式 ${key} 字段（必须为 null，删除字段不得绕过检查），已拒绝`)
+    }
+    if (p[key] !== null) {
+      throw new Error(`载荷含非空 ${key}=${String(p[key])}：W2 正式评分未开通，已拒绝`)
+    }
   }
   if (p.formal_scoring_permitted !== false) {
     throw new Error(
@@ -125,12 +128,15 @@ function mapMetric(m: MetricPayload): DomainRecord | null {
     key && raw && typeof raw[key] === 'number' && Number.isFinite(raw[key] as number)
       ? (raw[key] as number)
       : null
-  // 域级双资格（local_eligible / scoring_eligible）：出现则必须是严格布尔，
-  // 缺失仅允许于 D8（独立诊断域不参与资格判定）；绝不以猜测式默认值掩盖
-  for (const key of ['local_eligible', 'scoring_eligible'] as const) {
-    const v = m[key]
-    if (v !== undefined && typeof v !== 'boolean') {
-      throw new Error(`域 ${dim} 的 ${key} 非法：${String(v)}（必须是布尔），已拒绝`)
+  // 域级双资格（local_eligible / scoring_eligible）：非 D8 域必须显式给出
+  // 严格布尔（D8 为独立诊断域不参与资格判定）；绝不以猜测式默认值掩盖
+  if (dim !== 'D8') {
+    for (const key of ['local_eligible', 'scoring_eligible'] as const) {
+      if (typeof m[key] !== 'boolean') {
+        throw new Error(
+          `域 ${dim} 缺少布尔型 ${key}（域级双资格必须显式给出），已拒绝`,
+        )
+      }
     }
   }
   const rec: DomainRecord = {
@@ -202,8 +208,34 @@ export function mapWindow(
 
   const num = (v: unknown): number | null =>
     typeof v === 'number' && Number.isFinite(v) ? v : null
-  const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-  const detailMissing = Boolean(p.detail_missing)
+  // 集合成员严格字符串：非字符串成员一律拒绝（与服务端 SET_DIMS 词表口径一致），
+  // 不得静默过滤后继续映射
+  const strs = (v: unknown): string[] => {
+    if (v === null || v === undefined) return []
+    if (!Array.isArray(v)) throw new Error('domain_sets 必须是数组，已拒绝')
+    for (const x of v) {
+      if (typeof x !== 'string') {
+        throw new Error(`domain_sets 含非字符串成员：${String(x)}，已拒绝`)
+      }
+    }
+    return v as string[]
+  }
+  // detail_missing 严格布尔：字符串 "false" 不得经 Boolean() 转换为 true
+  const dmRaw = p.detail_missing
+  if (dmRaw !== undefined && typeof dmRaw !== 'boolean') {
+    throw new Error(`detail_missing 必须是严格布尔（字符串不得绕过集合校验），已拒绝`)
+  }
+  const detailMissing = dmRaw === true
+  // 非 detail_missing 窗口：V/V_score 必须显式给出（null 一律拒绝，不得借
+  // “未知占位”语义绕过集合校验；真实空集合用 [] 表达）
+  const strictSets = (v: unknown, key: 'V' | 'V_score'): string[] => {
+    if (v === null || v === undefined) {
+      throw new Error(
+        `domain_sets.${key} 为 null 但 detail_missing=false（未知占位仅限历史明细缺失窗口），已拒绝`,
+      )
+    }
+    return strs(v)
+  }
 
   const headcount = num(counts.headcount)
   const areaM2 = num(counts.area_m2)
@@ -231,10 +263,11 @@ export function mapWindow(
       .map(mapMetric)
       .filter((d): d is DomainRecord => d !== null),
     applicableDims: strs(sets.A),
-    // detail_missing：V/V_score 未知（null），不得误读为真实空集合；
-    // 其余窗口按服务端保存的资格如实回放（含历史窗口）
-    validDims: detailMissing ? [] : (sets.V === null ? [] : strs(sets.V)),
-    scoredDims: detailMissing ? [] : (sets.V_score === null ? [] : strs(sets.V_score)),
+    // detail_missing：V/V_score 未知（null → 未知占位 + historicalReplay），
+    // 不得误读为真实空集合；非 detail_missing 窗口 V/V_score 为 null 一律拒绝
+    // （未知占位仅限历史明细缺失窗口，不得用来绕过集合语义校验）
+    validDims: detailMissing ? [] : strictSets(sets.V, 'V'),
+    scoredDims: detailMissing ? [] : strictSets(sets.V_score, 'V_score'),
     criticalDims: strs(sets.critical),
     historicalReplay: detailMissing || undefined,
     rawGateState: typeof p.raw_gate_state === 'string' ? p.raw_gate_state : null,
@@ -253,15 +286,16 @@ function assertFormalSnapshot(
   return { csi: null, level: null, formalScoringPermitted: false }
 }
 
-/** 数据来源 / 运行方式 / 算法用途三独立维度（载荷顶层字段）；语义非法时抛错，不静默猜测 */
+/** 数据来源 / 运行方式 / 算法用途三独立维度（载荷顶层字段）；语义非法时抛错，不静默猜测。
+ * W2 范围收紧：仅接受 synthetic 来源与 replay 运行方式（authorized/live 不在 W2 范围） */
 function mapTripleDim(p: Record<string, unknown>): Pick<ZoneWindowSnapshot, 'origin' | 'runMode' | 'purpose'> {
   const origin = p.data_origin
-  if (origin !== 'synthetic' && origin !== 'authorized') {
-    throw new Error(`非法数据来源身份：${String(origin)}（仅允许 synthetic/authorized）`)
+  if (origin !== 'synthetic') {
+    throw new Error(`非法数据来源身份：${String(origin)}（W2 仅允许 synthetic），已拒绝`)
   }
   const runMode = p.run_mode
-  if (runMode !== 'replay' && runMode !== 'live') {
-    throw new Error(`非法运行方式身份：${String(runMode)}（仅允许 replay/live）`)
+  if (runMode !== 'replay') {
+    throw new Error(`非法运行方式身份：${String(runMode)}（W2 仅允许 replay），已拒绝`)
   }
   const purpose = p.purpose
   if (purpose !== 'debug' && purpose !== 'candidate') {
@@ -281,11 +315,25 @@ function mapHumanReview(
     | { recommended?: boolean; evidence_checked?: boolean; note?: string }
     | null
   if (!hr) return { humanReview: null }
-  // 全局故障期间证据不可靠：即使双布尔为真也不得提升为人工核查提示
+  // 无观测数据窗口：不得展示人工核查提示（没有证据基础）
+  if (p.status === 'no_data') {
+    return {
+      humanReview: null,
+      humanReviewSuppressed: '无观测数据窗口：人工核查提示按纪律抑制展示',
+    }
+  }
+  // 设备故障期间证据不可靠：即使双布尔为真也不得提升为人工核查提示
   if (p.status === 'fault') {
     return {
       humanReview: null,
       humanReviewSuppressed: '设备故障期间证据不可靠，人工核查提示按纪律抑制展示',
+    }
+  }
+  // 原始门控不可用（全局质量不可靠）：即使双布尔为真也不得提升为人工核查提示
+  if (p.raw_gate_state === 'fault' || p.raw_gate_state === 'unavailable') {
+    return {
+      humanReview: null,
+      humanReviewSuppressed: '全局质量不可靠（原始门控不可用），人工核查提示按纪律抑制展示',
     }
   }
   if (hr.recommended === true && hr.evidence_checked === true) {

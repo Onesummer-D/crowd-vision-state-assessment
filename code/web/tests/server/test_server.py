@@ -71,11 +71,14 @@ class ServerCase(unittest.TestCase):
     def write_window(
         data_dir: str, session: str, zone: str, index: int,
         scope_id: str, payload: dict, revision: int = 1,
+        drop: tuple[str, ...] = (),
     ) -> str:
         """向数据目录写入一个结果文件并触发服务重载。
 
         载荷必须满足 W2 输入边界与配置身份核验：以生成器 base_window 为底、
         调用方字段覆盖（默认 scope A / 配置 A，身份取自内容而非路径）。
+        drop：合并后真正删除顶层字段，用于“字段缺失即拒”反例（合并语义下
+        调用方 del 会被 base 回填，必须由写盘方移除）。
         """
         d = os.path.join(data_dir, session, zone)
         os.makedirs(d, exist_ok=True)
@@ -88,6 +91,8 @@ class ServerCase(unittest.TestCase):
                                "peak_headcount": 9, "peak_density": 0.075})
         base.setdefault("domain_sets", {"A": [], "V": [], "V_score": [], "critical": []})
         body = {**base, **payload}
+        for k in drop:
+            body.pop(k, None)
         with open(path, "w", encoding="utf-8") as f:
             json.dump(body, f, ensure_ascii=False)
         return path
@@ -367,9 +372,11 @@ class ServerCase(unittest.TestCase):
 
         # 数据修订：追加一个新窗口并 reload，真实视图已变化
         scope = gen_synthetic.SCOPE_A_ID
+        # 载荷以 base_window 为底：不得整体覆盖 window_id 丢掉边界身份
+        # （frame_start/end、start_ts/end_ts、last_valid 成对是 v0.3 输入合同必填项）
         self.write_window(self.data_dir, "S1", "A", 12, scope, {
-            "status": "ok", "headcount": 7, "generated_at": 399.0,
-            "window_id": {"index": 12, "revision": 1},
+            "status": "ok", "counts": {"headcount": 7},
+            "generated_at": 399.0,
         }, revision=1)
         self.reload_repo()
         code, live = self._series("")
@@ -644,6 +651,13 @@ class ServerCase(unittest.TestCase):
         upd["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
         upd["counts"].update({"headcount": 5, "area_m2": 120.0, "frames_valid": 291,
                               "peak_headcount": 9, "peak_density": 0.075})
+        # write_window 与数据集复用同一路径：先备份原始数据集文件字节，
+        # finally 中恢复（不得因本用例销毁数据集窗口，污染后续用例）
+        target = os.path.join(
+            self.data_dir, "S1", "A",
+            f"w_{1:04d}.{scope.split('-')[-1][:8]}.json")
+        with open(target, "rb") as f:
+            orig_bytes = f.read()
         path = self.write_window(self.data_dir, "S1", "A", 1, scope, upd, revision=2)
         try:
             self.reload_repo()
@@ -656,7 +670,8 @@ class ServerCase(unittest.TestCase):
                 f"/result/window?session_id=S1&zone_id=A&scope={scope}&index=1")
             self.assertEqual(body["window_id"]["revision"], 2)
         finally:
-            os.remove(path)
+            with open(path, "wb") as f:
+                f.write(orig_bytes)
             self.reload_repo()
 
     def test_snapshot_bytes_budget_and_count_limit(self) -> None:
@@ -1391,6 +1406,192 @@ class ServerCase(unittest.TestCase):
         finally:
             os.remove(path)
             self.reload_repo()
+
+    # ---------- 终审收口反例（2026-12-24）：输入合同漏检 / 首次高修订冲突 / 刷新边界 ----------
+
+    def test_input_contract_bypass_rejected(self) -> None:
+        # A 组：任务书列出的全部绕过路径必须真正在仓储入口封闭（隔离 + 不发布）
+        scope = gen_synthetic.SCOPE_A_ID
+        # (index, 载荷, 写盘时真正删除的顶层字段)：合并语义下顶层删除必须
+        # 经由 write_window 的 drop 完成，否则会被 base_window 回填
+        payloads: list[tuple[int, dict, tuple[str, ...]]] = []
+        # 85: 删除帧/时间边界四元组（不得跳过边界校验；window_id 整体覆盖即可表达）
+        p85 = self._candidate_met_payload(85)
+        for k in ("frame_start", "frame_end", "start_ts", "end_ts"):
+            del p85["window_id"][k]
+        payloads.append((85, p85, ()))
+        # 86: last_valid_frame 有值、last_valid_ts 为 null（不成对即拒）
+        p86 = self._candidate_met_payload(86)
+        p86["window_id"]["last_valid_ts"] = None
+        payloads.append((86, p86, ()))
+        # 87: 删除 time_basis（时间基不得缺失）
+        payloads.append((87, self._candidate_met_payload(87), ("time_basis",)))
+        # 88: generated_at 类型非法（字符串不得通过存在性检查）
+        p88 = self._candidate_met_payload(88, generated_at="now")
+        payloads.append((88, p88, ()))
+        # 89/90: 删除正式 csi / level 字段（缺失不得绕过 null 检查）
+        payloads.append((89, self._candidate_met_payload(89), ("csi",)))
+        payloads.append((90, self._candidate_met_payload(90), ("level",)))
+        # 91: D2 工程 pending 伪装 valid + 候选分值 + 评分资格
+        p91 = self._candidate_met_payload(91)
+        p91["raw_gate_state"] = None
+        p91["final_qualification"] = None
+        m91 = gen_synthetic.metric_ok("D2", "flow_ratio",
+                                      {"flow_ratio": 0.5, "unit": "1"}, 0.5, "forward")
+        p91["metrics"] = [m91]
+        p91["domain_sets"] = {"A": ["D2"], "V": ["D2"], "V_score": ["D2"], "critical": ["D2"]}
+        payloads.append((91, p91, ()))
+        # 92: D4 缺失（missing）却持有评分资格
+        p92 = self._candidate_met_payload(92)
+        for m in p92["metrics"]:
+            if m["dim"] == "D4":
+                m["state"] = "missing"
+                m["scoring_eligible"] = True
+                m["inmv"] = None
+        payloads.append((92, p92, ()))
+        # 93: V_score 成员 INMV 超过 100（不得静默钳制）
+        p93 = self._candidate_met_payload(93)
+        for m in p93["metrics"]:
+            if m["dim"] == "D3":
+                m["inmv"] = 130
+        payloads.append((93, p93, ()))
+        # 94: V_score 成员 INMV=null（非完整有效候选分值）
+        p94 = self._candidate_met_payload(94)
+        for m in p94["metrics"]:
+            if m["dim"] == "D3":
+                m["inmv"] = None
+        payloads.append((94, p94, ()))
+        # 95: status=fault 与 candidate_met 矛盾（故障窗口无评分资格）
+        p95 = self._candidate_met_payload(95, status="fault")
+        payloads.append((95, p95, ()))
+
+        paths = [self.write_window(self.data_dir, "S1", "A", i, scope, p, drop=d)
+                 for i, p, d in payloads]
+        self.reload_repo()
+        try:
+            _, health = self.get("/health")
+            self.assertGreaterEqual(health["corrupted_files"], 11,
+                "11 组输入合同绕过载荷必须全部被入口拒绝")
+            for i, _p, _d in payloads:
+                code, _ = self.get(
+                    f"/result/window?session_id=S1&zone_id=A&scope={scope}&index={i}")
+                self.assertEqual(code, 404, f"输入合同非法窗口 index={i} 不得发布")
+        finally:
+            for p in paths:
+                os.remove(p)
+            self.reload_repo()
+
+    def test_first_scan_high_revision_conflict_no_fallback(self) -> None:
+        # B 组核心：首次扫描即出现两份同 revision 不同内容 → 冲突水位必须记录；
+        # 随后删除全部高 revision 文件，低 revision 不得重新成为当前结果；
+        # 仅严格更高的合法 revision 可以恢复。
+        rev1 = self._write_revision_file("S1", "A", 96, 1)
+        rev2a = self._write_revision_file("S1", "A", 96, 2, tag=".a")
+        rev2b = self._write_revision_file("S1", "A", 96, 2, tag=".b")
+        p = gen_synthetic.base_window(
+            "S1", "A", gen_synthetic.SCOPE_A_ID, 96, 2,
+            gen_synthetic.CONFIG_A, "csi-candidate-0.1", "csi-rules-v3.1")
+        p["domain_sets"] = {"A": [], "V": [], "V_score": [], "critical": []}
+        p["counts"]["headcount"] = 999  # 同 revision 不同内容
+        with open(rev2b, "w", encoding="utf-8") as f:
+            json.dump(p, f, ensure_ascii=False)
+        self.reload_repo()  # 首次扫描：rev1 可接受，但 rev2 已以冲突被观察
+        try:
+            code, body = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=96")
+            self.assertEqual(code, 500)
+            self.assertIn("冲突", body["detail"])
+            # 删除全部 revision 2 文件：不得回退 revision 1 冒充当前结果
+            os.remove(rev2a)
+            os.remove(rev2b)
+            self.reload_repo()
+            code, _ = self.get(
+                f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                "&index=96")
+            self.assertEqual(code, 409, "冲突后仅剩低 revision：不得静默回退")
+            code, _ = self.get(
+                f"/result/latest?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 409)
+            # 严格更高的合法 revision 可以恢复
+            rev3 = self._write_revision_file("S1", "A", 96, 3, tag=".r3")
+            try:
+                self.reload_repo()
+                code, body = self.get(
+                    f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+                    "&index=96")
+                self.assertEqual(code, 200)
+                self.assertEqual(body["window_id"]["revision"], 3)
+            finally:
+                os.remove(rev3)
+        finally:
+            os.remove(rev1)
+            self.reload_repo()
+
+    def test_manifest_missing_keeps_old_view(self) -> None:
+        # 刷新边界：sessions.json 已登记但消失 → 刷新显式失败（ApiError），
+        # 旧发布视图保留服务（区域发现仍 200），health 显式标记 last_reload_ok=False
+        from server.validate import ApiError
+        manifest = os.path.join(self.data_dir, "sessions.json")
+        with open(manifest, "rb") as f:
+            backed = f.read()
+        os.remove(manifest)
+        try:
+            with self.assertRaises(ApiError):
+                self.reload_repo()
+            code, body = self.get(
+                f"/zones?session_id=S1&scope={gen_synthetic.SCOPE_A_ID}")
+            self.assertEqual(code, 200, "刷新失败必须保留旧发布视图")
+            self.assertIn("A", body["zones"])
+            _, health = self.get("/health")
+            self.assertFalse(health["last_reload_ok"])
+        finally:
+            with open(manifest, "wb") as f:
+                f.write(backed)
+            self.reload_repo()
+
+    def test_walk_error_marks_reload_failed(self) -> None:
+        # 刷新边界：目录遍历异常统一更新刷新失败状态，不得静默留下成功假象
+        from unittest import mock
+        from server.validate import ApiError
+        with mock.patch("server.repository.os.walk") as mwalk:
+            mwalk.side_effect = OSError("模拟遍历失败")
+            with self.assertRaises(ApiError) as ctx:
+                self.reload_repo()
+        self.assertIn("遍历失败", ctx.exception.detail)
+        _, health = self.get("/health")
+        self.assertFalse(health["last_reload_ok"])
+        self.assertIn("遍历失败", health["last_reload_error"] or "")
+        # 旧视图保留：正常窗口仍可查询
+        code, _ = self.get(
+            f"/result/window?session_id=S1&zone_id=A&scope={gen_synthetic.SCOPE_A_ID}"
+            "&index=1")
+        self.assertEqual(code, 200)
+
+    def test_fifo_manifest_rejected(self) -> None:
+        # 刷新边界：sessions.json 存在但不是普通文件（FIFO/设备）→ 拒绝阻塞读取
+        from unittest import mock
+        from server.validate import ApiError
+        real_isfile = os.path.isfile
+        real_exists = os.path.exists
+
+        def isfile_side(path: str) -> bool:
+            if str(path).endswith("sessions.json"):
+                return False
+            return real_isfile(path)
+
+        def exists_side(path: str) -> bool:
+            if str(path).endswith("sessions.json"):
+                return True
+            return real_exists(path)
+
+        with mock.patch("server.repository.os.path.isfile", side_effect=isfile_side), \
+                mock.patch("server.repository.os.path.exists", side_effect=exists_side):
+            with self.assertRaises(ApiError) as ctx:
+                self.reload_repo()
+        self.assertIn("普通文件", ctx.exception.detail)
+        _, health = self.get("/health")
+        self.assertFalse(health["last_reload_ok"])
 
 
 if __name__ == "__main__":

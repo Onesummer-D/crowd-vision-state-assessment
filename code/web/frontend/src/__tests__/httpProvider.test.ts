@@ -89,8 +89,12 @@ function windowBody(index: number, overrides: Record<string, unknown> = {}) {
     config_version: CONFIG_VERSION,
     rules_config_version: RULES_VERSION,
     window_config: WINDOW_CONFIG,
-    window_id: { index, revision: 1, start_ts: index * 10, end_ts: index * 10 + 9.9,
-                 last_valid_ts: index * 10 + 9.9 },
+    // 完整窗口边界身份（v0.3 合同必填）：帧边界、frame/fps 时间基、末次观测成对
+    window_id: { index, revision: 1,
+                 frame_start: index * 300, frame_end: index * 300 + 299,
+                 start_ts: index * 10, end_ts: (index * 300 + 299) / 30,
+                 last_valid_frame: index * 300 + 299,
+                 last_valid_ts: (index * 300 + 299) / 30 },
     generated_at: 1766000000 + index,
     csi: null, level: null, formal_scoring_permitted: false,
     data_origin: 'synthetic', run_mode: 'replay', purpose: 'candidate',
@@ -440,10 +444,12 @@ describe('HttpProvider（W2 mock fetch）', () => {
             metrics: [
               { dim: 'D1', name: 'peak_density',
                 raw: { peak_per_m2: 1.85, mean_per_m2: 0.9, unit: 'person/m2' },
-                inmv: 91.666667, state: 'valid' },
+                inmv: 91.666667, state: 'valid',
+                local_eligible: true, scoring_eligible: true },
               { dim: 'D4', name: 'speed',
                 raw: { person_median_mps: 1.05, unit: 'm/s' },
-                inmv: 12.5, state: 'valid' },
+                inmv: 12.5, state: 'valid',
+                local_eligible: true, scoring_eligible: true },
             ],
         }) } : null),
     ])
@@ -463,7 +469,8 @@ describe('HttpProvider（W2 mock fetch）', () => {
             metrics: [
               { dim: 'D1', name: 'peak_density',
                 raw: { peak_per_m2: 1.85, unit: 'person/m2' },
-                inmv: 91.666667, state: 'mystery_state' },
+                inmv: 91.666667, state: 'mystery_state',
+                local_eligible: true, scoring_eligible: true },
             ],
         }) } : null),
     ]).impl)
@@ -689,7 +696,8 @@ describe('HttpProvider（W2 mock fetch）', () => {
       (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
       (p) => (p.startsWith('/result/latest')
         ? { status: 200, json: { status: 'no_data',
-                                  identity: { session_id: 'S1', zone_id: 'B', scope: SCOPE } } }
+                                  identity: { session_id: 'S1', zone_id: 'B', scope: SCOPE },
+                                  scope_identity: SCOPE_IDENTITY } }
         : null),
     ]).impl)
     await provider.listSessions()
@@ -843,11 +851,241 @@ describe('HttpProvider（W2 mock fetch）', () => {
             metrics: [
               { dim: 'D1', name: 'peak_density',
                 raw: { peak_per_m2: 1.85, unit: 'person/m2' },
-                inmv: 91.666667, state: 'valid', scoring_eligible: 'false' },
+                inmv: 91.666667, state: 'valid',
+                local_eligible: true, scoring_eligible: 'false' },
             ],
         }) } : null),
     ]).impl)
     await badBool.listSessions()
     await expect(badBool.latestSnapshot('S1', 'A')).rejects.toThrow(/scoring_eligible/)
+  })
+
+  // ---------- 终审收口反例（2026-12-24）：W2 收紧映射 / revision 水位 / 质量报告容错 ----------
+
+  /** 完整窗口边界身份（与 windowBody 默认同口径，可改 revision） */
+  function fullWid(index: number, revision: number) {
+    return {
+      index, revision,
+      frame_start: index * 300, frame_end: index * 300 + 299,
+      start_ts: index * 10, end_ts: (index * 300 + 299) / 30,
+      last_valid_frame: index * 300 + 299,
+      last_valid_ts: (index * 300 + 299) / 30,
+    }
+  }
+
+  it('W2 三维度收紧：authorized 来源与 live 运行方式一律拒绝', async () => {
+    const auth = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { data_origin: 'authorized' }) } : null),
+    ]).impl)
+    await auth.listSessions()
+    await expect(auth.latestSnapshot('S1', 'A')).rejects.toThrow(/synthetic/)
+
+    const live = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { run_mode: 'live' }) } : null),
+    ]).impl)
+    await live.listSessions()
+    await expect(live.latestSnapshot('S1', 'A')).rejects.toThrow(/replay/)
+  })
+
+  it('csi / level 字段缺失即拒（删除字段不得绕过 null 检查）', async () => {
+    const body = windowBody(11) as Record<string, unknown>
+    delete body.csi
+    const noCsi = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest') ? { status: 200, json: body } : null),
+    ]).impl)
+    await noCsi.listSessions()
+    await expect(noCsi.latestSnapshot('S1', 'A')).rejects.toThrow(/csi/)
+  })
+
+  it('detail_missing 字符串 "false" 即拒（不得经 Boolean() 转 true 绕过集合校验）', async () => {
+    const bad = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { detail_missing: 'false' }) } : null),
+    ]).impl)
+    await bad.listSessions()
+    await expect(bad.latestSnapshot('S1', 'A')).rejects.toThrow(/detail_missing/)
+  })
+
+  it('domain_sets 非字符串成员即拒（不静默过滤后继续映射）', async () => {
+    const bad = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            domain_sets: { A: ['D1', 42], V: ['D1'], V_score: ['D1'], critical: ['D1'] },
+        }) } : null),
+    ]).impl)
+    await bad.listSessions()
+    await expect(bad.latestSnapshot('S1', 'A')).rejects.toThrow(/非字符串成员/)
+  })
+
+  it('非 detail_missing 窗口 V=null 即拒（未知占位仅限历史明细缺失窗口）', async () => {
+    const bad = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            domain_sets: { A: ['D1'], V: null, V_score: ['D1'], critical: ['D1'] },
+        }) } : null),
+    ]).impl)
+    await bad.listSessions()
+    await expect(bad.latestSnapshot('S1', 'A')).rejects.toThrow(/V 为 null/)
+  })
+
+  it('非诊断域缺少双资格字段即拒', async () => {
+    const bad = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            metrics: [
+              { dim: 'D1', name: 'peak_density',
+                raw: { peak_per_m2: 1.85, unit: 'person/m2' },
+                inmv: 91.666667, state: 'valid' },
+            ],
+        }) } : null),
+    ]).impl)
+    await bad.listSessions()
+    await expect(bad.latestSnapshot('S1', 'A')).rejects.toThrow(/local_eligible/)
+  })
+
+  it('no_data 窗口人工核查提示抑制（无观测不得展示，独立于 level）', async () => {
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, {
+            status: 'no_data',
+            human_review: { evidence_checked: true, recommended: true, note: '疑似异常' },
+        }) } : null),
+    ]).impl)
+    await provider.listSessions()
+    const snap = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    expect(snap.humanReview).toBeNull()
+    expect(snap.humanReviewSuppressed).toContain('无观测')
+  })
+
+  it('revision 水位：已观察 revision=2 后，同窗口 revision=1 陈旧响应被拒，更高修订可恢复', async () => {
+    let call = 0
+    const provider = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => {
+        if (!p.startsWith('/result/latest')) return null
+        call += 1
+        const rev = call === 1 ? 2 : call === 2 ? 1 : 3
+        return { status: 200, json: windowBody(11, { window_id: fullWid(11, rev) }) }
+      },
+    ]).impl)
+    await provider.listSessions()
+    const first = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    expect(first.windowId).toBe('W011')
+    await expect(provider.latestSnapshot('S1', 'A')).rejects.toThrow(/revision 回退/)
+    const third = await unwrapOk(provider.latestSnapshot('S1', 'A'))
+    expect(third.generatedAt).toBe(new Date((1766000000 + 11) * 1000).toISOString())
+  })
+
+  it('窗口边界时间身份缺失即拒：缺 start_ts / last_valid 不成对', async () => {
+    const noStart = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { window_id: {
+            index: 11, revision: 1, frame_start: 3300, frame_end: 3599,
+            end_ts: (3599) / 30,
+            last_valid_frame: 3599, last_valid_ts: 3599 / 30,
+        } }) } : null),
+    ]).impl)
+    await noStart.listSessions()
+    await expect(noStart.latestSnapshot('S1', 'A')).rejects.toThrow(/start_ts/)
+
+    const unpaired = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: windowBody(11, { window_id: {
+            index: 11, revision: 1, frame_start: 3300, frame_end: 3599,
+            start_ts: 110, end_ts: 3599 / 30,
+            last_valid_ts: 3599 / 30,  // last_valid_frame 缺失：不成对
+        } }) } : null),
+    ]).impl)
+    await unpaired.listSessions()
+    await expect(unpaired.latestSnapshot('S1', 'A')).rejects.toThrow(/成对出现/)
+  })
+
+  it('no_data 响应 scope_identity 与登记不符即拒（合法空结果同样核验配置身份）', async () => {
+    const bad = new HttpProvider('', makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/result/latest')
+        ? { status: 200, json: { status: 'no_data',
+                                  identity: { session_id: 'S1', zone_id: 'B', scope: SCOPE },
+                                  scope_identity: scopeIdentity('sc-OTHER') } } : null),
+    ]).impl)
+    await bad.listSessions()
+    await expect(bad.latestSnapshot('S1', 'B')).rejects.toThrow(/scope_identity/)
+  })
+
+  it('series 分页合同严格化：points 非数组 / 负 index / total 超限 / from 回显不符即拒', async () => {
+    const mkPoint = (i: number) => ({
+      index: i, revision: 1, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', headcount: 5, peak_density: 0.04,
+    })
+    let mode: 'points' | 'negidx' | 'bigtotal' | 'fromecho' = 'points'
+    const { impl } = makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => {
+        if (!p.startsWith('/series')) return null
+        const b = seriesBody([mkPoint(0)], 'tok-strict')
+        if (mode === 'points') return { status: 200, json: { ...b, points: 'nope' } }
+        if (mode === 'negidx') {
+          return { status: 200, json: seriesBody([{ ...mkPoint(0), index: -1 }], 'tok-strict') }
+        }
+        if (mode === 'bigtotal') return { status: 200, json: { ...b, total: 2_000_000 } }
+        return { status: 200, json: {
+          ...b, identity: { ...(b.identity as Record<string, unknown>), from: 5 },
+        } }
+      },
+    ])
+    const provider = new HttpProvider('', impl)
+    await provider.listSessions()
+    await expect(provider.listWindows('S1', 'A')).rejects.toThrow(/points/)
+    mode = 'negidx'
+    await expect(provider.listWindows('S1', 'A')).rejects.toThrow(/非负严格整数 index/)
+    mode = 'bigtotal'
+    await expect(provider.listWindows('S1', 'A')).rejects.toThrow(/total/)
+    mode = 'fromecho'
+    await expect(provider.listWindows('S1', 'A')).rejects.toThrow(/metric\/from\/to/)
+  })
+
+  it('qualityReport 单区域身份错配被容错：该区域记问题，其余合法区域正常入报告', async () => {
+    const mk = (i: number) => ({
+      index: i, revision: 1, start_ts: i * 10, end_ts: i * 10 + 9.9,
+      generated_at: 1766000000 + i, status: 'ok', headcount: 5, peak_density: 0.04,
+    })
+    const { impl } = makeFetch([
+      (p) => (p === '/sessions' ? { status: 200, json: sessionsBody() } : null),
+      (p) => (p.startsWith('/zones') ? { status: 200, json: zonesBody() } : null),
+      (p) => {
+        if (p.startsWith('/quality/latest')) {
+          const zone = /zone_id=([^&]+)/.exec(p)?.[1] ?? 'A'
+          if (zone === 'A') {
+            // 身份错配反例：请求 A，返回 B 的身份
+            return { status: 200, json: qualityLatestBody('B') }
+          }
+          return { status: 200, json: qualityLatestBody('B') }
+        }
+        if (!p.startsWith('/series')) return null
+        const zone = /zone_id=([^&]+)/.exec(p)?.[1] ?? 'A'
+        return { status: 200, json: seriesBody([mk(0)], `tok-q-${zone}`, zone) }
+      },
+    ])
+    const provider = new HttpProvider('', impl)
+    await provider.listSessions()
+    const report = await provider.qualityReport('S1')
+    const mismatch = report.issues.find((i) => i.code === 'latest_quality_identity_mismatch')
+    expect(mismatch?.zoneId).toBe('A')
+    expect(mismatch?.severity).toBe('critical')
+    // B 区域正常消费：两区域各 1 个 ok 窗口均计入
+    expect(report.okWindowCount).toBe(2)
+    expect(report.issues.filter((i) => i.code === 'history_series_unavailable')).toHaveLength(0)
   })
 })

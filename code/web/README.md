@@ -121,6 +121,24 @@ node scripts/browser-test-http.mjs
 工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 134/134；服务端 unittest 68/68（Windows 1 项 symlink skip，Linux WSL 68/68 全执行无 skip）；HTTP 浏览器验收 24/24；W1 浏览器回归 29/29；断网零外部请求。
 资源复测（720 窗 × 4 区，Windows 开发机，非 RK3588 实测）：启动含全量扫描 2754.4 ms（新增校验与水位的确定性开销，较上轮 1549.7 ms 增加）、series 首查 16.2 ms、latest p50 5.3 ms / max 27.6 ms、工作集 86.2 MB（详见 evidence/w2/resource-measurement.log 修正口径）。
 
+## W2 最小反例终审收口记录（2026-12-24）
+
+终审收口裁定（输入合同漏检 / 首次高修订冲突水位 / 前端身份与并发收口）的对照与验证结果：
+
+| 组别 | 封闭要点 | 验证 |
+| --- | --- | --- |
+| A 服务端输入合同 | `check_input_boundary`：csi/level 必须显式存在且为 null（删除字段不得绕过）、time_basis 显式 video_relative、generated_at 必须有限数且 0 < g ≤ 4102444800；`check_window_bounds`：frame_start/frame_end/start_ts/end_ts 必须显式给出（缺失不得跳过边界校验）、last_valid_frame/last_valid_ts 必须成对；`check_qualification`：inmv 必须在 0–100 量程、missing/config_not_ready 域持有评分资格即拒、D2/D5 伪装 valid/missing 即拒（工程 pending 口径）、V_score 成员 inmv 必须 0–100 数值（null 即拒）、status fault/no_data 与 candidate_met 矛盾即拒 | 服务端 68→73（新增 `test_input_contract_bypass_rejected` 11 组绕过载荷全部隔离且 404） |
+| B 修订水位与刷新边界 | 冲突同样推进观察水位 `(observed_rev, None)` 冲突闩锁：首次扫描即出现两份同 revision 不同内容时，随后删除全部高 revision 文件不得回退低 revision（409），仅严格更高合法 revision 可恢复；同 revision 跨刷新内容替换同样闩锁；`sessions.json` 已登记但消失 → 刷新显式失败、旧发布视图保留（不再发布空登记结构）；manifest 为 FIFO/设备类非普通文件 → 拒绝阻塞读取；os.walk 遍历异常统一更新 `last_reload_ok=false` 后抛出 | 服务端新增 4 项（首次扫描高修订冲突不回退、manifest 消失保留旧视图、walk 异常标记刷新失败、FIFO manifest 拒绝）；Windows 73（1 symlink skip）、Linux WSL 73/73 无 skip |
+| A 前端映射收紧 | `assertFormalDiscipline`：csi/level 键缺失即拒；三维度收紧为仅 synthetic 来源 + replay 运行方式（authorized/live 拒绝）；非 D8 域 local/scoring_eligible 必须显式布尔；`detail_missing` 严格布尔（字符串 "false" 即拒）；domain_sets 成员非字符串即拒（不静默过滤）；非 detail_missing 窗口 V/V_score 为 null 即拒；no_data 窗口与 raw_gate fault/unavailable 时人工核查提示抑制 | Vitest 新增 6 项映射反例 |
+| C provider 身份与并发 | `fetchWindow` 建立 per-window revision 水位：整体验证与映射通过后才提交，陈旧 revision 响应（回退）即拒；窗口边界时间身份核验（revision/index 正整数、帧边界 fe≥fs、时间基 end≥start、last_valid 成对且 ts≈frame/fps）；合法 no_data 同样核验 `scope_identity` 回显；series points 必须数组、index 非负整数、total 非负有界；`qualityReport` 不再构造伪造 no_data 字典（失败即失败）、单区域身份/配置核验纳入该区域容错（`latest_quality_identity_mismatch`，其余合法区域正常入报告）、`latest_quality_unusable` 附带 `window_status`；`selectScope` 提交时重断言生效身份并推进 epoch，迟到完成分支恢复已提交身份（乱序完成不得把 provider 写回旧 scope） | Vitest 新增 6 项（revision 水位、边界身份缺失、no_data scope_identity、series 分页严格四连、qualityReport 单区域容错）+ `appStoreScopeRace` 2 项乱序/epoch 反例 |
+| 浏览器验收 | 新增 no_data 空态用例：独立数据集会话 ND（区域 A/B 均登记，仅 A 有结果窗口），总览对 ND/B 明确展示第四态空态卡（"暂无数据 · 当前配置身份下无结果窗口"），非故障、非错误路径、不置空同窗汇总 | HTTP 浏览器验收 24→26 全通过；W1 回归 29/29 |
+
+工程验证：npm ci / typecheck / build / check:offline 全过；Vitest 134→148；服务端 unittest 68→73（Windows 1 项 symlink skip，Linux WSL 73/73 全执行无 skip）；HTTP 浏览器验收 26/26；W1 浏览器回归 29/29；断网零外部请求。
+
+夹具合同对齐（非放宽预期）：服务端 `test_series_snapshot_freezes_view` 与 `test_snapshot_applicability_on_point_endpoints` 的载荷补齐完整 window_id 边界身份并在用例结束恢复数据集原文件字节（修复既有夹具销毁数据集窗口的泄漏）；前端 `windowBody` 补齐完整边界身份，内联 metrics 补双资格字段，no_data 夹具补 `scope_identity` 回显。
+
+资源复测（2885 文件数据集，Windows 开发机，非 RK3588 实测）：启动含全量扫描 3749.7 ms、health 16.2 ms、series 首查 720 点 31.2 ms、latest p50 14.9 ms、latest max 30.9 ms、进程工作集 86.1 MB（详见 evidence/w2/resource-measurement.log；口径修正：latest max 为延迟毫秒，86.1 MB 为内存占用，二者不混淆）。
+
 ## 字段映射与 PENDING 清单（W2）
 
 | 项 | 状态 |

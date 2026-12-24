@@ -93,7 +93,9 @@ async function resolveScope(sessionId: string): Promise<void> {
 /** 配置身份选择序号：迟到完成的选择不得覆盖更新的选择 */
 let scopeSelectSeq = 0
 
-/** 显式切换配置身份：请求代次随之失效，由各页面的守卫自行丢弃迟到响应 */
+/** 显式切换配置身份：请求代次随之失效，由各页面的守卫自行丢弃迟到响应。
+ *  并发切换安全：迟到完成的写入不得覆盖较新选择——提交时重断言生效身份，
+ *  迟到分支恢复已提交身份，杜绝乱序完成把 provider 写回旧 scope。 */
 async function selectScope(scopeId: string): Promise<void> {
   const sid = state.currentSessionId
   if (!sid) throw new Error('尚未选择会话，无法切换配置身份')
@@ -101,7 +103,23 @@ async function selectScope(scopeId: string): Promise<void> {
   // epoch 前移：await 之前即在途请求失效，杜绝旧请求在守卫推进前落地的窗口
   epoch += 1
   await provider.selectScope(sid, scopeId)
+  if (seq !== scopeSelectSeq || state.currentSessionId !== sid) {
+    // 迟到完成：本次 provider 写入不得成为最终生效身份，恢复已提交身份
+    const committed = state.currentScopeId
+    if (committed && state.currentSessionId === sid) {
+      try {
+        await provider.selectScope(sid, committed)
+      } catch {
+        /* 保留 provider 现状：恢复失败不掩盖原始选择结果 */
+      }
+    }
+    return
+  }
+  // 提交时重断言：切换窗口内启动的请求可能仍使用旧 scope，
+  // 再次固定生效身份并推进 epoch，使这些半旧请求一并失效
+  await provider.selectScope(sid, scopeId)
   if (seq !== scopeSelectSeq || state.currentSessionId !== sid) return
+  epoch += 1
   if (state.currentScopeId === scopeId) return
   state.currentScopeId = scopeId
   state.currentZoneId = null

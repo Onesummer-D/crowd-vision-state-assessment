@@ -91,3 +91,6 @@ describe('配置身份切换 epoch 前移（P0.3 终审）', () => {
     }
   })
 })
+
+// 注：selectScope 乱序完成的端到端反例需要可编程 provider 延迟，
+// 见 appStoreScopeRace.test.ts（vi.mock 注入，不影响本文件的 fixture 模式测试）。
