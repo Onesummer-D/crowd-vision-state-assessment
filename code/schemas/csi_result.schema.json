@@ -1,0 +1,328 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "csi-result-candidate/0.2",
+  "title": "CSI 候选可解释结果输出（M7，csi-result-candidate/0.2）",
+  "description": "M7 单窗口候选解释 JSON Schema 结构校验（必填/类型/null 条件/合法枚举/基础范围/结构约束）；跨字段关系（V_score ⊆ V ⊆ A、同源身份、配置一致性、有限数值、证据可靠性）由程序语义校验负责（csi_explain.assemble_explanation）；本 schema 仅做结构校验不替代程序语义核验。正式字段 csi/level 恒 null；M7 不生成 no_data（服务侧识别无结果文件）。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version", "contract_version", "explain_module_version",
+    "status", "publishable", "data_origin", "run_mode", "purpose",
+    "formal_scoring_permitted", "candidate_only", "csi", "level",
+    "csi_null_reason", "session_id", "zone_id", "window_id",
+    "time_basis", "generated_at", "fps", "window_length",
+    "step_frames", "window_config", "rules_config_version",
+    "integration_version", "aggregation_rule_version",
+    "level_rule_module_version", "raw_gate_state",
+    "final_qualification", "aggregate_state", "evaluation_state",
+    "status_note", "candidate_qualification", "domain_sets",
+    "domain_sets_note", "metrics", "diagnostics", "aggregation",
+    "level_block", "mechanism2_raw_evidence", "mechanism3",
+    "human_review", "quality", "config_identity", "pending_fields"
+  ],
+  "properties": {
+    "schema_version": {"type": "string", "enum": ["csi-result-candidate/0.2"]},
+    "contract_version": {"type": "string", "minLength": 1},
+    "explain_module_version": {"type": "string", "minLength": 1},
+    "status": {"type": "string", "enum": ["ok", "not_evaluable", "fault"]},
+    "publishable": {"type": "boolean",
+                    "description": "v3.43 定点 A：仅 status=ok（实际候选评估完成）可发布给后续结果 writer；旧窗 rejected/fault/不可评估载荷不可发布、不得覆盖已有结果文件"},
+    "data_origin": {"type": "string", "const": "synthetic"},
+    "run_mode": {"type": "string", "const": "replay"},
+    "purpose": {"type": "string", "const": "candidate"},
+    "formal_scoring_permitted": {"type": "boolean", "const": false},
+    "candidate_only": {"type": "boolean", "const": true},
+    "csi": {"type": "null"},
+    "level": {"type": "null"},
+    "csi_null_reason": {"type": "string", "minLength": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "zone_id": {"type": "string", "minLength": 1},
+    "window_id": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "revision", "frame_start", "frame_end",
+                     "start_ts", "end_ts", "last_valid_frame",
+                     "last_valid_ts"],
+      "properties": {
+        "index": {"type": "integer", "minimum": 0},
+        "revision": {"type": "integer", "minimum": 1},
+        "frame_start": {"type": "integer", "minimum": 0},
+        "frame_end": {"type": "integer", "minimum": 0},
+        "start_ts": {"type": "number", "minimum": 0},
+        "end_ts": {"type": "number", "minimum": 0},
+        "last_valid_frame": {"type": ["integer", "null"], "minimum": 0},
+        "last_valid_ts": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "time_basis": {"type": "string", "enum": ["video_relative"]},
+    "generated_at": {"type": "number", "minimum": 0},
+    "fps": {"type": "number", "exclusiveMinimum": 0},
+    "window_length": {"type": "integer", "minimum": 1},
+    "step_frames": {"type": "integer", "minimum": 1},
+    "window_config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["coverage_min", "min_samples", "window_frames",
+                   "step_frames"],
+      "properties": {
+        "coverage_min": {"type": "number", "minimum": 0, "maximum": 1},
+        "min_samples": {"type": "integer", "minimum": 1},
+        "window_frames": {"type": "integer", "minimum": 1},
+        "step_frames": {"type": "integer", "minimum": 1}
+      }
+    },
+    "rules_config_version": {"type": ["string", "null"],
+                             "minLength": 1},
+    "integration_version": {"type": ["string", "null"]},
+    "aggregation_rule_version": {"type": ["string", "null"]},
+    "level_rule_module_version": {"type": ["string", "null"]},
+    "raw_gate_state": {"type": "string",
+                       "enum": ["computable", "partial", "unavailable", "fault"]},
+    "final_qualification": {"type": "string",
+                             "enum": ["candidate_met", "candidate_not_met", "not_evaluable"]},
+    "aggregate_state": {"type": "string",
+                        "enum": ["aggregated", "not_aggregated"]},
+    "evaluation_state": {"type": "string",
+                         "enum": ["evaluated", "idempotent_replay", "interrupted", "rejected", "not_evaluable"]},
+    "status_note": {"type": "string"},
+    "candidate_qualification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["candidate_scoring_eligible", "min_valid_domains",
+                     "reasons", "note"],
+      "properties": {
+        "candidate_scoring_eligible": {"type": ["boolean", "null"]},
+        "min_valid_domains": {"type": ["integer", "null"], "minimum": 1},
+        "reasons": {"type": "array", "items": {"type": "string"}},
+        "note": {"type": ["string", "null"]}
+      }
+    },
+    "domain_sets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["A", "V", "V_score", "critical"],
+      "properties": {
+        "A": {"type": "array", "uniqueItems": true,
+              "items": {"type": "string", "enum": ["D1", "D2", "D3", "D4",
+                                                  "D5", "D6", "D7"]}},
+        "V": {"type": "array", "uniqueItems": true,
+              "items": {"type": "string", "enum": ["D1", "D2", "D3", "D4",
+                                                  "D5", "D6", "D7"]}},
+        "V_score": {"type": "array", "uniqueItems": true,
+                    "items": {"type": "string",
+                              "enum": ["D1", "D2", "D3", "D4", "D5", "D6",
+                                       "D7"]}},
+        "critical": {"type": "array", "uniqueItems": true,
+                     "items": {"type": "string",
+                               "enum": ["D1", "D2", "D3", "D4", "D5", "D6",
+                                        "D7"]}}
+      }
+    },
+    "domain_sets_note": {"type": "string"},
+    "metrics": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dim", "state", "raw", "local_eligible",
+                     "local_eligible_reason", "scoring_eligible",
+                     "scoring_eligible_known", "scoring_eligible_note",
+                     "raw_gate_eligible", "final_scoring_eligible",
+                     "is_critical", "inmv", "normalization", "reasons"],
+        "properties": {
+          "dim": {"type": "string",
+                  "enum": ["D1", "D2", "D3", "D4", "D5", "D6", "D7"]},
+          "state": {"type": "string",
+                    "enum": ["valid", "degraded", "missing",
+                             "not_applicable", "config_not_ready",
+                             "diagnostic_only", "pending"]},
+          "raw": {"type": "object"},
+          "local_eligible": {"type": "boolean"},
+          "local_eligible_reason": {"type": "string"},
+          "scoring_eligible": {"type": "boolean"},
+          "scoring_eligible_known": {"type": "boolean"},
+          "scoring_eligible_note": {"type": "string"},
+          "raw_gate_eligible": {"type": "boolean"},
+          "final_scoring_eligible": {"type": "boolean"},
+          "is_critical": {"type": "boolean"},
+          "inmv": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
+          "normalization": {"type": ["object", "null"]},
+          "reasons": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["applicability", "quality", "normalization"],
+            "properties": {
+              "applicability": {"type": ["string", "null"]},
+              "quality": {"type": ["string", "null"]},
+              "normalization": {"type": ["string", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "diagnostics": {
+      "type": "array",
+      "items": {"type": "object"}
+    },
+    "aggregation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["aggregate_state", "csi_base_candidate",
+                     "base_unrounded", "csi_adjusted_candidate",
+                     "participants", "weights", "normalized_weights",
+                     "denominator", "not_aggregated_reasons",
+                     "publish_rule"],
+      "properties": {
+        "aggregate_state": {"type": "string",
+                            "enum": ["aggregated", "not_aggregated"]},
+        "csi_base_candidate": {"type": ["number", "null"],
+                               "minimum": 0, "maximum": 100},
+        "base_unrounded": {"type": ["number", "null"],
+                           "minimum": 0, "maximum": 100},
+        "csi_adjusted_candidate": {"type": ["number", "null"],
+                                   "minimum": 0, "maximum": 100},
+        "participants": {"type": ["array", "null"],
+                         "items": {"type": "object"}},
+        "weights": {"type": ["object", "null"],
+                    "additionalProperties": false,
+                    "patternProperties": {"^D[1-7]$": {"type": "number",
+                                                       "minimum": 0}}},
+        "normalized_weights": {"type": ["object", "null"],
+                               "additionalProperties": false,
+                               "patternProperties": {
+                                 "^D[1-7]$": {"type": "number",
+                                             "minimum": 0,
+                                             "maximum": 1}}},
+        "denominator": {"type": ["integer", "null"], "minimum": 0},
+        "not_aggregated_reasons": {"type": ["array", "null"],
+                                   "items": {"type": "string"}},
+        "publish_rule": {"type": "string"}
+      }
+    },
+    "level_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level_candidate", "confirmed_level_candidate",
+                     "confirmation", "last_known_level", "degraded",
+                     "window_end_s", "rejection_reasons",
+                     "tracker_state_unchanged", "human_review_note",
+                     "debug_evidence", "mechanism2"],
+      "properties": {
+        "level_candidate": {"type": ["string", "null"],
+                            "enum": ["normal", "caution", "high", null]},
+        "confirmed_level_candidate": {"type": ["string", "null"],
+                                      "enum": ["normal", "caution", "high", null]},
+        "confirmation": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["state", "counter", "required", "pending_level",
+                       "confirmed_at_s"],
+          "properties": {
+            "state": {"type": "string",
+                      "enum": ["pending", "confirmed", "not_evaluable"]},
+            "counter": {"type": "integer", "minimum": 0},
+            "required": {"type": "integer", "minimum": 1},
+            "pending_level": {"type": ["string", "null"],
+                              "enum": ["normal", "caution", "high", null]},
+            "confirmed_at_s": {"type": ["number", "null"], "minimum": 0}
+          }
+        },
+        "last_known_level": {"type": ["object", "null"]},
+        "degraded": {"type": ["boolean", "null"]},
+        "window_end_s": {"type": ["number", "null"], "minimum": 0},
+        "rejection_reasons": {"type": "array",
+                              "items": {"type": "string"}},
+        "tracker_state_unchanged": {"type": ["boolean", "null"]},
+        "human_review_note": {"type": ["string", "null"]},
+        "debug_evidence": {"type": ["object", "null"]},
+        "mechanism2": {"type": "object"}
+      }
+    },
+    "mechanism2_raw_evidence": {"type": ["object", "null"],
+                                "description": "v3.43 §五：M4 原始机制 2 触发证据（gating.trigger_evidence.mechanism2，仅首个证据），与 M5 候选下限机制（level_block.mechanism2 完整多触发证据）分列；未生产为 null"},
+    "mechanism3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fired", "density_hint", "note"],
+      "properties": {
+        "fired": {"type": ["object", "null"],
+                  "additionalProperties": false,
+                  "required": ["fired", "density", "threshold",
+                               "density_valid", "unit"],
+                  "properties": {
+                    "fired": {"type": "boolean", "const": true},
+                    "density": {"type": "number", "minimum": 0},
+                    "threshold": {"type": "number", "minimum": 0},
+                    "density_valid": {"type": "boolean", "const": true},
+                    "unit": {"type": "string", "minLength": 1}
+                  }},
+        "density_hint": {"type": ["object", "null"]},
+        "note": {"type": "string"}
+      }
+    },
+    "human_review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["evidence_checked", "recommended", "note",
+                   "verification",
+                   "level_confirmation_recommended",
+                   "level_confirmation_note", "policy_note"],
+      "properties": {
+        "evidence_checked": {"type": "boolean"},
+        "recommended": {"type": "boolean"},
+        "note": {"type": "string"},
+        "verification": {"type": "object"},
+        "level_confirmation_recommended": {"type": "boolean"},
+        "level_confirmation_note": {"type": "string"},
+        "policy_note": {"type": "string"}
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["usable", "valid_frame_coverage", "calibration",
+                     "det_coverage", "det_coverage_semantics",
+                     "track_obs_to_det_ratio",
+                     "track_obs_to_det_ratio_semantics"],
+      "properties": {
+        "usable": {"type": ["boolean", "null"]},
+        "valid_frame_coverage": {"type": ["number", "null"],
+                                 "minimum": 0, "maximum": 1},
+        "calibration": {"type": ["object", "null"]},
+        "det_coverage": {"type": "string", "enum": ["N/A"]},
+        "det_coverage_semantics": {"type": "string"},
+        "track_obs_to_det_ratio": {"type": ["number", "null"], "minimum": 0},
+        "track_obs_to_det_ratio_semantics": {"type": "string"}
+      }
+    },
+    "config_identity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["static_identity", "static_identity_digest",
+                   "module_versions", "roi_version", "calibration",
+                   "reference_config",
+                     "gating_params", "mechanism2", "level_config",
+                     "d6_direction", "d7_candidate", "window_config",
+                     "rules_config_version", "integration_version",
+                     "scope_note"],
+      "properties": {
+        "roi_version": {"type": ["string", "null"]},
+        "calibration": {"type": ["object", "null"]},
+        "reference_config": {"type": ["object", "null"]},
+        "gating_params": {"type": ["object", "null"]},
+        "mechanism2": {"type": "object"},
+        "level_config": {"type": ["object", "null"]},
+        "d6_direction": {"type": ["object", "null"]},
+        "d7_candidate": {"type": "object"},
+        "window_config": {"type": "object"},
+        "rules_config_version": {"type": ["string", "null"]},
+        "integration_version": {"type": ["string", "null"]},
+        "scope_note": {"type": "string"},
+        "static_identity": {"type": "object"},
+        "static_identity_digest": {"type": "string", "minLength": 64},
+        "module_versions": {"type": "object"}
+      }
+    },
+    "pending_fields": {"type": "array", "items": {"type": "string"}}
+  }
+}
