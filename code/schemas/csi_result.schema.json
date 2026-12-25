@@ -7,7 +7,7 @@
   "additionalProperties": false,
   "required": [
     "schema_version", "contract_version", "explain_module_version",
-    "status", "data_origin", "run_mode", "purpose",
+    "status", "publishable", "data_origin", "run_mode", "purpose",
     "formal_scoring_permitted", "candidate_only", "csi", "level",
     "csi_null_reason", "session_id", "zone_id", "window_id",
     "time_basis", "generated_at", "fps", "window_length",
@@ -17,14 +17,16 @@
     "final_qualification", "aggregate_state", "evaluation_state",
     "status_note", "candidate_qualification", "domain_sets",
     "domain_sets_note", "metrics", "diagnostics", "aggregation",
-    "level_block", "mechanism3", "human_review", "quality",
-    "config_identity", "pending_fields"
+    "level_block", "mechanism2_raw_evidence", "mechanism3",
+    "human_review", "quality", "config_identity", "pending_fields"
   ],
   "properties": {
     "schema_version": {"type": "string", "enum": ["csi-result-candidate/0.2"]},
     "contract_version": {"type": "string", "minLength": 1},
     "explain_module_version": {"type": "string", "minLength": 1},
     "status": {"type": "string", "enum": ["ok", "not_evaluable", "fault"]},
+    "publishable": {"type": "boolean",
+                    "description": "v3.43 定点 A：仅 status=ok（实际候选评估完成）可发布给后续结果 writer；旧窗 rejected/fault/不可评估载荷不可发布、不得覆盖已有结果文件"},
     "data_origin": {"type": "string", "const": "synthetic"},
     "run_mode": {"type": "string", "const": "replay"},
     "purpose": {"type": "string", "const": "candidate"},
@@ -168,7 +170,8 @@
       "required": ["aggregate_state", "csi_base_candidate",
                      "base_unrounded", "csi_adjusted_candidate",
                      "participants", "weights", "normalized_weights",
-                     "denominator", "publish_rule"],
+                     "denominator", "not_aggregated_reasons",
+                     "publish_rule"],
       "properties": {
         "aggregate_state": {"type": "string",
                             "enum": ["aggregated", "not_aggregated"]},
@@ -191,6 +194,8 @@
                                              "minimum": 0,
                                              "maximum": 1}}},
         "denominator": {"type": ["integer", "null"], "minimum": 0},
+        "not_aggregated_reasons": {"type": ["array", "null"],
+                                   "items": {"type": "string"}},
         "publish_rule": {"type": "string"}
       }
     },
@@ -201,7 +206,7 @@
                      "confirmation", "last_known_level", "degraded",
                      "window_end_s", "rejection_reasons",
                      "tracker_state_unchanged", "human_review_note",
-                     "mechanism2"],
+                     "debug_evidence", "mechanism2"],
       "properties": {
         "level_candidate": {"type": ["string", "null"],
                             "enum": ["normal", "caution", "high", null]},
@@ -229,9 +234,12 @@
                               "items": {"type": "string"}},
         "tracker_state_unchanged": {"type": ["boolean", "null"]},
         "human_review_note": {"type": ["string", "null"]},
+        "debug_evidence": {"type": ["object", "null"]},
         "mechanism2": {"type": "object"}
       }
     },
+    "mechanism2_raw_evidence": {"type": ["object", "null"],
+                                "description": "v3.43 §五：M4 原始机制 2 触发证据（gating.trigger_evidence.mechanism2，仅首个证据），与 M5 候选下限机制（level_block.mechanism2 完整多触发证据）分列；未生产为 null"},
     "mechanism3": {
       "type": "object",
       "additionalProperties": false,

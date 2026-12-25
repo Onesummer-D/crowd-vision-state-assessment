@@ -24,6 +24,49 @@ ci.yml` csi-rules job 仅按授权追加三步（jsonschema 4.23.0 安装＋chec
 PENDING 清单（§未生产字段）与 Web 会签事项不变；正式 schema 冻结仍待后续
 授权。
 
+**本轮更新（2026-12-25，M7-P1 最后定点合同收口 v3.43）**：按 handoff
+v3.43 授权完成两个生产阻塞项定点整改，白名单内仅改
+`code/scripts/csi_explain.py`、`code/schemas/csi_result.schema.json`、
+`code/tests/test_csi_explain.py` 与本文件（本轮不改 CI）：
+- **定点 A 唯一可信生产入口**：`ExplainContext.consume` 为唯一可信生产
+  发布入口；`assemble_explanation` 内部化为 `_assemble_explanation`，
+  `seal_payload` 标记为诊断/负例测试用途——SHA-256 内容一致性不能独立
+  证明真实执行来源，外部任意中间字典不得经自封存成为可发布结果（不防
+  御任意同进程恶意代码，不引入复杂认证体系）。补齐正常当前发布成对核
+  验：M5/M6 完整实际身份与窗口留痕（M5 身份回声缺失/M6 窗口留痕缺失拒
+  绝）、M6 candidate_csi 等于实际 M5 adjusted、base/adjusted 合法有限且
+  base ≤ adjusted、等级与确认状态仅来源于实际跟踪器（level_candidate 与
+  adjusted 映射对账、已确认等级一致性；非当前有效状态携带 candidate_csi
+  /level_candidate 即 current_leak/level_leak 拒绝）；revision 统一严格
+  int（诊断组装路径同样拒绝 float 1.0）；`tracker` 属性改为深拷贝诊断快
+  照并提供受控 `report_event` 入口，防止普通调用绕过 consume 直接推进状
+  态；新增 `publishable` 布尔（仅 status=ok 可发布给后续结果 writer，旧窗
+  rejected/fault/不可评估载荷不可发布、不得覆盖已有结果文件）。
+- **定点 B 实际静态准入身份**：统一静态身份补三项——实际 D6 单向准入
+  规范化内容（present 缺失/存在分列；存在时绑定会话/区域/ROI/方向版本与
+  主方向配置内容摘要、实际模式与证据留痕；direction_config_digest 仅绑
+  定向量+版本，不等同准入证据）、可信构造印记 zone_cfgs_snapshot/digest、
+  合并共享 window_config 后实际生效的 M4 门控参数（declared/effective 双
+  记录 + 候选标签）。Context 组装后校验产物静态身份摘要与绑定一致
+  （config_identity_digest_mismatch 拒绝提交）。实测反例：仅准入证据内容
+  变化、有准入变无准入、同版本不同静态区域配置均 static_config_changed
+  消费前拒绝（M7 先验隔离，不以 M6 拒绝替代），拒绝后 Context 摘要/计数
+  不变，合法修订窗正常消费。
+- **配套解释留痕（§五）**：aggregation.not_aggregated_reasons（M5 不聚合
+  原因只读深拷贝）、level_block.debug_evidence（M6 调试证据，与可信证据及
+  历史确认状态独立；未生产 null）、mechanism2_raw_evidence（M4 原始机制 2
+  触发证据，仅首个证据，与 M5 候选下限机制完整证据分列）——三字段同步候选
+  Schema；保留 scoring_eligible 布尔 + known 结构，实测 D3 归一化缺失时
+  final_scoring_eligible 严格 False 不误报。
+- **实测留痕**：M7-P1 专项扩至 126 项断言全部 [PASS]（原 106 项语义保留，
+  新增定点 A 七项——内部化断言、revision float 拒绝、candidate_csi/base≤
+  adjusted/等级伪造/非当前泄漏四组成对拒绝、试消费后组装失败原子性、
+  tracker 快照隔离、M4 原始机制 2 分列；定点 B 五项——三反例拒绝 + 拒绝
+  后状态不变 + 合法恢复；配套留痕与 publishable 断言）；checkpoint 90 断言
+  与 csi-rules 八步骤 933 PASS 回归全绿不改。与 Web v0.3 会签差异仍
+  PENDING（同 v3.38 记录：D2/D5 pending 路径、D3/D4 正式接线、完整静态
+  配置身份 scope 归属）；正式 schema 冻结待后续授权。保持 Draft 停工。
+
 **本轮更新（2026-12-24，M7-P1 独立复审限定收尾 v3.38）**：按 handoff
 v3.38 授权完成 PR #33 复审裁定 ADJUST WITH PARTIAL ACCEPTANCE 的三组剩余
 阻塞项整改，白名单内仅改 `code/scripts/csi_explain.py`、`code/schemas/
